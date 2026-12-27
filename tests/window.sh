@@ -2,9 +2,20 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+if [ $# = 0 ]; then
+  running=()
+  for case in tests/cases/*.sh; do
+    bash "$0" "$(basename "$case" .sh)" & running+=($!)
+  done
+  failed=0
+  for one in "${running[@]}"; do wait "$one" || failed=1; done
+  exit $failed
+fi
+name=$1
+
 if [ -z "${PLACE:-}" ]; then
-  rm -rf target/window
-  mkdir -p target/window
+  rm -rf "target/window/$name${TRY:-}"
+  mkdir -p "target/window/$name${TRY:-}"
   place=$(mktemp -d /tmp/leshy-window-XXXXXX)
   mkdir -m 700 "$place/run"
   mkdir -p "$place/home/.local/share" "$place/config"
@@ -13,15 +24,15 @@ if [ -z "${PLACE:-}" ]; then
   [ ! -d "$HOME/.local/share/fonts" ] || ln -s "$HOME/.local/share/fonts" "$place/home/.local/share/fonts"
   trap 'rm -rf "$place"' EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
-    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} \
+    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" FELICITTY="${FELICITTY:-$HOME/dev/felicitty/target/debug/felicitty}" \
     timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \
-    --exit-with-session "bash $PWD/tests/window.sh" > target/window/log 2>&1 < /dev/null
-  grep -E '^(ok|not ok)' target/window/log
+    --exit-with-session "bash $PWD/tests/window.sh $name" > "target/window/$name${TRY:-}/log" 2>&1 < /dev/null
+  grep -E '^(ok|not ok)' "target/window/$name${TRY:-}/log" | sed "s/^/$name: /"
   [ -f "$place/passed" ]
   exit
 fi
 
-pictures=$PWD/target/window
+pictures=$PWD/target/window/$name${TRY:-}
 leshy=${LESHY:-$PWD/target/leshy}
 here=$PWD/tests
 cd "$PLACE/home" || exit 1
@@ -51,35 +62,18 @@ gone() { ! kill -0 "$1" 2> /dev/null; }
 run() { xdotool type --delay 8 -- "$1"; xdotool key Return; }
 shot() { import -window "$W" "$pictures/$1.png" 2> /dev/null; }
 
-"$leshy" 2> "$pictures/leshy.log" &
-window=$!
-soon "a window opens" find_window
-sleep 0.8
-xdotool windowfocus --sync "$W"
-sleep 0.3
-run 'echo hello > typed'
-soon "typing reaches the shell" says typed hello
-run "clear; cat $here/look.txt"
-sleep 0.6
-shot look
-run 'stty size > before'
-soon "the shell knows its size" test -s before
-xdotool windowsize "$W" 900 500
-sleep 0.6
-run 'stty size > after'
-soon "it hears about a new size" eval 'test -s after && ! cmp -s before after'
-shot smaller
-run 'base64 -w 76 /dev/urandom | head -c 20000000 > big; touch made'
-soon "a big file is ready" test -e made
-run 'for i in 1 2 3; do s=$(date +%s%N); cat big; e=$(date +%s%N); echo $(((e - s) / 1000000)) >> took; sleep 0.3; done; touch end'
-soon "twenty megabytes go by three times" test -e end
-echo "ok printing took $(tr '\n' ' ' < took)ms"
-run 'clear'
-sleep 1
-ticks() { awk '{print $14 + $15}' "/proc/$window/stat"; }
-from=$(ticks); sleep 4; echo "ok idle uses $(( ($(ticks) - from) / 4 ))% of a core, $(awk '/VmRSS/{print int($2/1024)}' "/proc/$window/status") MB"
-run 'exit'
-soon "exit closes the window" gone "$window"
+open() {
+  "$leshy" "$@" 2>> "$pictures/leshy.log" &
+  window=$!
+  W=
+  soon "a window opens" find_window
+  sleep 0.8
+  xdotool windowfocus --sync "$W"
+  sleep 0.3
+}
+
+. "$here/cases/$name.sh"
+
 kill "$screen" 2> /dev/null
 [ $failures = 0 ] && touch "$PLACE/passed"
 exit 0

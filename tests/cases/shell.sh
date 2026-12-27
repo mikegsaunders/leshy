@@ -1,0 +1,34 @@
+open
+run 'echo hello > typed'
+soon "typing reaches the shell" says typed hello
+run "clear; cat $here/look.txt"
+sleep 0.6
+shot look
+cat > ruler.sh <<'END'
+printf '\033[2J\033[H\033[31m'
+printf 'M%.0s' $(seq 90)
+printf '|\n\033[91G|\033[0m\n'
+END
+run 'bash ruler.sh'
+sleep 0.6
+shot ruler
+edge() { magick "$pictures/ruler.png" -crop "1100x$1+0+$2" +repage -fuzz 10% -format '%@' info: | sed -E 's/^([0-9]+)x[0-9]+\+([0-9]+).*/\1 \2/' | awk '{print $1 + $2}'; }
+soon "a long line ends exactly on its last cell" eval '[ "$(edge 14 2)" = "$(edge 14 20)" ]'
+run 'stty size > before'
+soon "the shell knows its size" test -s before
+xdotool windowsize "$W" 900 500
+sleep 0.6
+run 'stty size > after'
+soon "it hears about a new size" eval 'test -s after && ! cmp -s before after'
+shot smaller
+run 'base64 -w 76 /dev/urandom | head -c 20000000 > big; touch made'
+soon "a big file is ready" test -e made
+run 'for i in 1 2 3; do s=$(date +%s%N); cat big; e=$(date +%s%N); echo $(((e - s) / 1000000)) >> took; sleep 0.3; done; touch end'
+soon "twenty megabytes go by three times" test -e end
+echo "ok printing took $(tr '\n' ' ' < took)ms"
+run 'clear'
+sleep 1
+ticks() { awk '{print $14 + $15}' "/proc/$window/stat"; }
+from=$(ticks); sleep 4; echo "ok idle uses $(( ($(ticks) - from) / 4 ))% of a core, $(awk '/VmRSS/{print int($2/1024)}' "/proc/$window/status") MB"
+run 'exit'
+soon "exit closes the window" gone "$window"

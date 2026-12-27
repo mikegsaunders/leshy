@@ -2,6 +2,8 @@ namespace leshy
 
 const FONT: str = "CaskaydiaCove Nerd Font"
 const FONT_SIZE: f32 = 16.0
+const SMALLEST_STEP: f32 = 0.0625
+const RULER_SIZE: f32 = 2048.0
 const REGULAR: u8 = ui.FACE_USER
 const BOLD: u8 = ui.FACE_USER + 1u8
 const NO_ROOM_FOR_PROMPT_MARKS: f32 = 6.0
@@ -13,12 +15,22 @@ const FRAME_NS: u64 = 8_000_000u64
 const READING_NS: u64 = 16_000_000u64
 const BUSY_NS: u64 = 50_000_000u64
 const RESTING_NS: u64 = 1_000_000_000u64
+const FITTING_NS: u64 = 700_000_000u64
 const FULL_READ: u64 = 1024u64
 const PATIENCE: u64 = 64u64
 const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
 struct App {
     pane: ui.terminal.PaneState,
+    width: f32,
+    height: f32,
+    font_size: f32,
+    fitting: Option<Fitting>,
+}
+
+struct Fitting {
+    grid: vt.GridSize,
+    since: u64,
 }
 
 fn draw(app: App, mut v: ui.View<u8>) {
@@ -44,6 +56,7 @@ fn refresh(mut app: App) {
     app.pane.flush_snapshot()
     for y in 0..app.pane.snap.rows.len() {
         for x in 0..app.pane.snap.rows[y].runs.len() {
+            app.pane.snap.rows[y].runs[x].pinned = true
             if drawable(app.pane.snap.rows[y].runs[x].text) is .Some(text) {
                 app.pane.snap.rows[y].runs[x].text = text
             }
@@ -71,12 +84,24 @@ fn whole_pixels(length: f32, scale: f32) -> f32 {
     std.f32.round(length * scale) / scale
 }
 
-fn cell(window: ui.Window, face: u8) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+fn even_size(proportion: f32, scale: f32) -> (f32, f32) {
+    let width = whole_pixels(FONT_SIZE * proportion, scale)
+    let steps = std.f32.round(width / proportion * scale / SMALLEST_STEP)
+    (steps * SMALLEST_STEP / scale, width)
+}
+
+test "letters are drawn at a size that fills whole pixels" {
+    assert even_size(0.5859375, 1.0) == (15.375, 9.0)
+    assert even_size(0.5859375, 2.0) == (16.21875, 9.5)
+}
+
+fn cell(window: ui.Window, face: u8) -> (ui.terminal.CellMetrics, f32) needs { ui.WindowHost } {
     let standard = ui.terminal.CellMetrics.default_mono()
     let scale_factor = scale(window)
-    let width = window.measure_text("MMMMMMMMMM", FONT_SIZE, face, "") / 10.0
-    let cell_w = if width > 1.0 { whole_pixels(width, scale_factor) } else { standard.cell_w }
-    match window.font_metrics(FONT_SIZE, face) {
+    let proportion = window.measure_text("M", RULER_SIZE, face, "") / RULER_SIZE
+    let (size, width) = if proportion > 0.1 { even_size(proportion, scale_factor) } else { (FONT_SIZE, 0.0f32) }
+    let cell_w = if width > 1.0 { width } else { standard.cell_w }
+    let metrics = match window.font_metrics(size, face) {
         .Some(font) if font.valid() => ui.terminal.CellMetrics {
             cell_w,
             cell_h: whole_pixels(font.ascent + font.descent, scale_factor),
@@ -88,6 +113,7 @@ fn cell(window: ui.Window, face: u8) -> ui.terminal.CellMetrics needs { ui.Windo
         },
         _ => ui.terminal.CellMetrics { cell_w, scale_factor, ..standard },
     }
+    (metrics, size)
 }
 
 fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { ui.WindowHost } {
@@ -105,9 +131,128 @@ fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { u
     text.into_str_lossy()
 }
 
+struct Shell {
+    own: Vec<ui.terminal.LocalSession>,
+    joined: Vec<Link>,
+}
+
+fn Shell.send(mut shell: Shell, bytes: [u8]) needs { pty.PtySys, std.os.Libc } {
+    for i in 0..shell.own.len() {
+        let _ = try { shell.own[i].send(bytes)? } catch { _ => 0u64 }
+    }
+    for i in 0..shell.joined.len() { shell.joined[i].tell(OUTPUT, bytes) }
+}
+
+fn Shell.resize(mut shell: Shell, size: vt.GridSize, pixels: Option<vt.PixelSize>) needs { pty.PtySys, std.os.Libc } {
+    for i in 0..shell.own.len() {
+        try { shell.own[i].resize(size, pixels)? } catch { _ => {} }
+    }
+}
+
+fn Shell.wait(shell: Shell) needs { std.os.Libc } {
+    for own in shell.own { let _ = own.wait_readable(1i32) }
+    for link in shell.joined { let _ = link.wait(1i32) }
+}
+
+fn Shell.ended(shell: Shell) -> bool {
+    for own in shell.own {
+        if own.is_eof() { return true }
+    }
+    for link in shell.joined {
+        if link.ended { return true }
+    }
+    false
+}
+
+fn leave(move shell: Shell) needs { pty.PtySys, std.os.Libc } {
+    let Shell { own, joined } = move shell
+    for one in move own { let _ = one.kill_and_close() }
+    for link in move joined {
+        link.say("\"detach\"")
+        hang_up(move link)
+    }
+}
+
+fn wire_size(grid: vt.GridSize, metrics: ui.terminal.CellMetrics) -> Size {
+    Size {
+        cols: grid.cols.to_u16(),
+        rows: grid.rows.to_u16(),
+        cell_width: (metrics.cell_w * metrics.scale_factor).to_u32(),
+        cell_height: (metrics.cell_h * metrics.scale_factor).to_u32(),
+    }
+}
+
+fn fit(mut window: ui.Window, mut app: App, size: Size, now: u64) needs { ui.WindowHost } {
+    let metrics = app.pane.metrics
+    let grid = vt.GridSize { rows: size.rows.to_u64(), cols: size.cols.to_u64() }
+    app.pane.term.resize_with_pixels(grid, app.pane.term.pixel_size())
+    app.pane.set_metrics(metrics, app.font_size)
+    if metrics.grid_for(app.width, app.height) == grid {
+        app.fitting = .None
+        return
+    }
+    app.fitting = .Some(Fitting { grid, since: now })
+    let width = std.f32.ceil(grid.cols.to_f32() * metrics.cell_w + 2.0 * metrics.pad_x)
+    let height = std.f32.ceil(grid.rows.to_f32() * metrics.cell_h + 2.0 * metrics.pad_y)
+    window.set_logical_size(width.to_u32(), height.to_u32())
+}
+
+fn tell_size(mut shell: Shell, mut app: App, now: u64) needs { std.os.Libc } {
+    let grid = app.pane.metrics.grid_for(app.width, app.height)
+    if app.fitting is .Some(fitting) {
+        if fitting.since == std.u64.MAX || (fitting.grid != grid && elapsed(fitting.since, now) < FITTING_NS) { return }
+        app.fitting = .None
+    }
+    for i in 0..shell.joined.len() {
+        shell.joined[i].say(asks_to_resize(wire_size(grid, app.pane.metrics)))
+    }
+}
+
+fn only_showing(mut actions: Vec<ui.terminal.PaneAction>) {
+    let asked = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
+    for action in move asked {
+        match move action {
+            .SendBytes(_) | .ResizePty { .. } => {}
+            other => actions.push(move other),
+        }
+    }
+}
+
+fn take_from(
+    mut link: Link,
+    mut window: ui.Window,
+    mut app: App,
+    now: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) -> u64 needs { ui.WindowHost, std.os.Libc, std.sys.Clock } {
+    let heard = 0u64
+    while elapsed(now, std.sys.Clock.now()) < READING_NS {
+        let more = link.hear() > 0u64
+        let frames = link.frames(EVERY)
+        if !more && frames.len() == 0u64 { break }
+        for frame in frames {
+            heard += 1u64
+            match frame.kind {
+                OUTPUT => app.pane.feed_deferred(frame.body.view_of(), now, mut actions),
+                SCREEN => {
+                    app.pane.feed_deferred(std.bytes.of_str(START_AFRESH).view_of(), now, mut actions)
+                    app.pane.feed_deferred(frame.body.view_of(), now, mut actions)
+                }
+                _ => {
+                    let said = news(frame.body)
+                    if said.resized is .Some(size) { fit(mut window, mut app, size, now) }
+                    if said.exited is .Some(_) { link.ended = true }
+                }
+            }
+        }
+    }
+    only_showing(mut actions)
+    heard
+}
+
 fn obey(
     mut actions: Vec<ui.terminal.PaneAction>,
-    mut shell: ui.terminal.LocalSession,
+    mut shell: Shell,
     mut app: App,
     window: ui.Window,
     typed: bool,
@@ -115,10 +260,8 @@ fn obey(
     let asked = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
     for action in move asked {
         match move action {
-            .SendBytes(bytes) => { let _ = try { shell.send(bytes.view_of())? } catch { _ => 0u64 } }
-            .ResizePty { size, pixels } => {
-                try { shell.resize(size, pixels)? } catch { _ => {} }
-            }
+            .SendBytes(bytes) => shell.send(bytes.view_of()),
+            .ResizePty { size, pixels } => shell.resize(size, pixels),
             .CopyText(text) => { let _ = window.clipboard_write(text) }
             .RequestPaste => {
                 if typed && window.clipboard_read() is .Some(text) {
@@ -138,7 +281,83 @@ fn obey(
     }
 }
 
-fn run() -> u8 needs {
+fn read_own(
+    mut own: ui.terminal.LocalSession,
+    mut app: App,
+    now: u64,
+    limits: ui.terminal.KittyTransferLimits,
+    mut output: std.bytes.Bytes,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) -> u64 needs { pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Clock } {
+    let (reads, full, tries) = (0u64, false, 0u64)
+    while elapsed(now, std.sys.Clock.now()) < READING_NS {
+        output.clear()
+        match try { own.poll_read(mut output)? } catch { _ => ui.terminal.PollRead.Eof } {
+            .Ready(length) => {
+                full = length >= FULL_READ
+                tries = 0u64
+                app.pane.feed_local_deferred(output.view_of(), now, limits, mut actions)
+                reads += 1u64
+            }
+            .Pending => {
+                if !full || tries >= PATIENCE { break }
+                tries += 1u64
+            }
+            .Eof => break,
+        }
+    }
+    let _ = try { own.flush_tx()? } catch { _ => 0u64 }
+    reads
+}
+
+fn felicitty() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("FELICITTY_SOCKET") is .Some(path) { return path }
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"
+    "${runtime}/felicitty/${VERSION}.sock"
+}
+
+fn join(wanted: str) -> Option<(Link, str)> needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
+    let path = felicitty()
+    let sessions = sessions_at(path)
+    let own = std.sys.Env.var("FELICITTY_SESSION") ?? ""
+    let wanted = if wanted == "" { own } else { wanted }
+    let .Some(about) = chosen(sessions, wanted) else {
+        std.sys.Stdio.eprintln(if sessions.len() == 0u64 {
+            "leshy: felicitty has nothing open"
+        } else {
+            "leshy: felicitty has nothing called ${wanted}"
+        })
+        return .None
+    }
+    let .Some(link) = dial(path) else { return .None }
+    link.say(asks_to_follow(about.session))
+    if link.first_news(2000i32).opened is .None {
+        hang_up(move link)
+        std.sys.Stdio.eprintln("leshy: this felicitty is too old, press Alt+Q and run fe to update it")
+        return .None
+    }
+    let title = if about.standing.name == "" { "leshy" } else { about.standing.name }
+    .Some((move link, title))
+}
+
+fn own_shell(size: vt.GridSize) -> Option<ui.terminal.LocalSession> needs {
+    pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio,
+} {
+    let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    try {
+        .Some(ui.terminal.LocalSession.spawn_with_env(
+            program, ["-l"], "", size, [("TERM_PROGRAM", "leshy")], .None,
+            ["FELICITTY_SOCKET", "FELICITTY_SESSION"],
+        )?)
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("leshy: could not start the shell")
+            .None
+        }
+    }
+}
+
+fn run(joining: Option<str>) -> u8 needs {
     ui.WindowHost,
     ui.desktop.Host,
     pty.PtySys,
@@ -148,38 +367,49 @@ fn run() -> u8 needs {
     std.sys.Clock,
     std.sys.Stdio,
 } {
+    let shell = Shell { own: [], joined: [] }
+    let title = "leshy"
+    if joining is .Some(wanted) {
+        match move join(wanted) {
+            .Some((link, name)) => {
+                shell.joined.push(move link)
+                title = name
+            }
+            .None => {
+                leave(move shell)
+                return 1u8
+            }
+        }
+    }
     let window = ui.Window.open(
-        WIDTH, HEIGHT, "leshy", ui.tokens.Theme.Dark,
+        WIDTH, HEIGHT, title, ui.tokens.Theme.Dark,
         ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 },
     )
     if !window.is_open() {
         std.sys.Stdio.eprintln("leshy: could not open a window")
+        leave(move shell)
         return 1u8
     }
     let face = if window.font(REGULAR, FONT, 0u8) { REGULAR } else { ui.FACE_MONO }
     let bold = if window.font(BOLD, FONT, 3u8) { BOLD } else { face }
-    let metrics = cell(window, face)
+    let (metrics, font_size) = cell(window, face)
     let size = metrics.grid_for(WIDTH, HEIGHT)
-    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark) }
+    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), width: WIDTH, height: HEIGHT, font_size, fitting: .Some(Fitting { grid: size, since: std.u64.MAX }) }
     app.pane.set_custom_theme(spacedust(), .Dark)
-    app.pane.set_metrics(metrics, FONT_SIZE)
+    app.pane.set_metrics(metrics, font_size)
     app.pane.mono_face = face
     app.pane.bold_face = bold
     app.pane.color_emoji_icons = window.has_cap(ui.CAP_ICONS)
 
-    let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
-    let spawned: Option<ui.terminal.LocalSession> = try {
-        .Some(ui.terminal.LocalSession.spawn_with_env(
-            program, ["-l"], "", size, [("TERM_PROGRAM", "leshy")], .None,
-            ["FELICITTY_SOCKET", "FELICITTY_SESSION"],
-        )?)
-    } catch {
-        _ => .None,
-    }
-    let .Some(shell) = move spawned else {
-        window.close()
-        std.sys.Stdio.eprintln("leshy: could not start the shell")
-        return 1u8
+    if shell.joined.len() == 0u64 {
+        match own_shell(size) {
+            .Some(own) => shell.own.push(move own),
+            .None => {
+                window.close()
+                leave(move shell)
+                return 1u8
+            }
+        }
     }
     window.set_visible(true)
 
@@ -201,29 +431,18 @@ fn run() -> u8 needs {
 
     while running {
         let now = std.sys.Clock.now()
-        let (reads, full, tries) = (0u64, false, 0u64)
-        while elapsed(now, std.sys.Clock.now()) < READING_NS {
-            output.clear()
-            let read = try { shell.poll_read(mut output)? } catch { _ => ui.terminal.PollRead.Eof }
-            match read {
-                .Ready(length) => {
-                    full = length >= FULL_READ
-                    tries = 0u64
-                    app.pane.feed_local_deferred(output.view_of(), now, limits, mut actions)
-                    heard = now
-                    reads += 1u64
-                }
-                .Pending => {
-                    if !full || tries >= PATIENCE { break }
-                    tries += 1u64
-                }
-                .Eof => {
-                    running = false
-                    break
-                }
-            }
+        if app.fitting is .Some(fitting) && elapsed(fitting.since, now) >= FITTING_NS {
+            tell_size(mut shell, mut app, now)
         }
-        let _ = try { shell.flush_tx()? } catch { _ => 0u64 }
+        let reads = 0u64
+        for i in 0..shell.own.len() {
+            reads += read_own(mut shell.own[i], mut app, now, limits, mut output, mut actions)
+        }
+        for i in 0..shell.joined.len() {
+            reads += take_from(mut shell.joined[i], mut window, mut app, now, mut actions)
+        }
+        if reads > 0u64 { heard = now }
+        if shell.ended() { running = false }
         obey(mut actions, mut shell, mut app, window, false)
 
         let waiting = app.pane.dirty || app.pane.has_pending_snapshot()
@@ -233,7 +452,7 @@ fn run() -> u8 needs {
             window.poll(if busy { 0u64 } else if elapsed(heard, now) < RESTING_NS { 4u64 } else { 16u64 }, mut into)
         }
         if busy && count == 0u64 && reads == 0u64 {
-            let _ = shell.wait_readable(1i32)
+            shell.wait()
         }
         if count > 0u64 { refresh(mut app) }
         let typed = false
@@ -245,11 +464,14 @@ fn run() -> u8 needs {
             }
             if event.kind == ui.engine.EV_RESIZE {
                 let (width, height) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
-                let measured = cell(window, face)
+                let (measured, font_size) = cell(window, face)
                 if measured.scale_factor != app.pane.metrics.scale_factor {
-                    app.pane.set_metrics(measured, FONT_SIZE)
+                    app.font_size = font_size
+                    app.pane.set_metrics(measured, font_size)
                 }
                 app.pane.dirty = true
+                app.width = width
+                app.height = height
                 scene.input_with(mut app, ui.Input.Resize { width, height }, draw, on)
             }
             if event.kind == ui.engine.EV_DOWN || event.kind == ui.engine.EV_UP || event.kind == ui.engine.EV_MOVE {
@@ -258,6 +480,10 @@ fn run() -> u8 needs {
             }
             typed = true
             heard = now
+            if event.kind == ui.engine.EV_RESIZE && shell.joined.len() > 0u64 {
+                tell_size(mut shell, mut app, now)
+                continue
+            }
             let text = composed(window, event.kind, mut scratch)
             let context = ui.terminal.InputContext {
                 overlay_open: !(app.pane.overlay is ui.terminal.Overlay.None),
@@ -294,7 +520,7 @@ fn run() -> u8 needs {
     app.pane.release_gpu_media(mut window)
     scene.close()
     window.close()
-    let _ = shell.kill_and_close()
+    leave(move shell)
     0u8
 }
 
@@ -312,7 +538,12 @@ pub fn main() -> u8 {
     } {
         provide { ui.desktop.Host.Live } {
             std.sys.Process.ignore_sigpipe()
-            run()
+            let asked = std.os.args()
+            run(if asked.len() > 0u64 && asked[0] == "attach" {
+                .Some(if asked.len() > 1u64 { asked[1].clone() } else { "" })
+            } else {
+                .None
+            })
         }
     }
 }

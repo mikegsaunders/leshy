@@ -6,7 +6,9 @@ which apply here too, including no code comments. The task is TTY-32 on the heli
 `felicitty`.
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
-  tests and `tests/window.sh` types into a real window on an unseen screen.
+  tests. `tests/window.sh` types into real windows on unseen screens: `shell` is leshy alone and
+  `session` joins a felicitty of its own, built with `cargo build` in `~/dev/felicitty`. Never test
+  against Mike's felicitty.
 - Blood is pre-alpha and breaks old code between releases, so stay on the version in `package.lock`
   until there is a reason to move. Its guide for agents is `~/.blood/default/share/skill/SKILL.md`.
 - Blood refuses headers for downloaded packages unless they are in a system folder, so `wgpu-native`
@@ -15,3 +17,9 @@ which apply here too, including no code comments. The task is TTY-32 on the heli
   `main` never provides a network, so leshy cannot use one. Keep it that way: use ssh.
 - Mike works on this as a design engineer. Explain what changes on screen, not the code.
 - Wherever felicitty is orange, leshy is red, so the two can be told apart. It means the same thing.
+- `leshy attach` follows a felicitty session (`link.blood`), which sends the first screen as ordinary
+  terminal codes (`ToServer::Follow`). That message is only on felicitty's `leshy` branch, so build
+  felicitty from there for the `session` test. Only felicitty answers a program's questions, so replies made
+  while showing its output are dropped. Say nothing about the window's size until it has been fitted
+  to the session's, or it would resize what Mike is working in.
+- Every letter is pinned to its cell. Blood spaces out whole runs otherwise, and long lines drift.

@@ -1,0 +1,247 @@
+namespace leshy
+
+const MESSAGE: u8 = 0u8
+const OUTPUT: u8 = 1u8
+const SCREEN: u8 = 2u8
+const HEAD: u64 = 5u64
+const LARGEST: u64 = 536_870_912u64
+const EVERY: u64 = std.u64.MAX
+const VERSION: str = "6"
+const START_AFRESH: str = "\x1bc\x1b[3J"
+
+@derive(std.Json, std.Eq, Copy)
+struct Size {
+    cols: u16,
+    rows: u16,
+    cell_width: u32 = 0u32,
+    cell_height: u32 = 0u32,
+}
+
+@derive(std.Json, std.Eq)
+struct Standing {
+    name: str = "",
+}
+
+@derive(std.Json, std.Eq)
+struct About {
+    session: u64,
+    doing: str = "",
+    closing: bool = false,
+    seen: u64 = 0u64,
+    standing: Standing = Standing {},
+}
+
+@derive(std.Json, std.Eq, Copy)
+struct Opened {
+    session: u64,
+}
+
+@derive(std.Json, std.Eq)
+struct News {
+    opened: Option<Opened> = .None,
+    resized: Option<Size> = .None,
+    exited: Option<u32> = .None,
+    refused: Option<str> = .None,
+    sessions: Option<Vec<About>> = .None,
+}
+
+struct Frame {
+    kind: u8,
+    body: std.bytes.Bytes,
+}
+
+struct Link {
+    socket: std.os.Fd,
+    arrived: std.bytes.Bytes,
+    ended: bool,
+}
+
+fn next_frame(arrived: std.bytes.Bytes, mut at: u64) -> Option<Frame> fails { std.sys.IoError } {
+    if arrived.len() < at + HEAD { return .None }
+    let length = 0u64
+    for i in 1u64..HEAD {
+        length = length * 256u64 + arrived.byte(at + i).to_u64()
+    }
+    if length > LARGEST { fail std.sys.io(std.sys.IoKind.Other { code: 0i32 }, "felicitty") }
+    let end = at + HEAD + length
+    if arrived.len() < end { return .None }
+    let body = std.bytes.Bytes.with_capacity(length)
+    body.push_bytes(arrived.view_range(at + HEAD, end))
+    let kind = arrived.byte(at)
+    at = end
+    .Some(Frame { kind, body: move body })
+}
+
+fn framed(kind: u8, body: [u8]) -> std.bytes.Bytes {
+    let frame = std.bytes.Bytes.with_capacity(HEAD + body.len)
+    frame.push_byte(kind)
+    frame.push_u32_be(body.len.to_u32())
+    frame.push_bytes(body)
+    frame
+}
+
+fn news(body: std.bytes.Bytes) -> News {
+    try { std.json.decode_bytes<News>(body.view_of())? } catch { _ => News {} }
+}
+
+fn asks_to_resize(size: Size) -> str {
+    let wanted = std.json.encode(size)
+    "{\"resize\":${wanted}}"
+}
+
+fn asks_to_follow(session: u64) -> str {
+    "{\"follow\":{\"session\":${session},\"who\":\"\"}}"
+}
+
+fn named(about: About, wanted: str) -> bool {
+    "${about.session}" == wanted || about.standing.name == wanted
+}
+
+fn chosen(sessions: Vec<About>, wanted: str) -> Option<About> {
+    let best: Option<About> = .None
+    for about in sessions {
+        if about.closing || (wanted != "" && !named(about, wanted)) { continue }
+        if best is .Some(earlier) && earlier.seen >= about.seen { continue }
+        best = .Some(about.clone())
+    }
+    best
+}
+
+fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
+    try {
+        let socket = std.os.unix_connect(path)?
+        .Some(Link { socket: move socket, arrived: std.bytes.Bytes.new(), ended: false })
+    } catch {
+        _ => .None,
+    }
+}
+
+fn Link.tell(mut link: Link, kind: u8, body: [u8]) needs { std.os.Libc } {
+    if link.ended { return }
+    try { std.os.send_all(link.socket, framed(kind, body).view_of())? } catch { _ => { link.ended = true } }
+}
+
+fn Link.say(mut link: Link, message: str) needs { std.os.Libc } {
+    link.tell(MESSAGE, std.bytes.of_str(message).view_of())
+}
+
+fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
+    let sockets = std.os.poll_batch_fd(link.socket.borrow(), std.os.POLLIN)
+    try {
+        std.os.Libc.poll(mut sockets, std.ffi.CNfds.from_u64(1u64), patience)? > 0i32
+    } catch {
+        _ => false,
+    }
+}
+
+fn Link.hear(mut link: Link) -> u64 needs { std.os.Libc } {
+    if link.ended || !link.wait(0i32) { return 0u64 }
+    let length = try { link.arrived.read_from_fd_upto(link.socket, 262_144u64)? } catch { _ => 0u64 }
+    if length == 0u64 { link.ended = true }
+    length
+}
+
+fn Link.frames(mut link: Link, most: u64) -> Vec<Frame> {
+    let whole: Vec<Frame> = []
+    let at = 0u64
+    while whole.len() < most {
+        let next = try { next_frame(link.arrived, mut at)? } catch {
+            _ => {
+                link.ended = true
+                .None
+            }
+        }
+        match move next {
+            .Some(frame) => whole.push(move frame),
+            .None => break,
+        }
+    }
+    let rest = link.arrived.len() - at
+    if at > 0u64 {
+        link.arrived.copy_within(0u64, at, rest)
+        link.arrived.truncate(rest)
+    }
+    whole
+}
+
+fn Link.first_news(mut link: Link, patience: i32) -> News needs { std.os.Libc } {
+    while !link.ended && link.wait(patience) {
+        let _ = link.hear()
+        for frame in link.frames(1u64) {
+            if frame.kind == MESSAGE { return news(frame.body) }
+        }
+    }
+    News {}
+}
+
+fn hang_up(move link: Link) needs { std.os.Libc } {
+    let Link { socket, .. } = move link
+    std.os.close_quiet(move socket)
+}
+
+fn sessions_at(path: str) -> Vec<About> needs { std.os.Libc } {
+    let .Some(link) = dial(path) else { return [] }
+    link.say("\"list\"")
+    let answer = link.first_news(2000i32)
+    hang_up(move link)
+    answer.sessions ?? []
+}
+
+test "frames come out whole, however they arrive" {
+    let arrived = framed(OUTPUT, std.bytes.of_str("hello").view_of())
+    arrived.push_bytes(framed(MESSAGE, std.bytes.of_str("{}").view_of()).view_of())
+    let whole = arrived.len()
+    let at = 0u64
+    let part = std.bytes.Bytes.new()
+    part.push_bytes(arrived.view_range(0u64, 7u64))
+    assert try { next_frame(part, mut at)? is .None } catch { _ => false }
+    let first = try { next_frame(arrived, mut at)? } catch { _ => .None }
+    assert first is .Some(frame) && frame.kind == OUTPUT && frame.body.len() == 5u64
+    let second = try { next_frame(arrived, mut at)? } catch { _ => .None }
+    assert second is .Some(frame) && frame.kind == MESSAGE
+    assert at == whole
+}
+
+fn read(text: str) -> News {
+    let body = std.bytes.Bytes.new()
+    body.push_str(text)
+    news(body)
+}
+
+fn about(session: u64, name: str, seen: u64) -> About {
+    About { session, seen, standing: Standing { name: name.clone() } }
+}
+
+test "taking the first message leaves the others waiting" {
+    provide { std.os.Libc } {
+        let ends: Option<(std.os.Fd, std.os.Fd)> = try { .Some(std.os.unix_pair()?) } catch { _ => .None }
+        let .Some((near, far)) = move ends else { assert false; return }
+        let link = Link { socket: move near, arrived: std.bytes.Bytes.new(), ended: false }
+        let felicitty = Link { socket: move far, arrived: std.bytes.Bytes.new(), ended: false }
+        felicitty.say("{\"opened\":{\"session\":7}}")
+        felicitty.say("{\"resized\":{\"cols\":100,\"rows\":30,\"cell_width\":9,\"cell_height\":19}}")
+        felicitty.tell(SCREEN, std.bytes.of_str("hello").view_of())
+        assert link.first_news(1000i32).opened == .Some(Opened { session: 7u64 })
+        let _ = link.hear()
+        let rest = link.frames(EVERY)
+        assert rest.len() == 2u64 && rest[1u64].kind == SCREEN
+        hang_up(move link)
+        hang_up(move felicitty)
+    }
+}
+
+test "it reads the messages it needs and passes over the rest" {
+    assert read("{\"resized\":{\"cols\":100,\"rows\":40,\"cell_width\":9,\"cell_height\":19}}").resized
+        == .Some(Size { cols: 100u16, rows: 40u16, cell_width: 9u32, cell_height: 19u32 })
+    assert read("{\"exited\":3}").exited == .Some(3u32)
+    assert read("\"moving\"") == News {}
+    assert read("{\"foreground\":{\"argv\":[\"zsh\"],\"folder\":\"/\"}}") == News {}
+}
+
+test "a session is found by number or name, and otherwise the last one looked at" {
+    let sessions: Vec<About> = [about(1u64, "leshy", 5u64), about(2u64, "felicitty", 9u64), about(3u64, "ulex", 7u64)]
+    assert chosen(sessions, "") is .Some(found) && found.session == 2u64
+    assert chosen(sessions, "ulex") is .Some(found) && found.session == 3u64
+    assert chosen(sessions, "1") is .Some(found) && found.session == 1u64
+    assert chosen(sessions, "nothing") is .None
+}
