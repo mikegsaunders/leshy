@@ -1,0 +1,2 @@
+#!/bin/sh
+exec clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"

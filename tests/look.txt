@@ -1,0 +1,6 @@
+[1;93mbold yellow[0m [36mcyan[0m [91morange[0m [42m green [0m [3mitalic[0m [2mdim[0m [4munder[0m [9mstruck[0m
+┌──────┬──────┐ ╭──────╮
+│ box  │ line │ │ [31mround[0m│
+└──────┴──────┘ ╰──────╯
+ main    | ✻ ⏺ ✔ ⏵⏵ ⎿ … | 🚀 ✅ 📦 | iiiiWWWW
+█▓▒░ ▁▂▃▄▅▆▇█ 

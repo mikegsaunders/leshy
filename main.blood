@@ -1,0 +1,282 @@
+namespace leshy
+
+const FONT: str = "CaskaydiaCove Nerd Font"
+const FONT_SIZE: f32 = 16.0
+const REGULAR: u8 = ui.FACE_USER
+const BOLD: u8 = ui.FACE_USER + 1u8
+const NO_ROOM_FOR_PROMPT_MARKS: f32 = 6.0
+const WIDTH: f32 = 1200.0
+const HEIGHT: f32 = 760.0
+const EVENTS: u64 = 64u64
+const COMPOSED: u64 = 4096u64
+const FRAME_NS: u64 = 8_000_000u64
+const BUSY_NS: u64 = 50_000_000u64
+const READS_A_TURN: u64 = 16u64
+
+struct App {
+    pane: ui.terminal.PaneState,
+}
+
+fn draw(app: App, mut v: ui.View<u8>) {
+    v.stack("leshy", ui.Box.fill()) { mut v => ui.terminal.view_pane(app.pane, mut v) }
+}
+
+fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
+    cmds
+}
+
+fn elapsed(since: u64, now: u64) -> u64 {
+    if now > since { now - since } else { 0u64 }
+}
+
+fn scale(window: ui.Window) -> f32 needs { ui.WindowHost } {
+    match window.window_display() {
+        .Some(display) => if display.scale > 0.0 { display.scale } else { 1.0 },
+        .None => 1.0,
+    }
+}
+
+fn whole_pixels(length: f32, scale: f32) -> f32 {
+    std.f32.round(length * scale) / scale
+}
+
+fn cell(window: ui.Window, face: u8) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let standard = ui.terminal.CellMetrics.default_mono()
+    let scale_factor = scale(window)
+    let width = window.measure_text("MMMMMMMMMM", FONT_SIZE, face, "") / 10.0
+    let cell_w = if width > 1.0 { whole_pixels(width, scale_factor) } else { standard.cell_w }
+    match window.font_metrics(FONT_SIZE, face) {
+        .Some(font) if font.valid() => ui.terminal.CellMetrics {
+            cell_w,
+            cell_h: whole_pixels(font.ascent + font.descent, scale_factor),
+            ascent: font.ascent,
+            descent: font.descent,
+            pad_x: NO_ROOM_FOR_PROMPT_MARKS,
+            pad_y: 0.0,
+            scale_factor,
+        },
+        _ => ui.terminal.CellMetrics { cell_w, scale_factor, ..standard },
+    }
+}
+
+fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { ui.WindowHost } {
+    if kind != ui.engine.EV_PREEDIT && kind != ui.engine.EV_COMMIT {
+        return ""
+    }
+    let length = {
+        let into: [u8] = std.buf.slice_u8_mut(mut scratch, 0u64, COMPOSED)
+        if kind == ui.engine.EV_PREEDIT { window.ime_preedit(mut into) } else { window.ime_commit(mut into) }
+    }
+    let text = std.bytes.Bytes.with_capacity(length)
+    for i in 0..length {
+        text.push_byte(scratch.get(i))
+    }
+    text.into_str_lossy()
+}
+
+fn obey(
+    mut actions: Vec<ui.terminal.PaneAction>,
+    mut shell: ui.terminal.LocalSession,
+    mut app: App,
+    window: ui.Window,
+    typed: bool,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc } {
+    let asked = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
+    for action in move asked {
+        match move action {
+            .SendBytes(bytes) => { let _ = try { shell.send(bytes.view_of())? } catch { _ => 0u64 } }
+            .ResizePty { size, pixels } => {
+                try { shell.resize(size, pixels)? } catch { _ => {} }
+            }
+            .CopyText(text) => { let _ = window.clipboard_write(text) }
+            .RequestPaste => {
+                if typed && window.clipboard_read() is .Some(text) {
+                    let more: Vec<ui.terminal.PaneAction> = []
+                    app.pane.handle_input(ui.terminal.PaneInput.Paste(text), 0u64, mut more)
+                    obey(mut more, mut shell, mut app, window, false)
+                }
+            }
+            .TitleChanged(title) => { let _ = window.set_title(title) }
+            .OpenLink(target) => {
+                if typed && target is .Url(address) {
+                    try { ui.desktop.open_url(address)? } catch { _ => {} }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn run() -> u8 needs {
+    ui.WindowHost,
+    ui.desktop.Host,
+    pty.PtySys,
+    ui.terminal.KittyTransferSys,
+    std.os.Libc,
+    std.sys.Env,
+    std.sys.Clock,
+    std.sys.Stdio,
+} {
+    let window = ui.Window.open(
+        WIDTH, HEIGHT, "leshy", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 },
+    )
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("leshy: could not open a window")
+        return 1u8
+    }
+    let face = if window.font(REGULAR, FONT, 0u8) { REGULAR } else { ui.FACE_MONO }
+    let bold = if window.font(BOLD, FONT, 3u8) { BOLD } else { face }
+    let metrics = cell(window, face)
+    let size = metrics.grid_for(WIDTH, HEIGHT)
+    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark) }
+    app.pane.set_custom_theme(spacedust(), .Dark)
+    app.pane.set_metrics(metrics, FONT_SIZE)
+    app.pane.mono_face = face
+    app.pane.bold_face = bold
+    app.pane.color_emoji_icons = window.has_cap(ui.CAP_ICONS)
+
+    let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    let spawned: Option<ui.terminal.LocalSession> = try {
+        .Some(ui.terminal.LocalSession.spawn_with_env(
+            program, ["-l"], "", size, [("TERM_PROGRAM", "leshy")], .None,
+            ["FELICITTY_SOCKET", "FELICITTY_SESSION"],
+        )?)
+    } catch {
+        _ => .None,
+    }
+    let .Some(shell) = move spawned else {
+        window.close()
+        std.sys.Stdio.eprintln("leshy: could not start the shell")
+        return 1u8
+    }
+    window.set_visible(true)
+
+    let scene = ui.Scene.open<u8>(512u64, WIDTH, HEIGHT)
+    scene.prefer(.Instant)
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        EVENTS,
+        ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 },
+    )
+    let scratch: buf<u8> = std.buf.filled<u8>(COMPOSED, 0u8)
+    let tracker = ui.terminal.InputTracker.new()
+    let limits = ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR"))
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let output = std.bytes.Bytes.with_capacity(65_536u64)
+    let (x, y) = (0.0f32, 0.0f32)
+    let (drawn, heard) = (0u64, 0u64)
+    let first = true
+    let running = true
+
+    while running {
+        let now = std.sys.Clock.now()
+        let reads = 0u64
+        while reads < READS_A_TURN {
+            output.clear()
+            let read = try { shell.poll_read(mut output)? } catch { _ => ui.terminal.PollRead.Eof }
+            match read {
+                .Ready(_) => {
+                    app.pane.feed_local_deferred(output.view_of(), now, limits, mut actions)
+                    heard = now
+                    reads += 1u64
+                }
+                .Pending => break,
+                .Eof => {
+                    running = false
+                    break
+                }
+            }
+        }
+        let _ = try { shell.flush_tx()? } catch { _ => 0u64 }
+        obey(mut actions, mut shell, mut app, window, false)
+
+        let waiting = app.pane.dirty || app.pane.has_pending_snapshot()
+        let busy = waiting || elapsed(heard, now) < BUSY_NS
+        let count = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, EVENTS)
+            window.poll(if busy { 0u64 } else { 4u64 }, mut into)
+        }
+        if busy && count == 0u64 && reads == 0u64 {
+            let _ = shell.wait_readable(1i32)
+        }
+        if count > 0u64 { app.pane.flush_snapshot() }
+        let typed = false
+        for i in 0..count {
+            let event = events.get(i)
+            if event.kind == ui.engine.EV_QUIT {
+                running = false
+                break
+            }
+            if event.kind == ui.engine.EV_RESIZE {
+                let (width, height) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
+                let measured = cell(window, face)
+                if measured.scale_factor != app.pane.metrics.scale_factor {
+                    app.pane.set_metrics(measured, FONT_SIZE)
+                }
+                app.pane.dirty = true
+                scene.input_with(mut app, ui.Input.Resize { width, height }, draw, on)
+            }
+            if event.kind == ui.engine.EV_DOWN || event.kind == ui.engine.EV_UP || event.kind == ui.engine.EV_MOVE {
+                x = event.a.to_f32() / 16.0
+                y = event.b.to_f32() / 16.0
+            }
+            typed = true
+            heard = now
+            let text = composed(window, event.kind, mut scratch)
+            let context = ui.terminal.InputContext {
+                overlay_open: !(app.pane.overlay is ui.terminal.Overlay.None),
+                has_selection: app.pane.selection is .Some(_),
+                platform: ui.terminal.HostPlatform.current(),
+            }
+            let when = std.sys.Clock.now()
+            let event = ui.engine.HostEvent { t_ns: when, ..event }
+            if ui.terminal.translate_host_event(
+                event, app.pane.metrics, app.pane.term.size(), x, y, context, text, mut tracker,
+            ) is .Some(input) {
+                app.pane.handle_input(input, when, mut actions)
+                obey(mut actions, mut shell, mut app, window, true)
+            }
+        }
+
+        let when = std.sys.Clock.now()
+        if first || typed || elapsed(drawn, when) >= FRAME_NS {
+            app.pane.flush_snapshot()
+            app.pane.tick(when, mut actions)
+            obey(mut actions, mut shell, mut app, window, false)
+            if app.pane.has_pending_media_sync() { app.pane.sync_gpu_media(mut window) }
+            if first || app.pane.dirty || window.has_pending_submit() {
+                first = false
+                app.pane.dirty = false
+                scene.invalidate()
+                let frame = scene.step_host_with(app, mut window, draw)
+                let _ = window.present(mut scene, frame, scene.wants_frame())
+                app.pane.mark_presented()
+                drawn = when
+            }
+        }
+    }
+    app.pane.release_gpu_media(mut window)
+    scene.close()
+    window.close()
+    let _ = shell.kill_and_close()
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv,
+        std.sys.SystemStdio,
+        std.sys.SystemProcess,
+        std.sys.Clock.Live,
+        std.os.Libc,
+        pty.PtySys,
+        ui.terminal.KittyTransferSys,
+        ui.WindowHost,
+        ui.desktop.DesktopSys,
+    } {
+        provide { ui.desktop.Host.Live } {
+            std.sys.Process.ignore_sigpipe()
+            run()
+        }
+    }
+}
