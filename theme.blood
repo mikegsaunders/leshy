@@ -17,31 +17,31 @@ pub fn spacedust() -> ui.terminal.Theme {
         selection_bg: hex(0x0a385cu32),
         selection_alpha: 1.0,
         match_bg: hex(0x0f548bu32),
-        active_match_bg: hex(0xe35b00u32),
+        active_match_bg: hex(0xe5303fu32),
         link_color: hex(0x67a0ceu32),
         ansi: [
             hex(0x6e5346u32),
-            hex(0xe35b00u32),
+            hex(0xe5303fu32),
             hex(0x5cab96u32),
             hex(0xe3cd7bu32),
             hex(0x0f548bu32),
-            hex(0xe35b00u32),
+            hex(0xe5303fu32),
             hex(0x06afc7u32),
             hex(0xf0f1ceu32),
             hex(0x684c31u32),
-            hex(0xff8a3au32),
+            hex(0xff5c63u32),
             hex(0xaecab8u32),
             hex(0xffc878u32),
             hex(0x67a0ceu32),
-            hex(0xff8a3au32),
+            hex(0xff5c63u32),
             hex(0x83a7b4u32),
             hex(0xfefff1u32),
         ],
     }
 }
 
-test "the background is Spacedust's" {
+test "it is Spacedust with blood red for the orange" {
     let theme = spacedust()
     assert theme.bg == ui.terminal.Srgb { r: 10u8, g: 30u8, b: 36u8 }
-    assert theme.ansi[9u64] == ui.terminal.Srgb { r: 255u8, g: 138u8, b: 58u8 }
+    assert theme.ansi[9u64] == ui.terminal.Srgb { r: 255u8, g: 92u8, b: 99u8 }
 }

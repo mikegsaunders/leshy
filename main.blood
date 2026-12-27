@@ -10,8 +10,12 @@ const HEIGHT: f32 = 760.0
 const EVENTS: u64 = 64u64
 const COMPOSED: u64 = 4096u64
 const FRAME_NS: u64 = 8_000_000u64
+const READING_NS: u64 = 16_000_000u64
 const BUSY_NS: u64 = 50_000_000u64
-const READS_A_TURN: u64 = 16u64
+const RESTING_NS: u64 = 1_000_000_000u64
+const FULL_READ: u64 = 1024u64
+const PATIENCE: u64 = 64u64
+const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
 struct App {
     pane: ui.terminal.PaneState,
@@ -23,6 +27,33 @@ fn draw(app: App, mut v: ui.View<u8>) {
 
 fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
     cmds
+}
+
+fn drawable(text: str) -> Option<str> {
+    for (missing, alike) in ALIKE {
+        if text.contains(missing) {
+            let swapped = text.replace(missing, alike)
+            return .Some(drawable(swapped) ?? swapped)
+        }
+    }
+    .None
+}
+
+fn refresh(mut app: App) {
+    if !app.pane.has_pending_snapshot() { return }
+    app.pane.flush_snapshot()
+    for y in 0..app.pane.snap.rows.len() {
+        for x in 0..app.pane.snap.rows[y].runs.len() {
+            if drawable(app.pane.snap.rows[y].runs[x].text) is .Some(text) {
+                app.pane.snap.rows[y].runs[x].text = text
+            }
+        }
+    }
+}
+
+test "symbols the font lacks are drawn with ones it has" {
+    assert drawable("⏺ on ⏵⏵") == .Some("● on ▸▸")
+    assert drawable("plain") == .None
 }
 
 fn elapsed(since: u64, now: u64) -> u64 {
@@ -170,17 +201,22 @@ fn run() -> u8 needs {
 
     while running {
         let now = std.sys.Clock.now()
-        let reads = 0u64
-        while reads < READS_A_TURN {
+        let (reads, full, tries) = (0u64, false, 0u64)
+        while elapsed(now, std.sys.Clock.now()) < READING_NS {
             output.clear()
             let read = try { shell.poll_read(mut output)? } catch { _ => ui.terminal.PollRead.Eof }
             match read {
-                .Ready(_) => {
+                .Ready(length) => {
+                    full = length >= FULL_READ
+                    tries = 0u64
                     app.pane.feed_local_deferred(output.view_of(), now, limits, mut actions)
                     heard = now
                     reads += 1u64
                 }
-                .Pending => break,
+                .Pending => {
+                    if !full || tries >= PATIENCE { break }
+                    tries += 1u64
+                }
                 .Eof => {
                     running = false
                     break
@@ -194,12 +230,12 @@ fn run() -> u8 needs {
         let busy = waiting || elapsed(heard, now) < BUSY_NS
         let count = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, EVENTS)
-            window.poll(if busy { 0u64 } else { 4u64 }, mut into)
+            window.poll(if busy { 0u64 } else if elapsed(heard, now) < RESTING_NS { 4u64 } else { 16u64 }, mut into)
         }
         if busy && count == 0u64 && reads == 0u64 {
             let _ = shell.wait_readable(1i32)
         }
-        if count > 0u64 { app.pane.flush_snapshot() }
+        if count > 0u64 { refresh(mut app) }
         let typed = false
         for i in 0..count {
             let event = events.get(i)
@@ -240,7 +276,7 @@ fn run() -> u8 needs {
 
         let when = std.sys.Clock.now()
         if first || typed || elapsed(drawn, when) >= FRAME_NS {
-            app.pane.flush_snapshot()
+            refresh(mut app)
             app.pane.tick(when, mut actions)
             obey(mut actions, mut shell, mut app, window, false)
             if app.pane.has_pending_media_sync() { app.pane.sync_gpu_media(mut window) }
@@ -251,7 +287,7 @@ fn run() -> u8 needs {
                 let frame = scene.step_host_with(app, mut window, draw)
                 let _ = window.present(mut scene, frame, scene.wants_frame())
                 app.pane.mark_presented()
-                drawn = when
+                drawn = std.sys.Clock.now()
             }
         }
     }

@@ -13,7 +13,7 @@ if [ -z "${PLACE:-}" ]; then
   [ ! -d "$HOME/.local/share/fonts" ] || ln -s "$HOME/.local/share/fonts" "$place/home/.local/share/fonts"
   trap 'rm -rf "$place"' EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
-    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" \
+    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} \
     timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \
     --exit-with-session "bash $PWD/tests/window.sh" > target/window/log 2>&1 < /dev/null
   grep -E '^(ok|not ok)' target/window/log
@@ -22,7 +22,7 @@ if [ -z "${PLACE:-}" ]; then
 fi
 
 pictures=$PWD/target/window
-leshy=$PWD/target/leshy
+leshy=${LESHY:-$PWD/target/leshy}
 here=$PWD/tests
 cd "$PLACE/home" || exit 1
 exec 7> "$PLACE/display"
@@ -69,9 +69,11 @@ sleep 0.6
 run 'stty size > after'
 soon "it hears about a new size" eval 'test -s after && ! cmp -s before after'
 shot smaller
-run 'seq 200000 | tail -c 100 > /dev/null; time cat /usr/bin/bash | base64 | head -c 8000000 > big; date +%s%N > start; cat big; date +%s%N > end'
-soon "eight megabytes go by" test -s end
-[ ! -s end ] || echo "ok printing took $((($(cat end) - $(cat start)) / 1000000)) ms"
+run 'base64 -w 76 /dev/urandom | head -c 20000000 > big; touch made'
+soon "a big file is ready" test -e made
+run 'for i in 1 2 3; do s=$(date +%s%N); cat big; e=$(date +%s%N); echo $(((e - s) / 1000000)) >> took; sleep 0.3; done; touch end'
+soon "twenty megabytes go by three times" test -e end
+echo "ok printing took $(tr '\n' ' ' < took)ms"
 run 'clear'
 sleep 1
 ticks() { awk '{print $14 + $15}' "/proc/$window/stat"; }

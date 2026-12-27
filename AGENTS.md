@@ -14,3 +14,4 @@ which apply here too, including no code comments. The task is TTY-32 on the heli
 - `ui.terminal` depends on Blood's `http`, which needs network access granted in `package.blood`.
   `main` never provides a network, so leshy cannot use one. Keep it that way: use ssh.
 - Mike works on this as a design engineer. Explain what changes on screen, not the code.
+- Wherever felicitty is orange, leshy is red, so the two can be told apart. It means the same thing.
