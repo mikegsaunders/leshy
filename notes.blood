@@ -85,7 +85,7 @@ fn Server.write_notes(mut server: Server, now: u64) needs { std.os.Libc, std.sys
             if talk is .Some(_) { server.sessions[s].note.conversation = talk }
         }
         let held = server.sessions[s]
-        if held.parent != 0u64 || held.launch.passing || held.over || held.closing is .Some(_) { continue }
+        if held.parent != 0u64 || held.launch.passing || held.launch.run is .Some(_) || held.over || held.closing is .Some(_) { continue }
         open.push(Kept { session: held.id, note: held.note.clone() })
     }
     server.notes.keep(move open, now)

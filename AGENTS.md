@@ -53,6 +53,8 @@ How it is built:
   fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
   Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so
   a key that may run it is as good as a login.
+- `leshy send` and `leshy fetch` (`haul.blood`) run `scp` in a tab. What is fetched lands in a folder of its own first,
+  and only the name asked for is moved out of it.
 - `android/` is the phone app, with its own key. `./phone.sh` tests it,
   builds it and puts it on a connected phone.
 - In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.

@@ -6,6 +6,7 @@ enum Errand {
     Fetch { tab: u64, place: str, name: str, document: bool },
     Forward { url: str, machine: Vec<str>, there: u64, here: u64, page: u64, tried: bool },
     Show { said: str },
+    List { machine: str, hint: str, asked: u64 },
     Look { wire: u64, pane: u64, ask: u64, acts: bool },
 }
 
@@ -52,6 +53,13 @@ fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, th
     for word in ["-O", "forward", "-L", "127.0.0.1:${here}:localhost:${there}"] { command.args.push(word.clone()) }
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
     wires.begin(mut app, command, .Forward { url: url.clone(), machine: machine.clone(), there, here, page, tried }, now)
+}
+
+fn Wires.list(mut wires: Wires, mut app: App, machine: str, folder: str, hint: str, now: u64) needs { std.sys.Process } {
+    let command = over_shared(["ssh"], wires.folder)
+    for word in ["--", machine.clone(), asks_what_is_in(folder)] { command.args.push(word.clone()) }
+    app.palette = .Some(Palette { waiting: true, ..open_file_palette([], hint, now) })
+    wires.begin(mut app, command, .List { machine: machine.clone(), hint: hint.clone(), asked: now }, now)
 }
 
 fn Wires.show(mut wires: Wires, mut app: App, path: str, said: str, now: u64) needs { std.sys.Process } {
@@ -103,6 +111,18 @@ fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: 
                 app.take_trail(pane, Followed { url: seen.url.clone(), title: seen.title.clone() })
             }
             wires.say(wire, seen_as_text(ask, Seen { url: "", title: "", ..seen }))
+        }
+        .List { machine, hint, asked } => {
+            let .Some(palette) = app.palette else { return }
+            if palette.since != asked || !palette.waiting { return }
+            let found: Option<(str, Vec<str>)> = if worked { listed_there(out.into_str_lossy()) } else { .None }
+            if found is .Some((folder, names)) {
+                app.palette = .Some(open_folder(machine, folder, names, hint, palette.since))
+            } else {
+                app.palette = .None
+                app.tell("could not look there. In a shell: leshy fetch ${machine}:FILE", now)
+            }
+            app.changed = true
         }
         .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
         .Fetch { tab, place, name, document } => {

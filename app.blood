@@ -115,6 +115,9 @@ enum Todo {
     Measure,
     Fullscreen,
     OpenPalette,
+    LookIn { machine: str, folder: str },
+    ChooseMachine { path: str },
+    Haul { machine: str, path: str, folder: str, sending: bool },
     Remember,
 }
 
@@ -298,6 +301,21 @@ fn App.folder_of(app: App, tab: Tab) -> str {
     tab.running.folder.clone()
 }
 
+fn App.near_folder(app: App) -> str {
+    let tab = app.tabs[app.at]
+    if tab.machine.len() > 0u64 || tab.running.folder == "" { app.home.clone() } else { tab.running.folder.clone() }
+}
+
+fn App.far_side(app: App) -> (str, str) {
+    let tab = app.tabs[app.at]
+    let far = tab.machine.len() > 0u64
+    if !far && ssh_alias(tab.running.argv) is .None { return ("", "") }
+    let argv = ssh_again(if far { tab.machine.clone() } else { tab.running.argv.clone() })
+    if argv.len() != 2u64 || !is_machine(argv[1u64]) { return ("", "") }
+    let folder = if far && visible(tab.running.folder) == tab.running.folder { tab.running.folder.clone() } else { "" }
+    (argv[1u64].clone(), folder)
+}
+
 fn App.name_of_tab(app: App, tab: Tab) -> str {
     let at = app.screen_at(tab.base)
     let title = if at == NOTHING { "" } else { app.screens[at].pane.term.title() }
@@ -388,7 +406,7 @@ fn App.moving(app: App, now: u64) -> bool {
     if app.note is .Some(_) { return true }
     if !app.settings.motion { return false }
     if elapsed(app.renamed, now) < 60u64 * STEP_NS { return true }
-    if app.palette is .Some(palette) && elapsed(palette.since, now) < LIT_NS { return true }
+    if app.palette is .Some(palette) && !palette.still && elapsed(palette.since, now) < LIT_NS { return true }
     for tab in app.tabs {
         if app.mark_of(tab) == .Working { return true }
     }
@@ -477,6 +495,7 @@ fn App.arrange(mut app: App, now: u64) {
     if app.palette is .Some(palette) {
         let palette = palette.clone()
         if palette.place(whole.cols, whole.rows) {
+            let motion = motion && !palette.still
             let since = elapsed(palette.since, now) * 27u64 / 20u64
             let drawn = palette.draw(if motion { .Some(since) } else { .None })
             let area = Area { x: whole.x + palette.area.x, y: whole.y + palette.area.y, ..palette.area }
@@ -775,6 +794,20 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
             app.palette = .Some(open_page_palette(now))
             app.picker = .None
         }
+        .Send | .Fetch => {
+            if std.os.target() is .Windows {
+                app.tell("leshy can't copy files between machines on Windows yet", now)
+                return true
+            }
+            let (machine, folder) = app.far_side()
+            if action == .Send {
+                app.todo.push(.LookIn { machine: "", folder: app.near_folder() })
+            } else if machine == "" {
+                app.todo.push(.ChooseMachine { path: "" })
+            } else {
+                app.todo.push(.LookIn { machine, folder })
+            }
+        }
         .Copy => {
             let at = app.screen_at(app.front())
             if at == NOTHING || app.screens[at].pane.selection is .None { return true }
@@ -1032,11 +1065,17 @@ fn App.finish_palette(mut app: App, move outcome: Outcome, now: u64) {
         .Closed => { app.palette = .None }
         .Chose(entry) => {
             app.palette = .None
-            if !(entry.does is .Go(_)) { app.used(entry.name) }
+            let passing = entry.does is .Go(_) || entry.does is .LookIn { .. } || entry.does is .Take { .. } || entry.does is .SendTo { .. }
+            if !passing { app.used(entry.name) }
             match entry.does {
                 .Act(action) => {
                     if !app.perform(action, now) { app.tell("nowhere to go", now) }
                 }
+                .LookIn { machine, folder } => app.todo.push(.LookIn { machine, folder }),
+                .Take { machine, path } => {
+                    if machine == "" { app.todo.push(.ChooseMachine { path }) } else { app.todo.push(.Haul { machine, path, folder: "", sending: false }) }
+                }
+                .SendTo { machine, path, folder } => app.todo.push(.Haul { machine, path, folder, sending: true }),
                 .Browse(url) => {
                     let id = app.tabs[app.at].id
                     app.show_page(id, url, false, now)

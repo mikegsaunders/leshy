@@ -288,10 +288,50 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     app.palette = .Some(open_palette(palette_entries(app, wires.path), app.recent, now))
                     app.picker = .None
                 }
+                .LookIn { machine, folder } => {
+                    if machine == "" {
+                        app.palette = .Some(open_folder("", folder, listed_here(folder), "a file to send, from ${short_path(folder, app.home)}", now))
+                    } else {
+                        let into = short_path(landing_folder(app), app.home)
+                        wires.list(mut app, machine, folder, "a file on ${app.settings.host(machine)}, to fetch into ${into}", now)
+                    }
+                }
+                .ChooseMachine { path } => {
+                    let (near, folder) = app.far_side()
+                    let names: Vec<str> = if near == "" { [] } else { [near.clone()] }
+                    for alias in known_machines(app.home) { if alias != near && is_machine(alias) { names.push(alias.clone()) } }
+                    let entries: Vec<Entry> = []
+                    for name in names {
+                        let there = if name == near { folder.clone() } else { "" }
+                        let detail = if path == "" { "" } else if there == "" { "into your home folder" } else { "into ${there}" }
+                        let does: Does = if path == "" { .LookIn { machine: name.clone(), folder: "" } } else { .SendTo { machine: name.clone(), path: path.clone(), folder: there.clone() } }
+                        entries.push(Entry { also: name.clone(), ..entry(app.settings.host(name), detail, move does) })
+                    }
+                    let hint = if path == "" { "the machine to fetch from" } else { "the machine to send ${last_part(path)} to" }
+                    app.palette = .Some(open_file_palette(move entries, hint, now))
+                }
+                .Haul { machine, path, folder, sending } => {
+                    let words: Vec<str> = [this_program(), if sending { "send" } else { "fetch" }, "--wait", "--"]
+                    if sending {
+                        words.push(path.clone())
+                        words.push("${machine}:${folder}")
+                    } else {
+                        words.push("${machine}:${path}")
+                        words.push(landing_folder(app))
+                    }
+                    let at = app.open([], app.near_folder(), .Some(command_line(words)))
+                    app.go_to(at, now)
+                }
                 .Remember => remember(app, choices),
             }
         }
     }
+}
+
+fn landing_folder(app: App) -> str needs { std.sys.Fs } {
+    if app.tabs[app.at].machine.len() == 0u64 { return app.near_folder() }
+    let downloads = "${app.home}/Downloads"
+    if is_folder(downloads) { downloads } else { app.home.clone() }
 }
 
 fn page_folder(folder: str, wire: u64) -> str needs { std.sys.Process } { "${folder}/pages/${std.sys.Process.pid()}-${wire}" }
@@ -782,6 +822,7 @@ pub fn main() -> u8 {
         if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
+        if command == "send" || command == "fetch" { provide { std.sys.Signals.Live } { return haul(words, command == "send", own_folder(home_folder())) } }
         if command == "follow" { return follow_page(first) }
         if command == "look" { return look_at_page(words) }
         if command == "browse" { return browse(words) }

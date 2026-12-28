@@ -27,6 +27,10 @@
   in the palette. Ctrl+Alt+. moves to it, then Ctrl+L goes to an address, Ctrl+R reloads and Alt+Left goes back.
   Agents can read, click and type in it. A page asked for from another machine needs your yes, and is kept to
   its own site. It comes back where you left it when the window is opened again.
+- `leshy send report.pdf far` copies files and folders to another machine, or into a folder there with
+  `far:/tmp`. `leshy fetch far:notes.md` copies them here. Both run `scp`, ask before replacing a file and never
+  replace a folder. The palette has both too, as "send a file" and "fetch a file": pick the file, then the machine.
+  The copy gets a tab of its own, and closing that tab stops it. Not on Windows yet.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
 
@@ -59,5 +63,5 @@ return {
 - `machine` is this computer's name.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
-  `next_waiting`, `other_pane`, `fullscreen`, `web_page`, or `{ type = "text" }`. A function gets
+  `next_waiting`, `other_pane`, `fullscreen`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
   `pane.name`, `pane.remote` and `pane.selection`, and returns an action or nothing.

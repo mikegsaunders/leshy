@@ -6,7 +6,7 @@ const AROUND: u64 = 5u64
 const AT_THE_TOP: u64 = 3u64
 const NOTHING: u64 = std.u64.MAX
 
-const ACTIONS: [(str, Action); 19] = [
+const ACTIONS: [(str, Action); 21] = [
     ("new tab on this machine", .NewTab),
     ("new tab on this computer", .NewLocalTab),
     ("close the pane beside, or this tab", .Close),
@@ -18,6 +18,8 @@ const ACTIONS: [(str, Action); 19] = [
     ("next tab that wants you", .NextWaiting),
     ("switch between the session and its pane", .OtherPane),
     ("web page beside (url)", .WebPage),
+    ("send a file to another machine", .Send),
+    ("fetch a file from another machine", .Fetch),
     ("pick something to copy", .Pick),
     ("copy the selection", .Copy),
     ("paste", .Paste),
@@ -44,6 +46,9 @@ enum Does {
     Join(u64),
     PutTabs(Side),
     SetMotion(bool),
+    LookIn { machine: str, folder: str },
+    Take { machine: str, path: str },
+    SendTo { machine: str, path: str, folder: str },
 }
 
 struct Entry {
@@ -71,6 +76,9 @@ struct Palette {
     since: u64,
     area: Area,
     page: bool = false,
+    hint: str = "",
+    waiting: bool = false,
+    still: bool = false,
 }
 
 fn entry(name: str, detail: str, move does: Does) -> Entry {
@@ -167,13 +175,13 @@ fn Palette.search(mut palette: Palette) {
         if a.2 < b.2 { std.Ordering.Less } else if a.2 > b.2 { std.Ordering.Greater } else { std.Ordering.Equal }
     }
     let shown: Vec<Entry> = []
-    let address = if palette.page { filled_in(palette.typed) } else { typed_address(palette.typed) }
+    let address = if palette.hint != "" { Option<str>.None } else if palette.page { filled_in(palette.typed) } else { typed_address(palette.typed) }
     if address is .Some(url) { shown.push(entry(page_title(url), "web page beside", .Browse(url))) }
     let words: Vec<str> = []
     for word in palette.typed.split(" ") {
         if word != "" { words.push(word.clone()) }
     }
-    if ssh_alias(words) is .Some(_) {
+    if palette.hint == "" && ssh_alias(words) is .Some(_) {
         let known = false
         for entry in palette.entries {
             if entry.does is .Visit(argv) && argv == words { known = true }
@@ -262,12 +270,12 @@ fn Palette.draw(palette: Palette, since: Option<u64>) -> Sheet {
     let tail = palette.typed.clone()
     while width_of(tail) + 1u64 > room { tail = tail[next_boundary(tail, 0u64)..tail.len()].clone() }
     if tail == "" {
-        let _ = sheet.write(PAD + 2u64, 1u64, width - PAD, if palette.page { "an address, or a port such as 3000" } else { "a tab, a machine or something to do" }, plain(QUIET))
+        let _ = sheet.write(PAD + 2u64, 1u64, width - PAD, if palette.hint != "" { palette.hint.clone() } else if palette.page { "an address, or a port such as 3000" } else { "a tab, a machine or something to do" }, plain(QUIET))
     }
     let after = sheet.write(PAD, 1u64, width - PAD, tail, bold(INK))
     sheet.cursor = .Some((after, 1u64))
     if palette.shown.len() == 0u64 {
-        let _ = sheet.write(PAD, 3u64, width - PAD, if palette.page { "Enter opens it beside this session" } else { "nothing matches" }, plain(QUIET))
+        let _ = sheet.write(PAD, 3u64, width - PAD, if palette.waiting { "looking there" } else if palette.page { "Enter opens it beside this session" } else { "nothing matches" }, plain(QUIET))
     }
     for line in 0..palette.area.rows - AROUND {
         let at = palette.first + line
