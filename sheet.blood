@@ -1,0 +1,158 @@
+namespace leshy
+
+const NO_COLOUR: u32 = 0xffffffffu32
+const INK: u32 = 0xecf0c1u32
+const PAPER: u32 = 0x0a1e24u32
+const QUIET: u32 = 0x8ba3adu32
+const ALERT: u32 = 0xff5c63u32
+const ON_ALERT: u32 = 0x002831u32
+
+@derive(Copy, std.Eq)
+struct Look {
+    fg: u32,
+    bg: u32 = NO_COLOUR,
+    bold: bool = false,
+    faint: bool = false,
+    italic: bool = false,
+    underline: bool = false,
+}
+
+fn plain(fg: u32) -> Look { Look { fg } }
+
+fn bold(fg: u32) -> Look { Look { fg, bold: true } }
+
+@derive(Copy, std.Eq)
+struct Area {
+    x: u64,
+    y: u64,
+    cols: u64,
+    rows: u64,
+}
+
+fn Area.holds(area: Area, x: u64, y: u64) -> bool {
+    x >= area.x && x < area.x + area.cols && y >= area.y && y < area.y + area.rows
+}
+
+struct Glyph {
+    text: str,
+    look: Look,
+}
+
+struct Sheet {
+    cols: u64,
+    rows: u64,
+    glyphs: Vec<Glyph>,
+    cursor: Option<(u64, u64)>,
+}
+
+fn blank_sheet(cols: u64, rows: u64) -> Sheet {
+    let glyphs: Vec<Glyph> = Vec.with_capacity<Glyph>(cols * rows)
+    for _ in 0..cols * rows { glyphs.push(Glyph { text: " ", look: plain(INK) }) }
+    Sheet { cols, rows, glyphs, cursor: .None }
+}
+
+fn width_of(text: str) -> u64 { ui.tokens.str_width_with(text, .Unicode) }
+
+fn letters_in(text: str) -> u64 {
+    let count = 0u64
+    for _ in text.chars() { count += 1u64 }
+    count
+}
+
+fn Sheet.put(mut sheet: Sheet, x: u64, y: u64, letter: u32, look: Look) -> u64 {
+    let width = ui.tokens.scalar_width(letter)
+    if width == 0u64 || y >= sheet.rows || x + width > sheet.cols { return width }
+    let at = y * sheet.cols + x
+    let bg = if look.bg == NO_COLOUR { sheet.glyphs[at].look.bg } else { look.bg }
+    sheet.glyphs[at] = Glyph { text: std.text.from_scalar(letter), look: Look { bg, ..look } }
+    if width == 2u64 { sheet.glyphs[at + 1u64] = Glyph { text: "", look: Look { bg, ..look } } }
+    width
+}
+
+fn Sheet.write(mut sheet: Sheet, x: u64, y: u64, end: u64, text: str, look: Look) -> u64 {
+    let at = x
+    for letter in text.chars() {
+        if at + ui.tokens.scalar_width(letter) > end { break }
+        at += sheet.put(at, y, letter, look)
+    }
+    at
+}
+
+fn Sheet.fill(mut sheet: Sheet, area: Area, colour: u32) {
+    for y in area.y..area.y + area.rows {
+        for x in area.x..area.x + area.cols {
+            let _ = sheet.put(x, y, 32u32, Look { fg: INK, bg: colour })
+        }
+    }
+}
+
+fn push_colour(mut out: std.bytes.Bytes, kind: str, colour: u32) {
+    out.push_str(kind)
+    out.push_u64(((colour >> 16u32) & 255u32).to_u64())
+    out.push_str(";")
+    out.push_u64(((colour >> 8u32) & 255u32).to_u64())
+    out.push_str(";")
+    out.push_u64((colour & 255u32).to_u64())
+}
+
+fn push_look(mut out: std.bytes.Bytes, look: Look) {
+    out.push_str("\x1b[0")
+    if look.bold { out.push_str(";1") }
+    if look.faint { out.push_str(";2") }
+    if look.italic { out.push_str(";3") }
+    if look.underline { out.push_str(";4") }
+    push_colour(mut out, ";38;2;", look.fg)
+    if look.bg != NO_COLOUR { push_colour(mut out, ";48;2;", look.bg) }
+    out.push_str("m")
+}
+
+fn Sheet.as_codes(sheet: Sheet) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(sheet.glyphs.len() * 2u64 + 64u64)
+    out.push_str("\x1b[?25l\x1b[?7l")
+    let last: Option<Look> = .None
+    for y in 0..sheet.rows {
+        out.push_str("\x1b[")
+        out.push_u64(y + 1u64)
+        out.push_str(";1H")
+        for x in 0..sheet.cols {
+            let glyph = sheet.glyphs[y * sheet.cols + x]
+            if last != .Some(glyph.look) {
+                push_look(mut out, glyph.look)
+                last = .Some(glyph.look)
+            }
+            out.push_str(glyph.text)
+        }
+    }
+    if sheet.cursor is .Some((x, y)) {
+        out.push_str("\x1b[")
+        out.push_u64(y + 1u64)
+        out.push_str(";")
+        out.push_u64(x + 1u64)
+        out.push_str("H\x1b[6 q\x1b[?25h")
+    }
+    out
+}
+
+fn Sheet.line(sheet: Sheet, y: u64) -> str {
+    let text = ""
+    for x in 0..sheet.cols { text.push(sheet.glyphs[y * sheet.cols + x].text) }
+    text
+}
+
+fn Sheet.look_at(sheet: Sheet, x: u64, y: u64) -> Look { sheet.glyphs[y * sheet.cols + x].look }
+
+test "words are cut at the edge and wide letters take two cells" {
+    let sheet = blank_sheet(6u64, 1u64)
+    assert sheet.write(0u64, 0u64, 6u64, "abcdefgh", plain(INK)) == 6u64
+    assert sheet.line(0u64) == "abcdef"
+    let sheet = blank_sheet(5u64, 1u64)
+    assert sheet.write(0u64, 0u64, 5u64, "漢字漢", plain(INK)) == 4u64
+    assert sheet.line(0u64) == "漢字 "
+}
+
+test "writing on a filled row keeps the fill" {
+    let sheet = blank_sheet(4u64, 1u64)
+    sheet.fill(Area { x: 0u64, y: 0u64, cols: 4u64, rows: 1u64 }, ALERT)
+    let _ = sheet.write(1u64, 0u64, 4u64, "hi", bold(ON_ALERT))
+    assert sheet.look_at(1u64, 0u64) == Look { fg: ON_ALERT, bg: ALERT, bold: true }
+}

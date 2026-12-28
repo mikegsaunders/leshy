@@ -1,0 +1,204 @@
+namespace leshy
+
+fn App.hear(mut app: App, wire: u64, frame: Frame, now: u64) {
+    let at = app.screen_at(wire)
+    if at == NOTHING { return }
+    if frame.kind == MESSAGE {
+        app.hear_news(wire, frame.body, now)
+        return
+    }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    if frame.kind == SCREEN {
+        app.screens[at].pane.feed_deferred(std.bytes.of_str(START_AFRESH).view_of(), now, mut actions)
+    }
+    app.screens[at].pane.feed_deferred(frame.body.view_of(), now, mut actions)
+    app.act(at, move actions, false)
+}
+
+fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
+    let t = app.tab_with(wire)
+    if t == NOTHING { return }
+    let base = app.tabs[t].base == wire
+    let said = news(body)
+    app.changed = true
+    if base && is_only(body, "{\"beside\":null}") {
+        if app.tabs[t].side is .Some(side) { app.drop_screen(side.wire) }
+        app.tabs[t].side = .None
+        return
+    }
+    if said.opened is .Some(opened) && base {
+        app.tabs[t].session = opened.session
+        app.tabs[t].away = false
+        app.tabs[t].pause = FIRST_PAUSE_NS
+        app.tabs[t].asks.clear()
+        app.screens[app.screen_at(wire)].asked = vt.GridSize { rows: 0u64, cols: 0u64 }
+        if t == app.at { app.todo.push(.Say { wire, text: "\"looking\"" }) }
+    }
+    if said.resized is .Some(size) { app.take_size(wire, t, base, size, now) }
+    if said.foreground is .Some(running) && base { app.now_running(wire, running) }
+    if said.ask is .Some(ask) && base { app.take_ask(t, ask, now) }
+    if said.over is .Some(over) && base { app.take_over(t, over, now) }
+    if said.beside is .Some(side) && base { app.take_beside(t, side) }
+    if said.visit is .Some(argv) && base { app.take_visit(t, argv, now) }
+    if said.said is .Some(text) { app.tell(text, now) }
+    if said.refused is .Some(why) {
+        app.tell(why, now)
+        if base { app.remove(t, now) }
+        return
+    }
+    if said.exited is .Some(code) {
+        if base {
+            app.remove(t, now)
+        } else if app.tabs[t].side is .Some(side) && side.wire == wire {
+            app.tabs[t].side = .Some(Beside { code: .Some(code), ..side.clone() })
+        }
+    }
+}
+
+fn App.now_running(mut app: App, wire: u64, running: Foreground) {
+    let t = app.tab_with(wire)
+    if t == NOTHING || app.tabs[t].base != wire { return }
+    let before = app.tabs[t].running.clone()
+    if before == running { return }
+    app.tabs[t].running = running.clone()
+    app.changed = true
+    if program(before.argv) is .Some(_) && program(running.argv) is .None { app.report(app.screen_at(wire), false) }
+}
+
+fn App.take_size(mut app: App, wire: u64, t: u64, base: bool, size: Size, now: u64) {
+    let at = app.screen_at(wire)
+    let grid = vt.GridSize { rows: size.rows.to_u64(), cols: size.cols.to_u64() }
+    app.screens[at].pane.term.resize_with_pixels(grid, app.screens[at].pane.term.pixel_size())
+    app.screens[at].pane.set_metrics(app.metrics, app.font_size)
+    app.screens[at].pane.dirty = true
+    if !base || t != app.at || app.tabs[t].side is .Some(_) { return }
+    if app.whole.cols == grid.cols && app.whole.rows == grid.rows {
+        app.fitting = .None
+        return
+    }
+    if app.screens[at].asked == grid { return }
+    app.fitting = .Some(Fitting { grid, since: now })
+    let (around_cols, around_rows) = (app.cols() - app.whole.cols, app.rows() - app.whole.rows)
+    app.todo.push(.Grow { cols: grid.cols + around_cols, rows: grid.rows + around_rows })
+}
+
+fn App.take_ask(mut app: App, t: u64, ask: Ask, now: u64) {
+    let known = NOTHING
+    for i in 0..app.tabs[t].asks.len() {
+        if app.tabs[t].asks[i].id == ask.id { known = i }
+    }
+    if app.tabs[t].box is .Some(box) && box.ask == ask.id && box.address == "" {
+        if ask.running is .Some(session) && box.wire == 0u64 { app.show_running(t, box.clone(), session, now) }
+        return
+    }
+    let .Some(session) = ask.running else {
+        if known == NOTHING { app.tabs[t].asks.push(ask.clone()) }
+        return
+    }
+    if known != NOTHING { forget(mut app.tabs[t].asks, known) }
+    if app.tabs[t].box is .Some(box) {
+        if box.wire != 0u64 || box.address != "" { return }
+        app.tabs[t].asks.push(Ask { id: box.ask, request: box.request.clone(), running: .None })
+    }
+    app.show_running(t, box_for(ask, app.home, now), session, now)
+}
+
+fn App.show_running(mut app: App, t: u64, box: AskBox, session: u64, now: u64) {
+    let wire = app.add_screen(true)
+    app.tabs[t].box = .Some(AskBox { started: true, wire, since: if box.started { box.since } else { now }, ..box.clone() })
+    app.todo.push(.Follow { wire, machine: app.tabs[t].machine.clone(), session })
+}
+
+fn App.take_over(mut app: App, t: u64, over: Over, now: u64) {
+    for i in 0..app.tabs[t].asks.len() {
+        if app.tabs[t].asks[i].id == over.ask {
+            forget(mut app.tabs[t].asks, i)
+            break
+        }
+    }
+    if app.tabs[t].box is .Some(box) && box.ask == over.ask && box.address == "" {
+        app.drop_screen(box.wire)
+        app.tabs[t].box = .None
+        if t == app.at { app.box_closed = now }
+    }
+    if over.problem is .Some(problem) && problem != "" { app.tell(problem, now) }
+}
+
+fn App.take_beside(mut app: App, t: u64, side: Companion) {
+    if app.tabs[t].side is .Some(before) {
+        if before.session == side.session { return }
+        app.drop_screen(before.wire)
+    }
+    let wire = app.add_screen(true)
+    app.tabs[t].side = .Some(Beside { session: side.session, wire, command: side.command.clone(), code: .None, focused: false })
+    app.todo.push(.Follow { wire, machine: app.tabs[t].machine.clone(), session: side.session })
+}
+
+fn is_web(address: str) -> bool {
+    if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 4000u64 { return false }
+    for i in 0..address.len() {
+        let c = address.byte(i)
+        if c <= 32u8 || c >= 127u8 || c == '\\' { return false }
+    }
+    let host = address.split("/")[2u64].clone()
+    host != "" && !host.contains("@")
+}
+
+fn App.take_visit(mut app: App, t: u64, argv: Vec<str>, now: u64) {
+    if argv.len() < 2u64 { return }
+    let what = argv[0u64]
+    if what == "open" || what == "browse" {
+        if !is_web(argv[1u64]) {
+            app.tell("that address can't be opened", now)
+        } else {
+            app.tabs[t].visits.push(argv[1u64].clone())
+        }
+        return
+    }
+    if ssh_alias(argv) is .Some(_) {
+        let at = app.open(ssh_again(argv), "", .None)
+        app.go_to(at, now)
+    }
+}
+
+fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
+    let t = app.tab_with(wire)
+    if t == NOTHING { return }
+    app.changed = true
+    let tab = app.tabs[t].clone()
+    if tab.base != wire {
+        if tab.side is .Some(side) && side.wire == wire && side.code is .None {
+            app.drop_screen(wire)
+            app.tabs[t].side = .None
+        }
+        return
+    }
+    let joined = app.screens[app.screen_at(wire)].joined
+    if !joined {
+        app.remove(t, now)
+        return
+    }
+    if tab.session == 0u64 {
+        let name = ssh_alias(tab.machine) ?? "felicitty"
+        let unserved = trouble.contains("not found") || trouble.contains("No such file") || trouble.contains("another version")
+        if unserved && tab.machine.len() > 0u64 {
+            let argv = tab.machine.clone()
+            let at = if app.joining { app.open([], "", .Some(command_line(argv))) } else { app.open_plain(argv, name) }
+            if t == app.at { app.go_to(at, now) }
+            app.remove(t, now)
+            return
+        }
+        app.tell(if trouble == "" { "could not reach ${name}" } else { "${name}: ${trouble}" }, now)
+        app.remove(t, now)
+        return
+    }
+    app.tabs[t].away = true
+    app.tabs[t].tried = now
+}
+
+fn App.open_plain(mut app: App, argv: Vec<str>, name: str) -> u64 {
+    let at = app.add_tab(false, 0u64, [], name)
+    app.tabs[at].running = Foreground { argv: argv.clone(), folder: "" }
+    app.todo.push(.Program { wire: app.tabs[at].base, argv: argv.clone(), grid: grid_of(app.whole) })
+    at
+}

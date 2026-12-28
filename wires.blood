@@ -1,0 +1,237 @@
+namespace leshy
+
+const READING_NS: u64 = 16_000_000u64
+const FULL_READ: u64 = 1024u64
+const PATIENCE: u64 = 64u64
+
+struct Wire {
+    id: u64,
+    link: Link,
+    creating: bool,
+    machine: Vec<str>,
+}
+
+struct Own {
+    id: u64,
+    session: ui.terminal.LocalSession,
+    shell: str,
+}
+
+struct Wires {
+    links: Vec<Wire>,
+    own: Vec<Own>,
+    jobs: Vec<Job>,
+    shared: Vec<Shared>,
+    path: str,
+    folder: str,
+    program: str,
+    limits: ui.terminal.KittyTransferLimits,
+    output: std.bytes.Bytes,
+}
+
+fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.Libc, std.sys.Process } {
+    if machine.len() == 0u64 { dial(wires.path) } else { dial_over_ssh(machine, wires.folder, wires.program) }
+}
+
+fn Wires.drop(mut wires: Wires, id: u64) needs { std.os.Libc, std.sys.Process, pty.PtySys } {
+    for i in 0..wires.links.len() {
+        if wires.links[i].id != id { continue }
+        let removed: Option<Wire> = try { .Some(wires.links.remove(i)?) } catch { _ => .None }
+        if move removed is .Some(wire) {
+            let Wire { link, .. } = move wire
+            link.say("\"detach\"")
+            hang_up(move link)
+        }
+        return
+    }
+    for i in 0..wires.own.len() {
+        if wires.own[i].id != id { continue }
+        let removed: Option<Own> = try { .Some(wires.own.remove(i)?) } catch { _ => .None }
+        if move removed is .Some(own) {
+            let Own { session, .. } = move own
+            let _ = session.kill_and_close()
+        }
+        return
+    }
+}
+
+fn Wires.start(mut wires: Wires, mut app: App, id: u64, machine: Vec<str>, message: str, creating: bool, now: u64) needs {
+    std.os.Libc, std.sys.Process, pty.PtySys,
+} {
+    wires.drop(id)
+    match move wires.reach(machine) {
+        .Some(link) => {
+            link.say(message)
+            wires.links.push(Wire { id, link: move link, creating, machine: machine.clone() })
+        }
+        .None => app.lost(id, "", now),
+    }
+}
+
+fn environment() -> Vec<Vec<str>> needs { std.sys.Env } {
+    let entries: Vec<Vec<str>> = []
+    for (name, value) in std.sys.Env.vars() {
+        if name != "FELICITTY_SOCKET" && name != "FELICITTY_SESSION" { entries.push([name.clone(), value.clone()]) }
+    }
+    entries
+}
+
+fn Wires.shell(mut wires: Wires, mut app: App, id: u64, words: Vec<str>, folder: str, grid: vt.GridSize, now: u64) needs {
+    pty.PtySys, std.os.Libc, std.sys.Fs,
+} {
+    let args: Vec<str> = []
+    for i in 1u64..words.len() { args.push(words[i].clone()) }
+    let before = children()
+    try {
+        let session = ui.terminal.LocalSession.spawn_with_env(
+            words[0u64], args, folder, grid, [("TERM_PROGRAM", "leshy"), ("ConEmuANSI", "ON")], .None,
+            ["FELICITTY_SOCKET", "FELICITTY_SESSION"],
+        )?
+        wires.own.push(Own { id, session: move session, shell: newest_child(before) })
+    } catch {
+        _ => {
+            app.tell("could not start the shell", now)
+            app.lost(id, "", now)
+        }
+    }
+}
+
+fn Wires.send(mut wires: Wires, id: u64, bytes: [u8]) needs { pty.PtySys, std.os.Libc } {
+    for i in 0..wires.own.len() {
+        if wires.own[i].id == id { let _ = try { wires.own[i].session.send(bytes)? } catch { _ => 0u64 } }
+    }
+    for i in 0..wires.links.len() {
+        if wires.links[i].id == id { wires.links[i].link.tell(OUTPUT, bytes) }
+    }
+}
+
+fn Wires.say(mut wires: Wires, id: u64, text: str) needs { std.os.Libc } {
+    for i in 0..wires.links.len() {
+        if wires.links[i].id == id { wires.links[i].link.say(text) }
+    }
+}
+
+fn Wires.resize(mut wires: Wires, id: u64, grid: vt.GridSize, pixels: Option<vt.PixelSize>) needs { pty.PtySys, std.os.Libc } {
+    for i in 0..wires.own.len() {
+        if wires.own[i].id == id { try { wires.own[i].session.resize(grid, pixels)? } catch { _ => {} } }
+    }
+}
+
+fn Wires.wait(wires: Wires) needs { std.os.Libc } {
+    if wires.own.len() > 0u64 {
+        let _ = wires.own[0u64].session.wait_readable(1i32)
+    } else if wires.links.len() > 0u64 {
+        let _ = wires.links[0u64].link.wait(1i32)
+    }
+}
+
+fn Wires.follow_created(mut wires: Wires, at: u64, session: u64) needs { std.os.Libc, std.sys.Process } {
+    let machine = wires.links[at].machine.clone()
+    let .Some(link) = wires.reach(machine) else { return }
+    link.say(asks_to_follow(session))
+    let before = std.mem.replace(mut wires.links[at].link, move link)
+    wires.links[at].creating = false
+    before.say("\"detach\"")
+    hang_up(move before)
+}
+
+fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { std.os.Libc, std.sys.Process, std.sys.Clock, pty.PtySys } {
+    let heard = 0u64
+    let gone: Vec<(u64, str)> = []
+    for i in 0..wires.links.len() {
+        let id = wires.links[i].id
+        while elapsed(now, std.sys.Clock.now()) < READING_NS {
+            let more = wires.links[i].link.hear() > 0u64
+            let frames = wires.links[i].link.frames(if wires.links[i].creating { 1u64 } else { EVERY })
+            if !more && frames.len() == 0u64 { break }
+            for frame in frames {
+                heard += 1u64
+                if wires.links[i].creating && frame.kind == MESSAGE && news(frame.body).opened is .Some(opened) {
+                    wires.follow_created(i, opened.session)
+                    break
+                }
+                app.hear(id, frame, now)
+            }
+        }
+        if wires.links[i].link.ended { gone.push((id, wires.links[i].link.trouble.clone())) }
+    }
+    for (id, trouble) in gone {
+        wires.drop(id)
+        app.lost(id, trouble, now)
+    }
+    heard
+}
+
+fn Wires.read_own(mut wires: Wires, mut app: App, now: u64) -> u64 needs {
+    pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Clock, std.sys.Process,
+} {
+    let reads = 0u64
+    let gone: Vec<u64> = []
+    for i in 0..wires.own.len() {
+        let id = wires.own[i].id
+        let at = app.screen_at(id)
+        if at == NOTHING { continue }
+        let actions: Vec<ui.terminal.PaneAction> = []
+        let (full, tries) = (false, 0u64)
+        while elapsed(now, std.sys.Clock.now()) < READING_NS {
+            wires.output.clear()
+            match try { wires.own[i].session.poll_read(mut wires.output)? } catch { _ => ui.terminal.PollRead.Eof } {
+                .Ready(length) => {
+                    full = length >= FULL_READ
+                    tries = 0u64
+                    app.screens[at].pane.feed_local_deferred(wires.output.view_of(), now, wires.limits, mut actions)
+                    reads += 1u64
+                }
+                .Pending => {
+                    if !full || tries >= PATIENCE { break }
+                    tries += 1u64
+                }
+                .Eof => break,
+            }
+        }
+        if app.screens[at].from_top && app.screens[at].pane.has_pending_snapshot() {
+            app.screens[at].pane.term.scroll(.Top)
+            app.screens[at].pane.snap_dirty = true
+        }
+        app.act(at, move actions, false)
+        let _ = try { wires.own[i].session.flush_tx()? } catch { _ => 0u64 }
+        if wires.own[i].session.is_eof() { gone.push(id) }
+    }
+    for id in gone {
+        wires.drop(id)
+        app.lost(id, "", now)
+    }
+    reads
+}
+
+fn Wires.leave(move wires: Wires) needs { pty.PtySys, std.os.Libc, std.sys.Process } {
+    let Wires { links, own, jobs, .. } = move wires
+    for one in move jobs {
+        let Job { child, .. } = move one
+        child.abort()
+    }
+    for one in move own {
+        let Own { session, .. } = move one
+        let _ = session.kill_and_close()
+    }
+    for one in move links {
+        let Wire { link, .. } = move one
+        link.say("\"detach\"")
+        hang_up(move link)
+    }
+}
+
+fn Wires.look_at_running(wires: Wires, mut app: App) needs { std.sys.Fs } {
+    for i in 0..wires.own.len() {
+        if seen_running(wires.own[i].shell) is .Some(running) { app.now_running(wires.own[i].id, running) }
+    }
+}
+
+fn shell_of(app: App) -> Vec<str> needs { std.sys.Env } {
+    if app.settings.shell.len() > 0u64 { app.settings.shell.clone() } else { [std.sys.Env.var("SHELL") ?? "/bin/sh", "-l"] }
+}
+
+fn Wires.reader(wires: Wires, home: str) -> str needs { std.sys.Fs } {
+    let own = "${home}/.local/bin/${wires.program}"
+    if (try { std.sys.Fs.exists(own)? } catch { _ => false }) { own } else { wires.program.clone() }
+}

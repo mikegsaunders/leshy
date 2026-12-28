@@ -1,0 +1,334 @@
+namespace leshy
+
+const DEEPEST_INCLUDE: u64 = 8u64
+
+struct HostName {
+    alias: str,
+    name: str,
+}
+
+struct Settings {
+    font: str,
+    font_size: f32,
+    motion: bool,
+    tabs: Side,
+    scrollback: u64,
+    shell: Vec<str>,
+    hosts: Vec<HostName>,
+    keys: Vec<Binding>,
+    texts: Vec<str>,
+    calls: Vec<str>,
+    source: str,
+    machine: str,
+}
+
+@derive(std.Json, std.Eq)
+struct Choices {
+    recent: Vec<str> = [],
+    tabs: str = "",
+    motion: Option<bool> = .None,
+    tabs_over: str = "",
+    motion_over: Option<bool> = .None,
+}
+
+const SIDES: [(str, Side); 4] = [("bottom", .Bottom), ("left", .Left), ("right", .Right), ("machines", .Machines)]
+
+fn standard_settings(machine: str) -> Settings {
+    Settings {
+        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, tabs: .Bottom, scrollback: 50_000u64,
+        shell: [], hosts: [], keys: default_keys(), texts: [], calls: [], source: "", machine: machine.clone(),
+    }
+}
+
+fn side_named(name: str) -> Option<Side> {
+    for (known, side) in SIDES {
+        if known == name { return .Some(side) }
+    }
+    .None
+}
+
+fn name_of_side(side: Side) -> str {
+    for (name, known) in SIDES {
+        if known == side { return name.clone() }
+    }
+    ""
+}
+
+fn Settings.host(settings: Settings, alias: str) -> str {
+    for host in settings.hosts {
+        if host.alias == alias { return host.name.clone() }
+    }
+    alias.clone()
+}
+
+fn lua_text(text: str) -> str {
+    let safe = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+    "\"${safe}\""
+}
+
+fn as_program(source: str, machine: str, then: str) -> str {
+    "machine = ${lua_text(machine)} system = \"linux\" settings = (function()\n${source}\nend)()\n${then}"
+}
+
+fn evaluated(source: str) -> Result<lua.Value, str> {
+    try {
+        .Ok(lua.eval(std.bytes.of_str(source).view_of(), lua.Limits { max_steps: 2_000_000 })?)
+    } catch {
+        lua.Error { message, .. } => .Err("init.lua: ${message}"),
+    }
+}
+
+fn Settings.action_from(mut settings: Settings, value: lua.Value, written: str) -> Result<Option<Action>, str> {
+    match value {
+        .Str(_) => {
+            let name = value.to_str() ?? ""
+            if action_named(name) is .Some(action) { return .Ok(.Some(action)) }
+            if one_of(["opacity", "previous_screen", "next_screen", "center", "center_wide"], name) { return .Ok(.None) }
+            .Err("init.lua: keys: unknown action ${name}")
+        }
+        .Function => {
+            settings.calls.push(written.clone())
+            .Ok(.Some(.Call(settings.calls.len() - 1u64)))
+        }
+        .Table(_) => {
+            let text = if value.get_view("type") is .Some(text) { text.to_str() ?? "" } else { "" }
+            if text == "" { return .Err("init.lua: keys: ${written} needs an action") }
+            settings.texts.push(text)
+            .Ok(.Some(.Type(settings.texts.len() - 1u64)))
+        }
+        _ => .Err("init.lua: keys: ${written} needs an action"),
+    }
+}
+
+fn read_settings(source: str, machine: str) -> Result<Settings, str> {
+    let settings = standard_settings(machine)
+    settings.source = source.clone()
+    let table = match evaluated(as_program(source, machine, "return settings")) {
+        .Ok(value) => value,
+        .Err(why) => return .Err(why),
+    }
+    if table.is_nil() { return .Ok(settings) }
+    let .Table(entries) = table else { return .Err("init.lua should return a table, not a ${table.type_name()}") }
+    for entry in entries {
+        let key = entry.key.to_str() ?? ""
+        let value = entry.value
+        let wrong = "init.lua: ${key} can't be a ${value.type_name()}"
+        match key {
+            "font" => {
+                let .Some(text) = value.to_str() else { return .Err(wrong) }
+                settings.font = text
+            }
+            "font_size" => {
+                let .Some(size) = value.as_num() else { return .Err(wrong) }
+                settings.font_size = std.num.clamp(size, 6.0, 72.0).to_f32()
+            }
+            "motion" => {
+                let .Some(motion) = value.as_bool() else { return .Err(wrong) }
+                settings.motion = motion
+            }
+            "tabs" => {
+                let .Some(side) = side_named(value.to_str() ?? "") else { return .Err("init.lua: tabs is bottom, left, right or machines") }
+                settings.tabs = side
+            }
+            "scrollback" => {
+                let .Some(lines) = value.as_i64() else { return .Err(wrong) }
+                settings.scrollback = if lines > 0i64 { lines.to_u64() } else { 0u64 }
+            }
+            "shell" => {
+                let .Table(words) = value else { return .Err(wrong) }
+                settings.shell = []
+                for word in words { settings.shell.push(word.value.to_str() ?? "") }
+            }
+            "hosts" => {
+                let .Table(hosts) = value else { return .Err(wrong) }
+                for host in hosts { settings.hosts.push(HostName { alias: host.key.to_str() ?? "", name: host.value.to_str() ?? "" }) }
+            }
+            "keys" => {
+                let .Table(keys) = value else { return .Err(wrong) }
+                for each in keys {
+                    let written = each.key.to_str() ?? ""
+                    let .Some(chord) = chord(written) else { return .Err("init.lua: keys: unknown key ${written}") }
+                    let kept: Vec<Binding> = []
+                    for binding in settings.keys {
+                        if binding.chord != chord { kept.push(binding.clone()) }
+                    }
+                    settings.keys = kept
+                    if each.value.as_bool() == .Some(false) { continue }
+                    match move settings.action_from(each.value, written) {
+                        .Ok(.Some(action)) => settings.keys.push(Binding { chord, action }),
+                        .Ok(.None) => {}
+                        .Err(why) => return .Err(why.clone()),
+                    }
+                }
+            }
+            "opacity" | "decorations" => {}
+            _ => return .Err("init.lua: unknown setting ${key}"),
+        }
+    }
+    .Ok(settings)
+}
+
+fn Settings.call(mut settings: Settings, which: u64, name: str, remote: bool, selection: str) -> Result<Option<Action>, str> {
+    let written = lua_text(settings.calls[which])
+    let chosen = if selection == "" { "nil" } else { lua_text(selection) }
+    let then = "return settings.keys[${written}]({ name = ${lua_text(name)}, remote = ${remote}, selection = ${chosen} })"
+    let value = match evaluated(as_program(settings.source, settings.machine, then)) {
+        .Ok(value) => value,
+        .Err(why) => return .Err(why),
+    }
+    if value.is_nil() || value.as_bool() == .Some(false) { return .Ok(.None) }
+    if value is .Function { return .Err("init.lua: keys: a function should return an action") }
+    settings.action_from(value, settings.calls[which].clone())
+}
+
+fn choices_of(text: str) -> Choices {
+    try { std.json.decode<Choices>(text)? } catch { _ => Choices {} }
+}
+
+fn Settings.chosen(mut settings: Settings, choices: Choices) {
+    if choices.tabs_over == name_of_side(settings.tabs) && side_named(choices.tabs) is .Some(side) { settings.tabs = side }
+    if choices.motion_over == .Some(settings.motion) && choices.motion is .Some(motion) { settings.motion = motion }
+}
+
+fn ssh_again(argv: Vec<str>) -> Vec<str> {
+    let again: Vec<str> = ["ssh"]
+    let found = false
+    let i = 1u64
+    while i < argv.len() {
+        let arg = argv[i].clone()
+        i += 1u64
+        if !arg.starts_with("-") || arg == "-" {
+            if found { break }
+            found = true
+            again.push(arg)
+            continue
+        }
+        let takes = false
+        let once = false
+        for at in 1u64..arg.len() {
+            let flag = arg[at..at + 1u64]
+            if "DLRWNfnTsOt".contains(flag) { once = true }
+            if SSH_VALUE_OPTIONS.contains(flag) {
+                takes = at + 1u64 == arg.len()
+                break
+            }
+        }
+        if !once { again.push(arg) }
+        if takes && i < argv.len() {
+            if !once { again.push(argv[i].clone()) }
+            i += 1u64
+        }
+    }
+    again
+}
+
+struct Known {
+    names: Vec<str>,
+    block: Vec<str>,
+    for_git: bool,
+}
+
+fn Known.close(mut known: Known) {
+    for name in known.block {
+        if !known.for_git && !known.names.contains(name) { known.names.push(name.clone()) }
+    }
+    known.block = []
+    known.for_git = false
+}
+
+fn file_text(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+}
+
+fn included(pattern: str, home: str) -> Vec<str> needs { std.sys.Fs } {
+    let path = if pattern.starts_with("~/") {
+        "${home}${pattern[1u64..pattern.len()]}"
+    } else if pattern.starts_with("/") {
+        pattern.clone()
+    } else {
+        "${home}/.ssh/${pattern}"
+    }
+    if !path.contains("*") { return [path] }
+    let name = last_part(path)
+    let folder = path[0u64..path.len() - name.len()].clone()
+    let halves = name.split("*")
+    let entries = try { std.sys.Fs.list(folder)? } catch { _ => [] }
+    let found: Vec<str> = []
+    for entry in entries {
+        let hidden = halves[0u64] == "" && entry.name.starts_with(".")
+        if !hidden && entry.name.starts_with(halves[0u64]) && entry.name.ends_with(halves[halves.len() - 1u64]) { found.push("${folder}${entry.name}") }
+    }
+    found.sort()
+    found
+}
+
+fn read_known(path: str, home: str, depth: u64, mut known: Known) needs { std.sys.Fs } {
+    if depth > DEEPEST_INCLUDE { return }
+    for line in file_text(path).lines() {
+        let words = words_of(line.replace("=", " ").replace("\t", " ").replace("\"", "").replace("\r", ""))
+        if words.len() < 2u64 { continue }
+        match lowercase(words[0u64]) {
+            "host" => {
+                known.close()
+                for i in 1u64..words.len() {
+                    let name = words[i]
+                    if !name.contains("*") && !name.contains("?") && !name.contains("!") { known.block.push(name.clone()) }
+                }
+            }
+            "match" => known.close(),
+            "user" => {
+                if words[1u64] == "git" { known.for_git = true }
+            }
+            "include" => {
+                for i in 1u64..words.len() {
+                    for file in included(words[i], home) { read_known(file, home, depth + 1u64, mut known) }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn known_machines(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let known = Known { names: [], block: [], for_git: false }
+    read_known("${home}/.ssh/config", home, 0u64, mut known)
+    known.close()
+    known.names
+}
+
+test "init.lua changes what it names and leaves the rest" {
+    let read = read_settings("return { font_size = machine == \"fw16\" and 18 or 14, tabs = \"left\", hosts = { x1 = \"laptop\" }, keys = { [\"ctrl+0\"] = false, [\"ctrl+shift+p\"] = \"pick\", [\"ctrl+g\"] = { type = \"git status\" } } }", "fw16")
+    assert read is .Ok(settings)
+        && settings.font_size == 18.0 && settings.tabs == .Left && settings.host("x1") == "laptop" && settings.host("pi") == "pi"
+        && bound(settings.keys, Chord { ctrl: true, key: "0" }) is .None
+        && bound(settings.keys, Chord { ctrl: true, shift: true, key: "p" }) == .Some(Action.Pick)
+        && bound(settings.keys, Chord { ctrl: true, key: "g" }) == .Some(Action.Type(0u64)) && settings.texts[0u64] == "git status"
+        && settings.motion
+}
+
+test "mistakes in init.lua are explained" {
+    assert read_settings("return 4", "a") is .Err(why) && why == "init.lua should return a table, not a number"
+    assert read_settings("return { colour = 1 }", "a") is .Err(why) && why == "init.lua: unknown setting colour"
+    assert read_settings("return {", "a") is .Err(why) && why.starts_with("init.lua: ")
+    assert read_settings("while true do end", "a") is .Err(_)
+    assert read_settings("", "a") is .Ok(_)
+}
+
+test "a key can run a function that picks what to do" {
+    let read = read_settings("return { keys = { [\"ctrl+g\"] = function(pane) if pane.remote then return { type = \"uptime\" } end return \"pick\" end } }", "a")
+    let .Ok(settings) = read else { assert false; return }
+    let settings = settings.clone()
+    assert settings.call(0u64, "blog", false, "") is .Ok(.Some(action)) && action == .Pick
+    assert settings.call(0u64, "blog", true, "it's \"this\"\n") is .Ok(.Some(action)) && action == .Type(0u64)
+}
+
+test "what was chosen lasts until init.lua says something else" {
+    let settings = standard_settings("a")
+    let choices = Choices { tabs: "left", tabs_over: "bottom", motion: .Some(false), motion_over: .Some(false) }
+    settings.chosen(choices)
+    assert settings.tabs == .Left && settings.motion
+}
+
+test "another tab on the same machine leaves out what can only happen once" {
+    assert ssh_again(["ssh", "-t", "-L", "3000:localhost:3000", "-p", "22", "x1", "htop"]) == ["ssh", "-p", "22", "x1"]
+}

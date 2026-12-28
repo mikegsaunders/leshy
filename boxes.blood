@@ -1,0 +1,302 @@
+namespace leshy
+
+const WIDEST: u64 = 100u64
+const MARGIN: u64 = 3u64
+const PAD: u64 = 3u64
+const ABOVE: u64 = 2u64
+const SHORTEST_RUN: u64 = 20u64
+const FEWEST_ROWS: u64 = 6u64
+const SWEEP: u64 = 8u64
+const CELL_SHAPE: u64 = 2u64
+const LIT: u64 = 4u64
+const FADE: u64 = 10u64
+const SHORTEST_LIT: u64 = 10u64
+const READY_NS: u64 = 495_000_000u64
+const LIT_NS: u64 = 1_125_000_000u64
+const TOO_SMALL: str = "make the window bigger to see it all"
+const SPLIT_AT: u64 = 120u64
+
+struct Question {
+    title: str,
+    lines: Vec<(str, Look)>,
+    spare: u64,
+}
+
+@derive(Copy, std.Eq)
+struct Split {
+    main: Area,
+    side: Area,
+    line: Area,
+}
+
+fn less(from: u64, by: u64) -> u64 { if from > by { from - by } else { 0u64 } }
+
+fn placed(cols: u64, rows: u64, height: u64) -> Area {
+    let width = std.num.min(std.num.clamp(less(cols, MARGIN * 2u64), 2u64, WIDEST), cols)
+    let height = std.num.min(height, rows)
+    let tall = std.num.max(height, tallest(rows))
+    Area { x: (cols - width) / 2u64, y: (rows - tall) / 2u64, cols: width, rows: height }
+}
+
+fn tallest(rows: u64) -> u64 { std.num.max(rows * 3u64 / 4u64, std.num.min(rows, SHORTEST_RUN)) }
+
+fn room_in(cols: u64, rows: u64) -> u64 {
+    std.num.max(less(placed(cols, rows, rows).cols, PAD * 2u64), 1u64)
+}
+
+fn wrap(text: str, room: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    let used = 0u64
+    let words = text.split(" ")
+    for i in 0..words.len() {
+        let width = width_of(words[i])
+        if used > 0u64 && used + width > room {
+            lines.push(line)
+            line = ""
+            used = 0u64
+        }
+        let word = if i + 1u64 < words.len() { "${words[i]} " } else { words[i].clone() }
+        for letter in word.chars() {
+            let wide = ui.tokens.scalar_width(letter)
+            if used + wide > room {
+                lines.push(line)
+                line = ""
+                used = 0u64
+            }
+            line.push(std.text.from_scalar(letter))
+            used += wide
+        }
+    }
+    lines.push(line)
+    lines
+}
+
+fn visible(text: str) -> str {
+    let out = ""
+    for letter in text.chars() {
+        let hidden = letter < 32u32 || (letter >= 127u32 && letter < 160u32)
+            || (letter >= 0x200bu32 && letter <= 0x200fu32) || (letter >= 0x202au32 && letter <= 0x202eu32)
+            || (letter >= 0x2060u32 && letter <= 0x206fu32) || letter == 0xfeffu32 || letter == 0xadu32
+        out.push(if hidden { "\u{fffd}" } else { std.text.from_scalar(letter) })
+    }
+    out
+}
+
+fn command_question(command: str, why: str, from: str, folder: str, home: str) -> Question {
+    Question {
+        title: "${visible(from)} wants to run",
+        lines: [
+            (visible(command), bold(INK)),
+            ("", plain(QUIET)),
+            (visible(why), plain(QUIET)),
+            ("in ${visible(short_path(folder, home))}", plain(QUIET)),
+        ],
+        spare: 1u64,
+    }
+}
+
+fn link_question(address: str, from: str, beside: bool) -> Question {
+    let does = if beside { "show" } else { "open" }
+    Question {
+        title: "${visible(from)} wants to ${does}",
+        lines: [
+            (visible(address), bold(INK)),
+            ("", plain(QUIET)),
+            (if beside { "beside this session" } else { "in this computer's browser" }, plain(QUIET)),
+        ],
+        spare: 0u64,
+    }
+}
+
+fn Question.wrapped(question: Question, room: u64) -> Vec<(str, Look)> {
+    let out: Vec<(str, Look)> = []
+    for (text, look) in question.lines {
+        for line in wrap(text, room) { out.push((line.clone(), look)) }
+    }
+    out
+}
+
+fn Question.height(question: Question, cols: u64, rows: u64) -> u64 {
+    question.wrapped(room_in(cols, rows)).len() + ABOVE * 2u64 + question.spare
+}
+
+fn Question.fits(question: Question, cols: u64, rows: u64) -> bool {
+    question.height(cols, rows) <= rows && room_in(cols, rows) >= 14u64
+}
+
+fn Question.program_area(question: Question, cols: u64, rows: u64) -> Area {
+    let whole = placed(cols, rows, tallest(rows))
+    let asked = question.wrapped(room_in(cols, rows)).len() + ABOVE + 1u64
+    let below = less(whole.rows, asked + 1u64)
+    let (above, height) = if below >= FEWEST_ROWS { (asked, below) } else { (1u64, std.num.max(less(whole.rows, 2u64), 1u64)) }
+    Area {
+        x: whole.x + std.num.min(PAD, whole.cols / 2u64),
+        y: whole.y + above,
+        cols: std.num.max(less(whole.cols, PAD * 2u64), 2u64),
+        rows: height,
+    }
+}
+
+fn blend(from: u32, to: u32, faded: u64) -> u32 {
+    let mixed = 0u32
+    for shift in [16u32, 8u32, 0u32] {
+        let (a, b) = (((from >> shift) & 255u32).to_u64(), ((to >> shift) & 255u32).to_u64())
+        mixed = mixed | (((a * (FADE - faded) + b * faded) / FADE).to_u32() << shift)
+    }
+    mixed
+}
+
+struct Pen {
+    area: Area,
+    since: Option<u64>,
+}
+
+fn Pen.put(pen: Pen, mut sheet: Sheet, x: u64, y: u64, mark: str) {
+    let (width, height) = (pen.area.cols, pen.area.rows)
+    let (at_x, at_y) = (pen.area.x + x, pen.area.y + y)
+    let .Some(since) = pen.since else {
+        let _ = sheet.write(at_x, at_y, sheet.cols, mark, plain(QUIET))
+        return
+    }
+    let step = since / STEP_NS
+    let side = (height - 1u64) * CELL_SHAPE
+    let whole = width - 1u64 + side
+    let gone = x + (height - 1u64 - y) * CELL_SHAPE
+    let lit = std.num.min(std.num.max(side * 5u64 / 8u64, SHORTEST_LIT), width / 2u64)
+    let faded = std.num.min(less(step, SWEEP + GRAINS.len + LIT), FADE)
+    let colour = if whole - gone <= lit { blend(ALERT, QUIET, faded) } else { QUIET }
+    let drawn = gone * SWEEP / (whole + 1u64)
+    if step < drawn { return }
+    let grain = if step - drawn < GRAINS.len { GRAINS[step - drawn].clone() } else { mark.clone() }
+    let _ = sheet.write(at_x, at_y, sheet.cols, grain, plain(colour))
+}
+
+fn cut_short(text: str, room: u64) -> str {
+    if width_of(text) <= room { return text.clone() }
+    let out = ""
+    let used = 0u64
+    for letter in text.chars() {
+        let wide = ui.tokens.scalar_width(letter)
+        if used + wide + 1u64 > room { break }
+        out.push(std.text.from_scalar(letter))
+        used += wide
+    }
+    if room > 0u64 { out.push("…") }
+    out
+}
+
+fn border(mut sheet: Sheet, area: Area, title: str, title_look: Look, hint: str, since: Option<u64>) {
+    let (width, height) = (area.cols, area.rows)
+    if width < 2u64 || height < 2u64 { return }
+    let pen = Pen { area, since: if since is .Some(since) && since >= LIT_NS { .None } else { since } }
+    let title = cut_short(title, less(width, 6u64))
+    let hint = cut_short(hint, less(width, 6u64))
+    let title_end = 2u64 + if title == "" { 0u64 } else { width_of(title) + 2u64 }
+    let hint_start = less(width, 2u64 + if hint == "" { 0u64 } else { width_of(hint) + 2u64 })
+    for x in 1u64..width - 1u64 {
+        if x < 2u64 || x >= title_end { pen.put(mut sheet, x, 0u64, "─") }
+        if x < hint_start || x + 2u64 >= width { pen.put(mut sheet, x, height - 1u64, "─") }
+    }
+    for y in 1u64..height - 1u64 {
+        pen.put(mut sheet, 0u64, y, "│")
+        pen.put(mut sheet, width - 1u64, y, "│")
+    }
+    pen.put(mut sheet, 0u64, 0u64, "╭")
+    pen.put(mut sheet, width - 1u64, 0u64, "╮")
+    pen.put(mut sheet, 0u64, height - 1u64, "╰")
+    pen.put(mut sheet, width - 1u64, height - 1u64, "╯")
+    let _ = sheet.write(area.x + 3u64, area.y, area.x + width, title, title_look)
+    let _ = sheet.write(area.x + hint_start + 1u64, area.y + height - 1u64, area.x + width, hint, plain(ALERT))
+}
+
+fn Question.draw(question: Question, mut sheet: Sheet, area: Area, fits: bool, since: Option<u64>) {
+    border(mut sheet, area, question.title, bold(ALERT), if fits { "" } else { TOO_SMALL }, since)
+    question.draw_lines(mut sheet, area)
+}
+
+fn Question.draw_lines(question: Question, mut sheet: Sheet, area: Area) {
+    let lines = question.wrapped(std.num.max(less(area.cols, PAD * 2u64), 1u64))
+    for i in 0..lines.len() {
+        if ABOVE + i + ABOVE >= area.rows + 0u64 { break }
+        let (text, look) = lines[i]
+        let _ = sheet.write(area.x + PAD, area.y + ABOVE + i, area.x + area.cols - 1u64, text, look)
+    }
+}
+
+fn split(cols: u64, rows: u64) -> Split {
+    if cols >= SPLIT_AT {
+        let main = cols * 11u64 / 20u64
+        let line = Area { x: main + 1u64, y: 0u64, cols: cols - main - 1u64, rows }
+        return Split {
+            main: Area { x: 0u64, y: 0u64, cols: main, rows },
+            side: Area { x: line.x + 2u64, y: 1u64, cols: line.cols - 2u64, rows: std.num.max(less(rows, 1u64), 1u64) },
+            line,
+        }
+    }
+    let below = std.num.max(rows * 2u64 / 5u64, 2u64)
+    let main = std.num.max(less(rows, below), 1u64)
+    Split {
+        main: Area { x: 0u64, y: 0u64, cols, rows: main },
+        side: Area { x: 0u64, y: main + 1u64, cols, rows: below - 1u64 },
+        line: Area { x: 0u64, y: main, cols, rows: 1u64 },
+    }
+}
+
+fn Split.draw(split: Split, mut sheet: Sheet, x: u64, y: u64, command: str, code: Option<u32>, focused: bool) {
+    let line = Area { x: split.line.x + x, y: split.line.y + y, ..split.line }
+    let end = line.x + line.cols
+    let _ = sheet.write(line.x, line.y, end, if line.rows > 1u64 { "╭" } else { "─" }, plain(QUIET))
+    for down in 1u64..line.rows { let _ = sheet.write(line.x, line.y + down, end, "│", plain(QUIET)) }
+    for at in line.x + 1u64..end { let _ = sheet.write(at, line.y, end, "─", plain(QUIET)) }
+    let state = if code is .Some(code) { " exit ${code} " } else { "" }
+    let title = cut_short(visible(command), less(line.cols, width_of(state) + 6u64))
+    let _ = sheet.write(line.x + 2u64, line.y, end, " ${title} ", if focused { bold(INK) } else { plain(QUIET) })
+    if state != "" { let _ = sheet.write(end - width_of(state) - 1u64, line.y, end, state, plain(INK)) }
+}
+
+fn a_question(command: str) -> Question { command_question(command, "to try it", "claude", "/home/me/dev", "/home/me") }
+
+test "a box shows the whole command before it can run" {
+    let question = a_question("sudo dnf install clang")
+    assert question.title == "claude wants to run"
+    assert question.fits(80u64, 24u64)
+    let long = ""
+    for _ in 0u64..400u64 { long.push("word ") }
+    assert !a_question(long).fits(80u64, 24u64)
+}
+
+test "nothing in a command can hide" {
+    assert visible("rm\u{202e} x\ty") == "rm\u{fffd} x\u{fffd}y"
+}
+
+test "a box is drawn with its title, words and place" {
+    let question = a_question("ls -la")
+    let sheet = blank_sheet(40u64, 12u64)
+    let area = placed(40u64, 12u64, question.height(40u64, 12u64))
+    question.draw(mut sheet, area, true, .None)
+    assert sheet.line(area.y).contains("╭─ claude wants to run ─")
+    assert sheet.line(area.y + 2u64).contains("│  ls -la")
+    assert sheet.line(area.y + 5u64).contains("in ~/dev")
+    assert sheet.line(area.y + area.rows - 1u64).contains("╰─")
+}
+
+test "a box starts from its bottom left corner" {
+    let sheet = blank_sheet(30u64, 8u64)
+    border(mut sheet, Area { x: 0u64, y: 0u64, cols: 30u64, rows: 8u64 }, "", plain(INK), "", .Some(0u64))
+    assert sheet.line(7u64).starts_with(".")
+    assert sheet.line(0u64).trim() == ""
+}
+
+test "words wrap, and long ones break" {
+    assert wrap("one two three", 8u64) == ["one two ", "three"]
+    assert wrap("abcdefghij", 4u64) == ["abcd", "efgh", "ij"]
+    assert wrap("", 4u64) == [""]
+}
+
+test "a pane goes beside when there is room, and below when not" {
+    let wide = split(140u64, 40u64)
+    assert wide.main.cols == 77u64 && wide.side.x == 80u64 && wide.side.x + wide.side.cols == 140u64
+    let narrow = split(80u64, 30u64)
+    assert narrow.main.rows == 18u64 && narrow.side == Area { x: 0u64, y: 19u64, cols: 80u64, rows: 11u64 }
+}

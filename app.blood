@@ -1,0 +1,1216 @@
+namespace leshy
+
+const EDGE: f32 = 6.0
+const NOTE_NS: u64 = 2_000_000_000u64
+const LONGEST_NOTE: u64 = 60u64
+const FITTING_NS: u64 = 700_000_000u64
+const STRAY_KEYS_NS: u64 = 500_000_000u64
+const AFTER_TYPING_NS: u64 = 1_000_000_000u64
+const FIRST_PAUSE_NS: u64 = 1_000_000_000u64
+const LONGEST_PAUSE_NS: u64 = 10_000_000_000u64
+const UNSEEN: f32 = 0.5
+const SMALLEST_FONT: f32 = 6.0
+const LARGEST_FONT: f32 = 72.0
+
+struct Screen {
+    wire: u64,
+    pane: ui.terminal.PaneState,
+    joined: bool,
+    asked: vt.GridSize,
+    working: bool,
+    ended: bool,
+    rang: bool,
+    from_top: bool,
+}
+
+struct AskBox {
+    ask: u64,
+    request: Request,
+    question: Question,
+    address: str,
+    since: u64,
+    started: bool,
+    wire: u64,
+    used: u64,
+}
+
+struct Beside {
+    session: u64,
+    wire: u64,
+    command: str,
+    code: Option<u32>,
+    focused: bool,
+}
+
+struct Tab {
+    id: u64,
+    base: u64,
+    session: u64,
+    machine: Vec<str>,
+    called: str,
+    running: Foreground,
+    wanted: bool,
+    seen: u64,
+    away: bool,
+    tried: u64,
+    pause: u64,
+    asks: Vec<Ask>,
+    visits: Vec<str>,
+    box: Option<AskBox>,
+    side: Option<Beside>,
+}
+
+struct Placed {
+    wire: u64,
+    area: Area,
+    dim: bool,
+}
+
+struct Canvas {
+    pane: ui.terminal.PaneState,
+    codes: std.bytes.Bytes,
+    area: Area,
+    shown: bool,
+}
+
+struct Fitting {
+    grid: vt.GridSize,
+    since: u64,
+}
+
+struct Note {
+    text: str,
+    until: u64,
+}
+
+struct Faces {
+    regular: u8,
+    bold: u8,
+    emoji: bool,
+}
+
+enum Todo {
+    Say { wire: u64, text: str },
+    Type { wire: u64, bytes: std.bytes.Bytes },
+    Drop { wire: u64 },
+    Follow { wire: u64, machine: Vec<str>, session: u64 },
+    Create { wire: u64, machine: Vec<str>, folder: str, run: Option<str>, grid: vt.GridSize },
+    Reopen { wire: u64, machine: Vec<str> },
+    Shell { wire: u64, folder: str, grid: vt.GridSize },
+    Program { wire: u64, argv: Vec<str>, grid: vt.GridSize },
+    ResizeOwn { wire: u64, grid: vt.GridSize, pixels: Option<vt.PixelSize> },
+    Copy(str),
+    Paste,
+    Open(str),
+    Show(str),
+    Through { machine: Vec<str>, url: str, there: u64 },
+    Fetch { tab: u64, machine: Vec<str>, path: str, document: bool },
+    Find { tab: u64, path: str, document: bool },
+    Read { wire: u64, path: str, grid: vt.GridSize },
+    Grow { cols: u64, rows: u64 },
+    Measure,
+    Fullscreen,
+    OpenPalette,
+    Remember,
+}
+
+struct App {
+    tabs: Vec<Tab>,
+    at: u64,
+    screens: Vec<Screen>,
+    closed: Vec<Vec<str>>,
+    next: u64,
+    looks: u64,
+    joining: bool,
+    width: f32,
+    height: f32,
+    metrics: ui.terminal.CellMetrics,
+    font_size: f32,
+    zoom: f32,
+    faces: Faces,
+    settings: Settings,
+    here: str,
+    home: str,
+    places: Vec<Placed>,
+    hits: Vec<Hit>,
+    whole: Area,
+    chrome: Canvas,
+    over: Canvas,
+    note: Option<Note>,
+    palette: Option<Palette>,
+    picker: Option<Picker>,
+    recent: Vec<str>,
+    held_paste: str,
+    focused: bool,
+    fitting: Option<Fitting>,
+    typed: u64,
+    arrived: u64,
+    pressed: Option<Address>,
+    hovered: Option<Hovered>,
+    box_closed: u64,
+    renamed: u64,
+    began: u64,
+    changed: bool,
+    todo: Vec<Todo>,
+    quit: bool,
+}
+
+fn grid_of(area: Area) -> vt.GridSize { vt.GridSize { rows: area.rows, cols: area.cols } }
+
+fn wire_size(grid: vt.GridSize, metrics: ui.terminal.CellMetrics) -> Size {
+    Size {
+        cols: grid.cols.to_u16(),
+        rows: grid.rows.to_u16(),
+        cell_width: (metrics.cell_w * metrics.scale_factor).to_u32(),
+        cell_height: (metrics.cell_h * metrics.scale_factor).to_u32(),
+    }
+}
+
+fn dressed_pane(grid: vt.GridSize, scrollback: u64, metrics: ui.terminal.CellMetrics, font_size: f32, faces: Faces) -> ui.terminal.PaneState {
+    let pane = ui.terminal.PaneState.with_scrollback(grid.rows, grid.cols, .Dark, scrollback, ui.terminal.HostPlatform.current())
+    pane.set_custom_theme(spacedust(), .Dark)
+    pane.set_metrics(metrics, font_size)
+    pane.mono_face = faces.regular
+    pane.bold_face = faces.bold
+    pane.color_emoji_icons = faces.emoji
+    pane
+}
+
+fn canvas(metrics: ui.terminal.CellMetrics, font_size: f32, faces: Faces) -> Canvas {
+    let grid = vt.GridSize { rows: 1u64, cols: 1u64 }
+    Canvas {
+        pane: dressed_pane(grid, 0u64, metrics, font_size, faces),
+        codes: std.bytes.Bytes.new(),
+        area: Area { x: 0u64, y: 0u64, cols: 1u64, rows: 1u64 },
+        shown: false,
+    }
+}
+
+fn Canvas.show(mut canvas: Canvas, area: Area, sheet: Sheet) -> bool {
+    let codes = sheet.as_codes()
+    let same = canvas.shown && canvas.area == area && canvas.codes.view_of() == codes.view_of()
+    if same { return false }
+    if canvas.area.cols != area.cols || canvas.area.rows != area.rows {
+        canvas.pane.term.resize_with_pixels(grid_of(area), .None)
+    }
+    let unused: Vec<ui.terminal.PaneAction> = []
+    canvas.pane.feed_deferred(codes.view_of(), 0u64, mut unused)
+    canvas.pane.focused = true
+    canvas.codes = move codes
+    canvas.area = area
+    canvas.shown = true
+    true
+}
+
+fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, move settings: Settings, here: str, home: str, now: u64) -> App {
+    App {
+        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64, joining: false,
+        width: 0.0, height: 0.0, metrics, font_size, zoom: settings.font_size,
+        chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
+        faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
+        whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
+        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, fitting: .None,
+        typed: 0u64, arrived: 0u64, pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
+    }
+}
+
+fn App.cols(app: App) -> u64 {
+    let room = app.width - 2.0 * EDGE
+    if room < app.metrics.cell_w { 1u64 } else { std.f32.floor(room / app.metrics.cell_w + 0.001).to_u64() }
+}
+
+fn App.rows(app: App) -> u64 {
+    if app.height < app.metrics.cell_h { 1u64 } else { std.f32.floor(app.height / app.metrics.cell_h + 0.001).to_u64() }
+}
+
+fn App.screen_at(app: App, wire: u64) -> u64 {
+    for i in 0..app.screens.len() {
+        if app.screens[i].wire == wire { return i }
+    }
+    NOTHING
+}
+
+fn App.tab_with(app: App, wire: u64) -> u64 {
+    for i in 0..app.tabs.len() {
+        let tab = app.tabs[i]
+        if tab.base == wire { return i }
+        if tab.side is .Some(side) && side.wire == wire { return i }
+        if tab.box is .Some(box) && box.wire == wire { return i }
+    }
+    NOTHING
+}
+
+fn App.add_screen(mut app: App, joined: bool) -> u64 {
+    let wire = app.next
+    app.next += 1u64
+    let pane = dressed_pane(vt.GridSize { rows: 24u64, cols: 80u64 }, app.settings.scrollback, app.metrics, app.font_size, app.faces)
+    app.screens.push(Screen { wire, pane, joined, asked: vt.GridSize { rows: 0u64, cols: 0u64 }, working: false, ended: false, rang: false, from_top: false })
+    wire
+}
+
+fn App.drop_screen(mut app: App, wire: u64) {
+    if wire == 0u64 { return }
+    let at = app.screen_at(wire)
+    if at != NOTHING { forget(mut app.screens, at) }
+    app.todo.push(.Drop { wire })
+}
+
+fn App.add_tab(mut app: App, joined: bool, session: u64, machine: Vec<str>, called: str) -> u64 {
+    let base = app.add_screen(joined)
+    app.tabs.push(Tab {
+        id: base, base, session, machine: machine.clone(), called: called.clone(), running: Foreground {}, wanted: false,
+        seen: 0u64, away: false, tried: 0u64, pause: FIRST_PAUSE_NS, asks: [], visits: [], box: .None, side: .None,
+    })
+    app.changed = true
+    app.tabs.len() - 1u64
+}
+
+fn App.join(mut app: App, session: u64, machine: Vec<str>, called: str) -> u64 {
+    let at = app.add_tab(true, session, machine, called)
+    app.todo.push(.Follow { wire: app.tabs[at].base, machine: machine.clone(), session })
+    at
+}
+
+fn App.open(mut app: App, machine: Vec<str>, folder: str, run: Option<str>) -> u64 {
+    let at = app.add_tab(app.joining || machine.len() > 0u64, 0u64, machine, if machine.len() > 0u64 { "shell" } else { folder_name(folder, app.home) })
+    let (wire, grid) = (app.tabs[at].base, grid_of(app.whole))
+    if app.joining || machine.len() > 0u64 {
+        app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid })
+    } else {
+        app.todo.push(.Shell { wire, folder: folder.clone(), grid })
+    }
+    at
+}
+
+fn App.tell(mut app: App, text: str, now: u64) {
+    app.note = .Some(Note { text: cut_short(visible(text), LONGEST_NOTE), until: now + NOTE_NS })
+    app.changed = true
+}
+
+fn App.place_of(app: App, tab: Tab) -> (str, bool) {
+    let alias = ssh_alias(tab.running.argv) ?? ssh_alias(tab.machine) ?? ""
+    if alias == "" { return (app.settings.host(app.here), false) }
+    (app.settings.host(alias), true)
+}
+
+fn App.folder_of(app: App, tab: Tab) -> str {
+    if tab.running.folder != "" { return tab.running.folder.clone() }
+    let at = app.screen_at(tab.base)
+    if at != NOTHING && !app.screens[at].joined { app.screens[at].pane.term.cwd() } else { "" }
+}
+
+fn App.name_of_tab(app: App, tab: Tab) -> str {
+    let at = app.screen_at(tab.base)
+    let title = if at == NOTHING { "" } else { app.screens[at].pane.term.title() }
+    if tab.running.argv.len() == 0u64 {
+        let folder = app.folder_of(tab)
+        if folder == "" && tab.called != "" { return shorten(tab.called, LONGEST_NAME) }
+        return shorten(folder_name(folder, app.home), LONGEST_NAME)
+    }
+    name_of(tab.running, title, app.home)
+}
+
+fn App.mark_of(app: App, tab: Tab) -> Mark {
+    if tab.wanted { return .Wanted }
+    let at = app.screen_at(tab.base)
+    if at != NOTHING && app.screens[at].working && !tab.away { .Working } else { .Quiet }
+}
+
+fn App.groups(app: App) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    for i in 0..app.tabs.len() {
+        let tab = app.tabs[i]
+        let (place, remote) = app.place_of(tab)
+        let label = Label {
+            text: app.name_of_tab(tab),
+            agent: agent_in(tab.running.argv) is .Some(_),
+            tab: i,
+            current: i == app.at,
+            mark: app.mark_of(tab),
+            seen: tab.seen,
+        }
+        let found = NOTHING
+        for g in 0..groups.len() {
+            if groups[g].name == place { found = g }
+        }
+        if found == NOTHING {
+            groups.push(Group { name: place, remote, away: tab.away, labels: [move label] })
+        } else {
+            if tab.away { groups[found].away = true }
+            groups[found].labels.push(move label)
+        }
+    }
+    let sorted: Vec<Group> = []
+    for remote in [false, true] {
+        for group in groups {
+            if group.remote == remote { sorted.push(group.clone()) }
+        }
+    }
+    for g in 0..sorted.len() {
+        let folders: Vec<str> = []
+        for label in sorted[g].labels {
+            let tab = app.tabs[label.tab]
+            folders.push(if ssh_alias(tab.running.argv) is .Some(_) { "" } else { folder_name(app.folder_of(tab), app.home) })
+        }
+        tell_apart(mut sorted[g].labels, folders)
+    }
+    sorted
+}
+
+fn App.sweep(app: App, now: u64) -> Option<u64> {
+    if app.settings.motion { .Some(elapsed(app.began, now) / PACE_NS) } else { .None }
+}
+
+fn App.waiting_boxes(app: App) -> u64 {
+    if app.at >= app.tabs.len() { return 0u64 }
+    app.tabs[app.at].asks.len()
+}
+
+fn App.bar(app: App, now: u64) -> Bar {
+    let groups = app.groups()
+    let (note, note_colour) = if app.hovered is .Some(hovered) && hovered.address.hidden {
+        (visible(hovered.address.url), QUIET)
+    } else if app.note is .Some(note) {
+        (note.text.clone(), QUIET)
+    } else if app.held_paste != "" {
+        ("has line breaks, paste again to send", ALERT)
+    } else if app.waiting_boxes() > 0u64 {
+        let count = app.waiting_boxes()
+        (if count == 1u64 { "a command is waiting" } else { "${count} commands waiting" }, ALERT)
+    } else {
+        ("", QUIET)
+    }
+    let since = elapsed(app.renamed, now)
+    let settling = app.settings.motion && since < 60u64 * STEP_NS
+    Bar { groups, side: app.settings.tabs, since: if settling { .Some(since) } else { .None }, note, note_colour, sweep: app.sweep(now) }
+}
+
+fn App.moving(app: App, now: u64) -> bool {
+    if app.note is .Some(_) { return true }
+    if !app.settings.motion { return false }
+    if elapsed(app.renamed, now) < 60u64 * STEP_NS { return true }
+    if app.palette is .Some(palette) && elapsed(palette.since, now) < LIT_NS { return true }
+    for tab in app.tabs {
+        if app.mark_of(tab) == .Working { return true }
+    }
+    if app.at < app.tabs.len() && app.tabs[app.at].box is .Some(box) {
+        return box.started || elapsed(box.since, now) < LIT_NS
+    }
+    false
+}
+
+fn App.front(app: App) -> u64 {
+    if app.at >= app.tabs.len() { return 0u64 }
+    let tab = app.tabs[app.at]
+    if tab.box is .Some(box) { return box.wire }
+    if tab.side is .Some(side) && side.focused && side.wire != 0u64 { return side.wire }
+    tab.base
+}
+
+fn App.want_size(mut app: App, wire: u64, area: Area, now: u64) {
+    let at = app.screen_at(wire)
+    let grid = grid_of(area)
+    if at == NOTHING || app.screens[at].asked == grid { return }
+    if !app.screens[at].joined {
+        app.screens[at].asked = grid
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.screens[at].pane.handle_input(ui.terminal.PaneInput.Resize {
+            width_pt: area.cols.to_f32() * app.metrics.cell_w + 0.01,
+            height_pt: area.rows.to_f32() * app.metrics.cell_h + 0.01,
+        }, now, mut actions)
+        app.act(at, move actions, false)
+        return
+    }
+    if app.at < app.tabs.len() && app.tabs[app.at].base == wire && app.fitting is .Some(fitting) {
+        if fitting.since == std.u64.MAX || (fitting.grid != grid && elapsed(fitting.since, now) < FITTING_NS) { return }
+        app.fitting = .None
+    }
+    app.screens[at].asked = grid
+    let size = asks_to_resize(wire_size(grid, app.metrics))
+    app.todo.push(.Say { wire, text: size })
+}
+
+fn App.box_area(app: App, box: AskBox) -> Area {
+    let (cols, rows) = (app.whole.cols, app.whole.rows)
+    let area = placed(cols, rows, box.question.height(cols, rows))
+    if box.wire != 0u64 {
+        let inside = box.question.program_area(cols, rows)
+        let end = inside.y + box.used + 1u64
+        area.y = std.num.min(area.y, inside.y - 1u64)
+        area.rows = std.num.min(std.num.max(area.rows, end - area.y), rows - area.y)
+    }
+    area
+}
+
+fn App.used_rows(app: App, wire: u64) -> u64 {
+    let at = app.screen_at(wire)
+    if at == NOTHING { return 1u64 }
+    let snap = app.screens[at].pane.snap
+    let used = 1u64
+    for y in 0..snap.rows.len() {
+        for run in snap.rows[y].runs {
+            if run.text.trim() != "" { used = y + 1u64 }
+        }
+    }
+    if snap.cursor is .Visible { row, .. } { used = std.num.max(used, row + 1u64) }
+    used
+}
+
+fn App.arrange(mut app: App, now: u64) {
+    if app.tabs.len() == 0u64 { return }
+    let (cols, rows) = (app.cols(), app.rows())
+    let bar = app.bar(now)
+    app.whole = bar.pane(cols, rows)
+    let whole = app.whole
+    let sheet = blank_sheet(cols, rows)
+    app.hits = bar.draw(mut sheet)
+    app.places.clear()
+    let tab = app.tabs[app.at].clone()
+    let covered = tab.box is .Some(_) || app.palette is .Some(_)
+    let base = whole
+    if tab.side is .Some(side) {
+        let split = split(whole.cols, whole.rows)
+        base = Area { x: whole.x + split.main.x, y: whole.y + split.main.y, ..split.main }
+        let area = Area { x: whole.x + split.side.x, y: whole.y + split.side.y, ..split.side }
+        split.draw(mut sheet, whole.x, whole.y, side.command, side.code, side.focused)
+        app.want_size(tab.base, base, now)
+        if side.wire != 0u64 {
+            app.want_size(side.wire, area, now)
+            app.places.push(Placed { wire: side.wire, area, dim: covered })
+        }
+    } else {
+        app.want_size(tab.base, base, now)
+    }
+    app.places.push(Placed { wire: tab.base, area: base, dim: covered || tab.away })
+    let _ = app.chrome.show(Area { x: 0u64, y: 0u64, cols, rows }, sheet)
+
+    let motion = app.settings.motion
+    if app.palette is .Some(palette) {
+        let palette = palette.clone()
+        if palette.place(whole.cols, whole.rows) {
+            let since = elapsed(palette.since, now) * 27u64 / 20u64
+            let drawn = palette.draw(if motion { .Some(since) } else { .None })
+            let area = Area { x: whole.x + palette.area.x, y: whole.y + palette.area.y, ..palette.area }
+            let _ = app.over.show(area, drawn)
+        }
+        app.palette = .Some(palette)
+        return
+    }
+    let .Some(box) = tab.box else {
+        app.over.shown = false
+        return
+    }
+    let box = box.clone()
+    if box.wire != 0u64 {
+        let inside = box.question.program_area(whole.cols, whole.rows)
+        app.want_size(box.wire, inside, now)
+        box.used = std.num.min(std.num.max(box.used, app.used_rows(box.wire)), inside.rows)
+        app.tabs[app.at].box = .Some(box.clone())
+        app.places.push(Placed {
+            wire: box.wire,
+            area: Area { x: whole.x + inside.x, y: whole.y + inside.y, cols: inside.cols, rows: box.used },
+            dim: false,
+        })
+    }
+    let area = app.box_area(box)
+    let drawn = blank_sheet(area.cols, area.rows)
+    let own = Area { x: 0u64, y: 0u64, ..area }
+    let since = elapsed(box.since, now)
+    if !box.started {
+        box.question.draw(mut drawn, own, box.question.fits(whole.cols, whole.rows), if motion { .Some(since) } else { .None })
+    } else {
+        border(mut drawn, own, "running", bold(QUIET), "", if motion && box.wire == 0u64 { .Some(since) } else { .None })
+        draw_running(mut drawn, 3u64, 0u64, less(area.cols, 3u64), "running", app.sweep(now))
+        let hidden = box.wire != 0u64 && box.question.program_area(whole.cols, whole.rows).y == area.y + 1u64
+        if !hidden { box.question.draw_lines(mut drawn, own) }
+    }
+    let _ = app.over.show(Area { x: whole.x + area.x, y: whole.y + area.y, ..area }, drawn)
+}
+
+fn App.act(mut app: App, at: u64, move actions: Vec<ui.terminal.PaneAction>, typed: bool) {
+    let (wire, joined) = (app.screens[at].wire, app.screens[at].joined)
+    for action in move actions {
+        match move action {
+            .SendBytes(bytes) => {
+                if typed || !joined { app.todo.push(.Type { wire, bytes: move bytes }) }
+            }
+            .ResizePty { size, pixels } => {
+                if !joined { app.todo.push(.ResizeOwn { wire, grid: size, pixels }) }
+            }
+            .CopyText(text) => app.todo.push(.Copy(text)),
+            .Bell => {
+                app.screens[at].rang = true
+                app.changed = true
+            }
+            .OpenLink(target) => {
+                if typed && target is .Url(address) { app.todo.push(.Open(address)) }
+            }
+            .RequestPaste => {
+                if typed { app.todo.push(.Paste) }
+            }
+            .TitleChanged(_) | .CwdChanged(_) => { app.changed = true }
+            .OscExt(event) => {
+                if event is .Progress { state, .. } {
+                    app.report(at, state == .Normal || state == .Indeterminate)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn App.report(mut app: App, at: u64, working: bool) {
+    if app.screens[at].working && !working { app.screens[at].ended = true }
+    if app.screens[at].working != working { app.changed = true }
+    app.screens[at].working = working
+}
+
+fn App.attend(mut app: App) {
+    for i in 0..app.tabs.len() {
+        let at = app.screen_at(app.tabs[i].base)
+        if at == NOTHING { continue }
+        let (rang, ended, working) = (app.screens[at].rang, app.screens[at].ended, app.screens[at].working)
+        app.screens[at].rang = false
+        app.screens[at].ended = false
+        let wanted = rang || (!working && (app.tabs[i].wanted || ended))
+        if i == app.at && app.focused {
+            if wanted { app.todo.push(.Say { wire: app.tabs[i].base, text: "\"looking\"" }) }
+            wanted = false
+        }
+        if wanted != app.tabs[i].wanted { app.changed = true }
+        app.tabs[i].wanted = wanted
+    }
+}
+
+fn App.look_here(mut app: App, now: u64) {
+    if app.at >= app.tabs.len() { return }
+    app.looks += 1u64
+    app.tabs[app.at].seen = app.looks
+    app.tabs[app.at].wanted = false
+    if app.tabs[app.at].box is .Some(box) && !box.started {
+        app.tabs[app.at].box = .Some(AskBox { since: now, ..box.clone() })
+    }
+    app.todo.push(.Say { wire: app.tabs[app.at].base, text: "\"looking\"" })
+    app.changed = true
+}
+
+fn App.tell_focus(mut app: App, focused: bool, now: u64) {
+    let at = app.screen_at(app.front())
+    if at == NOTHING { return }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    app.screens[at].pane.handle_input(ui.terminal.PaneInput.Focus(focused), now, mut actions)
+    app.screens[at].pane.dirty = true
+    app.act(at, move actions, true)
+}
+
+fn App.go_to(mut app: App, at: u64, now: u64) {
+    if at == app.at || at >= app.tabs.len() { return }
+    let before = if app.at < app.tabs.len() { app.place_of(app.tabs[app.at]).0 } else { "" }
+    app.palette = .None
+    app.picker = .None
+    app.hovered = .None
+    app.held_paste = ""
+    app.tell_focus(false, now)
+    app.at = at
+    if app.place_of(app.tabs[at]).0 != before { app.renamed = now }
+    app.look_here(now)
+    app.tell_focus(app.focused, now)
+}
+
+fn App.remove(mut app: App, at: u64, now: u64) {
+    if app.tabs.len() == 1u64 {
+        app.quit = true
+        return
+    }
+    if at == app.at {
+        let place = app.place_of(app.tabs[at]).0
+        let best = NOTHING
+        for i in 0..app.tabs.len() {
+            if i == at { continue }
+            if best == NOTHING { best = i; continue }
+            let same = app.place_of(app.tabs[i]).0 == place
+            let best_same = app.place_of(app.tabs[best]).0 == place
+            if (same && !best_same) || (same == best_same && app.tabs[i].seen > app.tabs[best].seen) { best = i }
+        }
+        app.go_to(best, now)
+    }
+    let gone = app.tabs[at].clone()
+    forget(mut app.tabs, at)
+    if app.at > at { app.at -= 1u64 }
+    app.drop_screen(gone.base)
+    if gone.side is .Some(side) { app.drop_screen(side.wire) }
+    if gone.box is .Some(box) { app.drop_screen(box.wire) }
+    app.changed = true
+}
+
+fn App.step(mut app: App, forward: bool, machines: bool, now: u64) -> bool {
+    let groups = app.groups()
+    let stops: Vec<u64> = []
+    let from = 0u64
+    for group in groups {
+        if machines {
+            if group.current() { from = stops.len() }
+            stops.push(group.last_seen())
+        } else if group.current() {
+            for label in group.labels {
+                if label.current { from = stops.len() }
+                stops.push(label.tab)
+            }
+        }
+    }
+    if stops.len() < 2u64 { return false }
+    app.go_to(stops[(from + if forward { 1u64 } else { stops.len() - 1u64 }) % stops.len()], now)
+    true
+}
+
+fn App.next_waiting(mut app: App, now: u64) -> bool {
+    let count = app.tabs.len()
+    for by in 1u64..count {
+        let at = (app.at + by) % count
+        let tab = app.tabs[at]
+        if tab.wanted || tab.asks.len() > 0u64 || tab.box is .Some(_) {
+            app.go_to(at, now)
+            return true
+        }
+    }
+    false
+}
+
+fn App.close(mut app: App, now: u64) {
+    let tab = app.tabs[app.at].clone()
+    if tab.box is .Some(_) {
+        app.tell("finish with the box first", now)
+        return
+    }
+    if tab.side is .Some(side) && (!tab.away || side.session == 0u64) {
+        if side.session != 0u64 { app.todo.push(.Say { wire: tab.base, text: asks_to_close_beside(tab.session) }) }
+        app.drop_screen(side.wire)
+        app.tabs[app.at].side = .None
+        app.tell_focus(app.focused, now)
+        app.changed = true
+        return
+    }
+    let name = app.name_of_tab(tab)
+    app.todo.push(.Say { wire: tab.base, text: "\"close\"" })
+    let joined = app.screens[app.screen_at(tab.base)].joined
+    if joined { app.closed.push(tab.machine.clone()) }
+    app.remove(app.at, now)
+    if app.quit { return }
+    let undo = key_for(app.settings.keys, .Reopen)
+    if tab.away {
+        app.tell("closed ${name}, which may still be running there", now)
+    } else if joined && undo != "" {
+        app.tell("closed ${name}, ${undo} brings it back", now)
+    } else {
+        app.tell("closed ${name}", now)
+    }
+}
+
+fn App.new_tab(mut app: App, same_machine: bool, now: u64) {
+    let tab = app.tabs[app.at].clone()
+    let folder = if ssh_alias(tab.running.argv) is .Some(_) { "" } else { app.folder_of(tab) }
+    let at = if !same_machine {
+        app.open([], if tab.machine.len() == 0u64 { folder } else { "" }, .None)
+    } else if tab.machine.len() > 0u64 {
+        app.open(tab.machine, folder, .None)
+    } else if ssh_alias(tab.running.argv) is .Some(_) && app.joining {
+        app.open(ssh_again(tab.running.argv), "", .None)
+    } else {
+        app.open([], folder, .None)
+    }
+    app.go_to(at, now)
+}
+
+fn App.focus_side(mut app: App, focused: bool, now: u64) -> bool {
+    if app.at >= app.tabs.len() { return false }
+    let .Some(side) = app.tabs[app.at].side else { return false }
+    if side.wire == 0u64 || side.focused == focused { return side.focused == focused }
+    let side = side.clone()
+    app.tell_focus(false, now)
+    app.tabs[app.at].side = .Some(Beside { focused, ..side })
+    app.tell_focus(app.focused, now)
+    app.changed = true
+    true
+}
+
+fn App.perform(mut app: App, action: Action, now: u64) -> bool {
+    app.changed = true
+    match action {
+        .Palette => app.todo.push(.OpenPalette),
+        .WebPage => {
+            app.tell("leshy can't show web pages yet", now)
+        }
+        .Copy => {
+            let at = app.screen_at(app.front())
+            if at == NOTHING || app.screens[at].pane.selection is .None { return true }
+            let actions: Vec<ui.terminal.PaneAction> = []
+            app.screens[at].pane.handle_input(ui.terminal.PaneInput.Copy, now, mut actions)
+            app.act(at, move actions, true)
+        }
+        .Paste => app.todo.push(.Paste),
+        .Pick => app.start_picking(now),
+        .ZoomIn => app.set_zoom(app.zoom + 1.0),
+        .ZoomOut => app.set_zoom(app.zoom - 1.0),
+        .ZoomReset => app.set_zoom(app.settings.font_size),
+        .Close => app.close(now),
+        .Reopen => {
+            if !app.joining && app.closed.len() == 0u64 {
+                app.tell("nothing to bring back", now)
+                return true
+            }
+            let machine: Vec<str> = []
+            if app.closed.len() > 0u64 { machine = app.closed.pop() ?? [] }
+            let at = app.add_tab(true, 0u64, machine, "")
+            app.todo.push(.Reopen { wire: app.tabs[at].base, machine })
+            app.go_to(at, now)
+        }
+        .Hide => { app.quit = true }
+        .NewTab => app.new_tab(true, now),
+        .NewLocalTab => app.new_tab(false, now),
+        .PreviousTab => return app.step(false, false, now),
+        .NextTab => return app.step(true, false, now),
+        .PreviousMachine => return app.step(false, true, now),
+        .NextMachine => return app.step(true, true, now),
+        .NextWaiting => return app.next_waiting(now),
+        .OtherPane => {
+            let .Some(side) = app.tabs[app.at].side else { return false }
+            if app.tabs[app.at].box is .Some(_) { return false }
+            return app.focus_side(!side.focused, now)
+        }
+        .Fullscreen => app.todo.push(.Fullscreen),
+        .Type(which) => app.type_text(app.settings.texts[which].clone()),
+        .Call(which) => return app.call(which, now),
+    }
+    true
+}
+
+fn App.type_text(mut app: App, text: str) {
+    let wire = app.front()
+    if wire == 0u64 { return }
+    let bytes = std.bytes.Bytes.from_vec(std.bytes.of_str(text))
+    app.todo.push(.Type { wire, bytes: move bytes })
+}
+
+fn App.call(mut app: App, which: u64, now: u64) -> bool {
+    let (place, remote) = app.place_of(app.tabs[app.at])
+    let selection = ""
+    let at = app.screen_at(app.front())
+    if at != NOTHING && app.screens[at].pane.selection is .Some(_) {
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.screens[at].pane.handle_input(ui.terminal.PaneInput.Copy, now, mut actions)
+        for action in actions {
+            if action is .CopyText(text) { selection = text.clone() }
+        }
+    }
+    match app.settings.call(which, place, remote, selection) {
+        .Ok(.Some(action)) => return app.perform(action, now),
+        .Ok(.None) => {}
+        .Err(why) => app.tell(why, now),
+    }
+    true
+}
+
+fn App.set_zoom(mut app: App, size: f32) {
+    app.zoom = if size < SMALLEST_FONT { SMALLEST_FONT } else if size > LARGEST_FONT { LARGEST_FONT } else { size }
+    app.todo.push(.Measure)
+}
+
+fn App.remeasure(mut app: App, metrics: ui.terminal.CellMetrics, font_size: f32) {
+    app.metrics = metrics
+    app.font_size = font_size
+    for i in 0..app.screens.len() {
+        app.screens[i].pane.set_metrics(metrics, font_size)
+        app.screens[i].pane.dirty = true
+        app.screens[i].asked = vt.GridSize { rows: 0u64, cols: 0u64 }
+    }
+    app.chrome.pane.set_metrics(metrics, font_size)
+    app.over.pane.set_metrics(metrics, font_size)
+    app.changed = true
+}
+
+fn App.reload(mut app: App, source: str, choices: Choices, now: u64) {
+    let size = app.settings.font_size
+    match read_settings(source, app.settings.machine) {
+        .Ok(settings) => {
+            app.settings = settings.clone()
+            app.settings.chosen(choices)
+            app.tell("settings updated", now)
+        }
+        .Err(why) => app.tell(why, now),
+    }
+    if app.settings.font_size != size { app.set_zoom(app.settings.font_size) }
+}
+
+fn App.start_picking(mut app: App, now: u64) {
+    let at = app.screen_at(app.front())
+    if at == NOTHING { return }
+    if app.screens[at].pane.has_pending_snapshot() { app.screens[at].pane.flush_snapshot() }
+    app.picker = open_picker(app.screens[at].pane.snap)
+    if app.picker is .None {
+        app.tell("nothing to pick", now)
+        return
+    }
+    app.show_picked()
+}
+
+fn App.show_picked(mut app: App) {
+    let at = app.screen_at(app.front())
+    if at == NOTHING { return }
+    app.screens[at].pane.selection = if app.picker is .Some(picker) { picker.selection(app.screens[at].pane.snap) } else { .None }
+    app.screens[at].pane.dirty = true
+}
+
+fn App.paste(mut app: App, text: str, now: u64) {
+    if text == "" { return }
+    if app.palette is .Some(palette) {
+        let palette = palette.clone()
+        palette.insert(text)
+        app.palette = .Some(palette)
+        app.changed = true
+        return
+    }
+    let at = app.screen_at(app.front())
+    if at == NOTHING { return }
+    app.changed = true
+    let bracketed = app.screens[at].pane.term.modes().bracketed_paste
+    let risky = text.contains("\x1b[201~") || (!bracketed && (text.contains("\n") || text.contains("\r")))
+    if risky && app.held_paste != text {
+        app.held_paste = text.clone()
+        return
+    }
+    app.held_paste = ""
+    let bytes = std.bytes.Bytes.with_capacity(text.len() + 12u64)
+    if bracketed {
+        bytes.push_str("\x1b[200~")
+        bytes.push_str(text.replace("\x1b", " "))
+        bytes.push_str("\x1b[201~")
+    } else {
+        bytes.push_str(text.replace("\r\n", "\r").replace("\n", "\r").replace("\x1b", " "))
+    }
+    app.screens[at].pane.term.scroll(.Bottom)
+    app.screens[at].pane.snap_dirty = true
+    app.todo.push(.Type { wire: app.screens[at].wire, bytes: move bytes })
+}
+
+fn App.press_box(mut app: App, pressed: Chord, held: bool, now: u64) -> bool {
+    let .Some(box) = app.tabs[app.at].box else { return false }
+    let box = box.clone()
+    if box.wire != 0u64 { return false }
+    let base = app.tabs[app.at].base
+    let ready = box.question.fits(app.whole.cols, app.whole.rows) && elapsed(box.since, now) >= READY_NS
+    if held || box.started { return true }
+    if pressed.is("escape") {
+        if box.address == "" { app.todo.push(.Say { wire: base, text: asks_to_dismiss(box.ask) }) }
+        app.close_box(now)
+    } else if pressed.is("enter") && ready {
+        if box.address != "" {
+            app.todo.push(.Open(box.address))
+            app.close_box(now)
+        } else {
+            let inside = box.question.program_area(app.whole.cols, app.whole.rows)
+            app.todo.push(.Say { wire: base, text: asks_to_run(box.ask, wire_size(grid_of(inside), app.metrics)) })
+            app.tabs[app.at].box = .Some(AskBox { started: true, since: now, ..box })
+        }
+    }
+    app.changed = true
+    true
+}
+
+fn App.close_box(mut app: App, now: u64) {
+    if app.tabs[app.at].box is .Some(box) { app.drop_screen(box.wire) }
+    app.tabs[app.at].box = .None
+    app.box_closed = now
+    app.held_paste = ""
+    app.changed = true
+}
+
+fn App.press(mut app: App, pressed: Chord, text: str, held: bool, now: u64) -> bool {
+    app.typed = now
+    app.hovered = .None
+    let action = bound(app.settings.keys, pressed)
+    if app.palette is .Some(palette) {
+        let palette = palette.clone()
+        if action == .Some(Action.Palette) {
+            app.palette = .None
+            app.changed = true
+            return true
+        }
+        if action == .Some(Action.Paste) {
+            app.todo.push(.Paste)
+            return true
+        }
+        let outcome = palette.press(pressed, text)
+        app.palette = .Some(palette)
+        app.changed = true
+        if outcome is .NotOurs {
+            if action is .Some(action) {
+                app.palette = .None
+                let _ = app.perform(action, now)
+            }
+            return true
+        }
+        app.finish_palette(move outcome, now)
+        return true
+    }
+    if app.picker is .Some(picker) {
+        let picker = picker.clone()
+        let key = match action {
+            .Some(.Pick) => Chord { key: "up" },
+            .Some(.Copy) => Chord { key: "enter" },
+            _ => pressed.clone(),
+        }
+        let outcome = picker.press(key)
+        app.picker = .None
+        app.changed = true
+        match move outcome {
+            .Waiting => { app.picker = .Some(picker) }
+            .Copy(text) => {
+                app.tell("copied ${text}", now)
+                app.todo.push(.Copy(text))
+            }
+            .Put(text) => app.paste(text, now),
+            .Cancelled => {}
+            .NotOurs => {
+                app.show_picked()
+                return app.press(pressed, text, held, now)
+            }
+        }
+        app.show_picked()
+        return true
+    }
+    if action is .Some(action) && app.perform(action, now) { return true }
+    let for_box = pressed.key == "escape" || pressed.key == "enter" || (pressed.key == "c" && pressed.ctrl)
+    if for_box && app.box_closed > 0u64 && elapsed(app.box_closed, now) < STRAY_KEYS_NS { return true }
+    if app.press_box(pressed, held, now) { return true }
+    if app.held_paste != "" {
+        app.held_paste = ""
+        app.changed = true
+    }
+    if app.reading() {
+        app.read_on(pressed.key)
+        return true
+    }
+    app.front() == 0u64
+}
+
+fn App.finish_palette(mut app: App, move outcome: Outcome, now: u64) {
+    match move outcome {
+        .Waiting | .NotOurs => {}
+        .Closed => { app.palette = .None }
+        .Chose(entry) => {
+            app.palette = .None
+            if !(entry.does is .Go(_)) { app.used(entry.name) }
+            match entry.does {
+                .Act(action) => {
+                    if !app.perform(action, now) { app.tell("nowhere to go", now) }
+                }
+                .Go(id) => {
+                    let at = NOTHING
+                    for i in 0..app.tabs.len() {
+                        if app.tabs[i].id == id { at = i }
+                    }
+                    if at == NOTHING { app.tell("that tab has gone", now) } else { app.go_to(at, now) }
+                }
+                .Join(session) => {
+                    let at = app.join(session, [], entry.name)
+                    app.go_to(at, now)
+                }
+                .Visit(argv) => {
+                    let at = app.open(ssh_again(argv), "", .None)
+                    app.go_to(at, now)
+                }
+                .PutTabs(side) => {
+                    app.settings.tabs = side
+                    if side == .Machines && app.groups().len() < 2u64 {
+                        app.tell("shows once a second machine is open", now)
+                    } else if side != .Bottom && app.tabs.len() < 2u64 {
+                        app.tell("shows once a second tab is open", now)
+                    }
+                    app.todo.push(.Remember)
+                }
+                .SetMotion(motion) => {
+                    app.settings.motion = motion
+                    app.tell("animation is ${if motion { "on" } else { "off" }}", now)
+                    app.todo.push(.Remember)
+                }
+            }
+        }
+    }
+    app.changed = true
+}
+
+fn App.used(mut app: App, name: str) {
+    let recent: Vec<str> = [name.clone()]
+    for each in app.recent {
+        if each != name && recent.len() < 20u64 { recent.push(each.clone()) }
+    }
+    app.recent = recent
+    app.todo.push(.Remember)
+}
+
+fn App.click(mut app: App, x: u64, y: u64, now: u64) -> bool {
+    app.typed = now
+    if app.picker is .Some(_) {
+        app.picker = .None
+        app.show_picked()
+        app.changed = true
+        return true
+    }
+    if app.palette is .Some(palette) {
+        let palette = palette.clone()
+        let inside = app.whole.holds(x, y)
+        let outcome: Outcome = if inside { palette.click(x - app.whole.x, y - app.whole.y) } else { .Closed }
+        app.palette = .Some(palette)
+        app.finish_palette(move outcome, now)
+        return true
+    }
+    if !app.whole.holds(x, y) {
+        for hit in app.hits {
+            if hit.area.holds(x, y) {
+                app.go_to(hit.tab, now)
+                return true
+            }
+        }
+        return true
+    }
+    if app.tabs[app.at].box is .Some(_) { return false }
+    if app.tabs[app.at].side is .Some(side) {
+        let over = NOTHING
+        for place in app.places {
+            if place.area.holds(x, y) { over = place.wire }
+        }
+        let _ = app.focus_side(over == side.wire && side.wire != 0u64, now)
+    }
+    false
+}
+
+fn App.tick(mut app: App, now: u64) {
+    if app.note is .Some(note) && now >= note.until {
+        app.note = .None
+        app.changed = true
+    }
+    for i in 0..app.tabs.len() {
+        let tab = app.tabs[i]
+        if !tab.away || elapsed(tab.tried, now) < tab.pause { continue }
+        app.todo.push(.Follow { wire: tab.base, machine: tab.machine.clone(), session: tab.session })
+        app.tabs[i].tried = now
+        app.tabs[i].pause = std.num.min(app.tabs[i].pause * 2u64, LONGEST_PAUSE_NS)
+    }
+    if app.at >= app.tabs.len() || app.tabs[app.at].box is .Some(_) { return }
+    let tab = app.tabs[app.at]
+    if tab.asks.len() == 0u64 && tab.visits.len() == 0u64 { return }
+    if app.palette is .Some(_) || app.picker is .Some(_) || app.held_paste != "" { return }
+    if elapsed(app.typed, now) < AFTER_TYPING_NS { return }
+    let front = app.screen_at(app.front())
+    if front != NOTHING && app.screens[front].pane.selection is .Some(_) { return }
+    if tab.asks.len() > 0u64 {
+        let ask = app.tabs[app.at].asks[0u64].clone()
+        forget(mut app.tabs[app.at].asks, 0u64)
+        app.tabs[app.at].box = .Some(box_for(ask, app.home, now))
+    } else {
+        let address = app.tabs[app.at].visits[0u64].clone()
+        forget(mut app.tabs[app.at].visits, 0u64)
+        let from = app.name_of_tab(app.tabs[app.at])
+        app.tabs[app.at].box = .Some(AskBox { ask: 0u64, request: Request { command: "" }, question: link_question(address, from, false), address, since: now, started: false, wire: 0u64, used: 1u64 })
+    }
+    app.changed = true
+}
+
+fn box_for(ask: Ask, home: str, now: u64) -> AskBox {
+    let request = ask.request
+    AskBox {
+        ask: ask.id,
+        request: request.clone(),
+        question: command_question(request.command, request.why, request.from, request.cwd, home),
+        address: "", since: now, started: ask.running is .Some(_), wire: 0u64, used: 1u64,
+    }
+}
+
+fn elapsed(since: u64, now: u64) -> u64 { if now > since { now - since } else { 0u64 } }
+
+fn forget<T>(mut items: Vec<T>, at: u64) {
+    try { let _ = items.remove(at)? } catch { _ => {} }
+}
+
+fn App.link_under(app: App, wire: u64, x: u64, y: u64, ctrl: bool) -> Option<Address> {
+    let at = app.screen_at(wire)
+    if at == NOTHING { return .None }
+    let for_program = !(app.screens[at].pane.term.modes().mouse_tracking is .None) && !ctrl
+    let agent = app.at < app.tabs.len() && agent_in(app.tabs[app.at].running.argv) is .Some(_)
+    if for_program && !agent { return .None }
+    let found = address_at(app.screens[at].pane.snap, x, y)
+    if for_program && found is .Some(address) && !(leads(address.url) is .Document) { return .None }
+    found
+}
+
+fn App.follow_link(mut app: App, url: str, now: u64) {
+    let tab = app.tabs[app.at].clone()
+    let (place, remote) = app.place_of(tab)
+    let reached = tab.machine.len() > 0u64 && ssh_alias(tab.running.argv) is .None
+    let kind = leads(url)
+    if kind is .Web {
+        let there: Option<u64> = if remote { port_there(url) } else { .None }
+        if there is .Some(port) {
+            if reached {
+                app.todo.push(.Through { machine: tab.machine.clone(), url: url.clone(), there: port })
+            } else {
+                app.tell("that address only works on ${place}", now)
+            }
+        } else {
+            app.todo.push(.Open(url.clone()))
+        }
+        return
+    }
+    if remote && !reached {
+        app.tell("that file is on ${place}", now)
+        return
+    }
+    let document = kind is .Document
+    let folder = app.folder_of(tab)
+    if reached {
+        let path = if url.starts_with("~/") || url.starts_with("/") { url.clone() } else { "${folder}/${url}" }
+        app.todo.push(.Fetch { tab: tab.id, machine: tab.machine.clone(), path, document })
+    } else {
+        app.todo.push(.Find { tab: tab.id, path: found_from(url, app.home, folder), document })
+    }
+}
+
+fn App.read_beside(mut app: App, tab: u64, path: str, name: str, now: u64) {
+    for t in 0..app.tabs.len() {
+        if app.tabs[t].id != tab { continue }
+        if app.tabs[t].side is .Some(side) {
+            if side.session != 0u64 { app.todo.push(.Say { wire: app.tabs[t].base, text: asks_to_close_beside(app.tabs[t].session) }) }
+            app.drop_screen(side.wire)
+        }
+        let wire = app.add_screen(false)
+        app.screens[app.screens.len() - 1u64].from_top = true
+        app.tabs[t].side = .Some(Beside { session: 0u64, wire, command: name.clone(), code: .None, focused: false })
+        app.todo.push(.Read { wire, path: path.clone(), grid: grid_of(split(app.whole.cols, app.whole.rows).side) })
+        app.changed = true
+        if t == app.at { let _ = app.focus_side(true, now) }
+    }
+}
+
+fn App.reading(app: App) -> bool {
+    if app.at >= app.tabs.len() { return false }
+    let tab = app.tabs[app.at]
+    tab.box is .None && tab.side is .Some(side) && side.session == 0u64 && side.focused
+}
+
+fn App.read_on(mut app: App, key: str) {
+    let at = app.screen_at(app.front())
+    if at == NOTHING { return }
+    let page = std.num.max(app.screens[at].pane.term.size().rows, 2u64) - 1u64
+    match key {
+        "up" => app.screens[at].pane.term.scroll(.Delta(1i64)),
+        "down" => app.screens[at].pane.term.scroll(.Delta(-1i64)),
+        "pageup" => app.screens[at].pane.term.scroll(.Delta(page.to_i64())),
+        "pagedown" | "space" => app.screens[at].pane.term.scroll(.Delta(0i64 - page.to_i64())),
+        "home" => app.screens[at].pane.term.scroll(.Top),
+        "end" => app.screens[at].pane.term.scroll(.Bottom),
+        _ => return,
+    }
+    app.screens[at].from_top = false
+    app.screens[at].pane.snap_dirty = true
+    app.screens[at].pane.dirty = true
+}

@@ -1,0 +1,40 @@
+namespace leshy
+
+fn children() -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let threads = try { std.sys.Fs.list("/proc/self/task")? } catch { _ => [] }
+    for thread in threads {
+        for child in words_of(file_text("/proc/self/task/${thread.name}/children").trim()) { found.push(child.clone()) }
+    }
+    found
+}
+
+fn newest_child(before: Vec<str>) -> str needs { std.sys.Fs } {
+    for child in children() {
+        if !before.contains(child) { return child.clone() }
+    }
+    ""
+}
+
+fn in_front(stat: str) -> str {
+    let end = std.text.rfind(stat, ")") catch { NotFound => 0u64 }
+    let words = words_of(stat[end..stat.len()].clone())
+    if words.len() > 6u64 && !words[6u64].starts_with("-") { words[6u64].clone() } else { "" }
+}
+
+fn seen_running(shell: str) -> Option<Foreground> needs { std.sys.Fs } {
+    if shell == "" { return .None }
+    let group = in_front(file_text("/proc/${shell}/stat"))
+    if group == "" || group == "0" { return .None }
+    let argv: Vec<str> = []
+    for word in file_text("/proc/${group}/cmdline").split("\0") { argv.push(word.clone()) }
+    if argv.len() > 0u64 && argv[argv.len() - 1u64] == "" { forget(mut argv, argv.len() - 1u64) }
+    if argv.len() == 0u64 { return .None }
+    let folder = try { std.sys.Fs.read_link("/proc/${group}/cwd")? } catch { _ => "" }
+    .Some(Foreground { argv, folder })
+}
+
+test "the program in front is read from the shell's own record" {
+    assert in_front("123 (ba) sh) S 1 123 123 34816 456 4194304") == "456"
+    assert in_front("123 (sh) S 1 123 123 0 -1 4194304") == ""
+}

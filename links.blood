@@ -1,0 +1,233 @@
+namespace leshy
+
+const PICTURES: [str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf"]
+const DOCUMENTS: [str; 2] = [".md", ".markdown"]
+const LINK_ENDS: str = "\"'`<>|│┃"
+const PUNCTUATION: str = ".,:;!?…*"
+const MOST_LINES: u64 = 12u64
+const LARGEST_COPY: u64 = 67_108_864u64
+
+struct Address {
+    url: str,
+    letters: Vec<Spot>,
+    hidden: bool,
+}
+
+struct Hovered {
+    wire: u64,
+    address: Address,
+    col: u64,
+    row: u64,
+}
+
+enum Leads {
+    Web,
+    Picture,
+    Document,
+    Nowhere,
+}
+
+fn is_letter(text: str) -> bool {
+    if text == "" { return false }
+    let c = text.byte(0u64)
+    is_word_letter(c | 32u8) || (c >= '0' && c <= '9') || c >= 128u8
+}
+
+fn ends_with_one(text: str, endings: [str]) -> bool {
+    let low = lowercase(text)
+    for i in 0..endings.len {
+        if low.ends_with(endings[i]) && low.len() > endings[i].len() && !low.ends_with("/${endings[i]}") { return true }
+    }
+    false
+}
+
+fn leads(url: str) -> Leads {
+    let low = lowercase(url)
+    for scheme in ["https://", "http://"] {
+        if low.starts_with(scheme) {
+            let rest = low[scheme.len()..low.len()].clone()
+            return if rest != "" && (is_letter(rest) || rest.starts_with("[")) { .Web } else { .Nowhere }
+        }
+    }
+    if url == "" || low.contains("://") { return .Nowhere }
+    let begins = is_letter(url) || "/~._".contains(url[0u64..1u64])
+    if begins && ends_with_one(url, DOCUMENTS) { return .Document }
+    if (url.starts_with("/") || url.starts_with("~/")) && ends_with_one(url, PICTURES) { return .Picture }
+    .Nowhere
+}
+
+fn without_line(url: str) -> str {
+    let end = url.len()
+    while end > 0u64 && (url.byte(end - 1u64) == ':' || (url.byte(end - 1u64) >= '0' && url.byte(end - 1u64) <= '9')) { end -= 1u64 }
+    let bare = url[0u64..end].clone()
+    if leads(bare) is .Document { bare } else { url.clone() }
+}
+
+fn word_end(line: Vec<Letter>, from: u64, most: u64) -> u64 {
+    let end = from
+    while end < most && !line[end].blank() && !line[end].one_of(LINK_ENDS) { end += 1u64 }
+    end
+}
+
+fn end_of_link(word: Vec<Letter>) -> u64 {
+    let open: Vec<str> = []
+    let end = word.len()
+    for i in 0..word.len() {
+        let text = word[i].text
+        match text {
+            "(" => open.push(")"),
+            "[" => open.push("]"),
+            "{" => open.push("}"),
+            ")" | "]" | "}" => {
+                if open.len() == 0u64 || open[open.len() - 1u64] != text {
+                    end = i
+                    break
+                }
+                forget(mut open, open.len() - 1u64)
+            }
+            _ => {}
+        }
+    }
+    while end > 0u64 && word[end - 1u64].one_of(PUNCTUATION) { end -= 1u64 }
+    end
+}
+
+fn carry_on(lines: Vec<Vec<Letter>>, at: u64, mut word: Vec<Letter>, cols: u64) {
+    let full = word.len() > 0u64 && word[word.len() - 1u64].x + 1u64 + WRAP_SLACK >= cols
+    for next in at + 1u64..std.num.min(lines.len(), at + 1u64 + MOST_LINES) {
+        if !full { return }
+        let end = trim_frame(lines[next])
+        let from = skip_margin(lines[next])
+        if from >= end { return }
+        let stop = word_end(lines[next], from, end)
+        let more = text_of(lines[next], from, stop)
+        let alone = stop == end
+        let like = false
+        for i in 0..more.len() {
+            let c = more.byte(i)
+            if "/=&?%#_0123456789".contains(std.text.from_scalar(c.to_u32())) { like = true }
+        }
+        if stop == from || more.starts_with("http") || !(alone || like) { return }
+        for i in from..stop { word.push(lines[next][i].clone()) }
+        full = alone && lines[next][stop - 1u64].x + 1u64 + WRAP_SLACK >= cols
+    }
+}
+
+fn address_among(rows: Vec<Vec<Letter>>, wrapped: Vec<bool>, cols: u64, x: u64, y: u64) -> Option<Address> {
+    let lines = joined_lines(rows, wrapped)
+    for at in 0..lines.len() {
+        let line = lines[at]
+        let start = 0u64
+        while start < line.len() {
+            let after_gap = start == 0u64 || line[start - 1u64].blank() || line[start - 1u64].one_of("\"'`<>|│┃([")
+            let starts_web = line[start].one_of("hH") && lowercase(text_of(line, start, std.num.min(line.len(), start + 4u64))) == "http"
+            let web = starts_web && (start == 0u64 || !is_letter(line[start - 1u64].text))
+            if line[start].blank() || !(after_gap || web) {
+                start += 1u64
+                continue
+            }
+            let stop = word_end(line, start, line.len())
+            if stop == start {
+                start += 1u64
+                continue
+            }
+            let word: Vec<Letter> = []
+            for i in start..stop { word.push(line[i].clone()) }
+            if stop >= trim_frame(line) { carry_on(lines, at, mut word, cols) }
+            let end = end_of_link(word)
+            let url = without_line(text_of(word, 0u64, end))
+            if leads(url) is .Nowhere {
+                start += 1u64
+                continue
+            }
+            let letters: Vec<Spot> = []
+            for i in 0..end { letters.push(Spot { y: word[i].y, x: word[i].x }) }
+            if letters.contains(Spot { y, x }) { return .Some(Address { url, letters, hidden: false }) }
+            start = stop
+        }
+    }
+    .None
+}
+
+fn address_at(snap: vt.Snapshot, x: u64, y: u64) -> Option<Address> {
+    if y >= snap.rows.len() { return .None }
+    let (rows, wrapped) = letters_of(snap)
+    let written = address_among(rows, wrapped, snap.size.cols, x, y)
+    for link in snap.rows[y].links {
+        if x < link.start_col || x >= link.end_col { continue }
+        if written is .Some(written) && leads(written.url) is .Document { break }
+        if !is_web(link.uri) { return .None }
+        let letters: Vec<Spot> = []
+        let shown = ""
+        for col in link.start_col..std.num.min(link.end_col, snap.size.cols) {
+            letters.push(Spot { y, x: col })
+            shown.push(rows[y][col].text)
+        }
+        let hidden = !link.uri.contains(shown.trim().replace("https://", "")) || shown.trim().len() < 8u64
+        return .Some(Address { url: link.uri.clone(), letters, hidden })
+    }
+    written
+}
+
+fn site_of(url: str) -> str {
+    let from = (std.text.find(url, "://") catch { NotFound => 0u64 }) + 3u64
+    let end = from
+    while end < url.len() && !"/?#\\".contains(url[end..next_boundary(url, end)]) { end += 1u64 }
+    url[from..end].clone()
+}
+
+fn port_there(url: str) -> Option<u64> {
+    let site = lowercase(site_of(url))
+    let colon = std.text.rfind(site, ":") catch { NotFound => site.len() }
+    let bracket = std.text.rfind(site, "]") catch { NotFound => 0u64 }
+    if colon < bracket { colon = site.len() }
+    let host = site[0u64..colon].clone()
+    if host.ends_with(".") { host = host[0u64..host.len() - 1u64].clone() }
+    let local = host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "0.0.0.0" || host == "[::1]" || host == "[::]"
+    if !local { return .None }
+    if colon >= site.len() { return .Some(if lowercase(url).starts_with("https") { 443u64 } else { 80u64 }) }
+    let port = 0u64
+    for i in colon + 1u64..site.len() {
+        let c = site.byte(i)
+        if c < '0' || c > '9' || port > 65_535u64 { return .None }
+        port = port * 10u64 + (c - '0').to_u64()
+    }
+    if port == 0u64 || port > 65_535u64 { .None } else { .Some(port) }
+}
+
+fn through(url: str, port: u64) -> str {
+    let site = site_of(url)
+    let from = (std.text.find(url, "://") catch { NotFound => 0u64 }) + 3u64
+    "${url[0u64..from]}localhost:${port}${url[from + site.len()..url.len()]}"
+}
+
+fn found_from(path: str, home: str, folder: str) -> str {
+    if path.starts_with("~/") { return "${home}${path[1u64..path.len()]}" }
+    if path.starts_with("/") || folder == "" { return path.clone() }
+    "${folder}/${path}"
+}
+
+fn address_in(text: [str], x: u64, y: u64) -> str {
+    let (rows, wrapped) = screen_of(text, 40u64)
+    if address_among(rows, wrapped, 40u64, x, y) is .Some(found) { found.url.clone() } else { "" }
+}
+
+test "links end where a reader would end them" {
+    assert address_in(["see https://a.org/b(c), or not"], 6u64, 0u64) == "https://a.org/b(c)"
+    assert address_in(["(https://a.org/b). Yes"], 3u64, 0u64) == "https://a.org/b"
+    assert address_in(["(https://a.org/b). Yes"], 20u64, 0u64) == ""
+    assert address_in(["read docs/using.md:12 first"], 8u64, 0u64) == "docs/using.md"
+    assert address_in(["wrote /tmp/a b.png and /tmp/c.png"], 26u64, 0u64) == "/tmp/c.png"
+}
+
+test "a link an agent wrapped comes back whole" {
+    assert address_in(["  https://github.com/mike/a-long-name-h", "  ere/pull/12", "  and more"], 5u64, 1u64) == "https://github.com/mike/a-long-name-here/pull/12"
+}
+
+test "addresses that only work on the other machine are found" {
+    assert port_there("http://localhost:3000/a?b") == .Some(3000u64)
+    assert port_there("http://127.0.0.1/") == .Some(80u64)
+    assert port_there("http://[::1]:81/") == .Some(81u64)
+    assert port_there("https://localhost.example.org/") is .None
+    assert through("http://localhost:3000/a?b", 4000u64) == "http://localhost:4000/a?b"
+}

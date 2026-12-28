@@ -1,0 +1,427 @@
+namespace leshy
+
+const REMOTE: str = "\u{f048b}"
+const OUT_OF_REACH: str = "\u{f048f}"
+const ALONGSIDE: u64 = 22u64
+const SLIMMEST: u64 = 8u64
+const NARROWEST: u64 = 60u64
+const GAP: u64 = 2u64
+const REST: u64 = 6u64
+const PACE_NS: u64 = 120_000_000u64
+const STEP_NS: u64 = 45_000_000u64
+const GRAINS: [str; 3] = [".", ":", "+"]
+
+@derive(Copy, std.Eq)
+enum Side { Bottom, Left, Right, Machines }
+
+@derive(Copy, std.Eq)
+enum Mark { Quiet, Working, Wanted }
+
+struct Label {
+    text: str,
+    agent: bool,
+    tab: u64,
+    current: bool,
+    mark: Mark,
+    seen: u64,
+}
+
+struct Group {
+    name: str,
+    remote: bool,
+    away: bool,
+    labels: Vec<Label>,
+}
+
+struct Hit {
+    area: Area,
+    tab: u64,
+}
+
+struct Item {
+    icon: str,
+    icon_look: Look,
+    text: str,
+    look: Look,
+    tab: u64,
+    current: bool,
+    working: bool,
+}
+
+struct Bar {
+    groups: Vec<Group>,
+    side: Side,
+    since: Option<u64>,
+    note: str,
+    note_colour: u32,
+    sweep: Option<u64>,
+}
+
+fn Group.current(group: Group) -> bool {
+    for label in group.labels {
+        if label.current { return true }
+    }
+    false
+}
+
+fn Group.mark(group: Group) -> Mark {
+    let loudest: Mark = .Quiet
+    for label in group.labels {
+        if label.mark == .Wanted { return .Wanted }
+        if label.mark == .Working { loudest = .Working }
+    }
+    loudest
+}
+
+fn Group.last_seen(group: Group) -> u64 {
+    let (tab, seen) = (0u64, 0u64)
+    for label in group.labels {
+        if label.seen >= seen {
+            tab = label.tab
+            seen = label.seen
+        }
+    }
+    tab
+}
+
+fn look_for(current: bool, alert: bool) -> Look {
+    if alert { bold(ALERT) } else if current { bold(INK) } else { plain(QUIET) }
+}
+
+fn title_of(label: Label) -> str {
+    if label.agent { "• ${label.text}" } else { label.text.clone() }
+}
+
+fn items_of(group: Group) -> Vec<Item> {
+    let items: Vec<Item> = []
+    for label in group.labels {
+        items.push(Item {
+            icon: "",
+            icon_look: plain(QUIET),
+            text: title_of(label),
+            look: look_for(label.current, label.mark == .Wanted),
+            tab: label.tab,
+            current: label.current,
+            working: label.mark == .Working,
+        })
+    }
+    items
+}
+
+fn Item.width(item: Item) -> u64 {
+    width_of(item.text) + if item.icon == "" { 0u64 } else { width_of(item.icon) + GAP }
+}
+
+fn busy(at: u64, length: u64, look: Look, lit: u32, sweep: Option<u64>) -> Look {
+    let .Some(step) = sweep else { return Look { italic: true, ..look } }
+    let passing = step % length
+    if at == passing || at + 1u64 == passing { Look { fg: lit, ..look } } else { look }
+}
+
+fn Item.draw(item: Item, mut sheet: Sheet, x: u64, y: u64, end: u64, sweep: Option<u64>) -> u64 {
+    let before = if item.icon == "" { 0u64 } else { 1u64 }
+    let length = before + letters_in(item.text) + REST
+    let lit = if item.current { QUIET } else { INK }
+    let at = x
+    if before == 1u64 {
+        let look = if item.working { busy(0u64, length, item.icon_look, lit, sweep) } else { item.icon_look }
+        at = sheet.write(at, y, end, item.icon, look) + GAP
+    }
+    let index = before
+    for letter in item.text.chars() {
+        let width = ui.tokens.scalar_width(letter)
+        if at + width > end { break }
+        let _ = sheet.put(at, y, letter, if item.working { busy(index, length, item.look, lit, sweep) } else { item.look })
+        at += width
+        index += 1u64
+    }
+    at
+}
+
+fn draw_running(mut sheet: Sheet, x: u64, y: u64, end: u64, text: str, sweep: Option<u64>) {
+    let item = Item { icon: "", icon_look: plain(QUIET), text: text.clone(), look: bold(QUIET), tab: 0u64, current: false, working: true }
+    let _ = item.draw(mut sheet, x, y, end, sweep)
+}
+
+fn strip(mut sheet: Sheet, x: u64, y: u64, end: u64, items: Vec<Item>, sweep: Option<u64>, mut hits: Vec<Hit>) -> u64 {
+    let current = 0u64
+    for i in 0..items.len() {
+        if items[i].current { current = i }
+    }
+    let first = 0u64
+    while first < current {
+        let needed = if first > 0u64 { GAP } else { 0u64 }
+        for i in first..current + 1u64 { needed += items[i].width() + GAP }
+        if x + needed - GAP <= end { break }
+        first += 1u64
+    }
+    let at = x
+    if first > 0u64 { at = sheet.write(at, y, end, "…", plain(QUIET)) + 1u64 }
+    for i in first..items.len() {
+        if at >= end { break }
+        let after = items[i].draw(mut sheet, at, y, end, sweep)
+        hits.push(Hit { area: Area { x: at, y, cols: after - at + GAP, rows: 1u64 }, tab: items[i].tab })
+        at = after + GAP
+    }
+    if at >= GAP { at - GAP } else { 0u64 }
+}
+
+fn settled_name(name: str, since: u64) -> str {
+    let step = since / STEP_NS
+    let text = ""
+    let i = 0u64
+    for letter in name.chars() {
+        if step < i {
+            text.push(" ")
+        } else if step - i < GRAINS.len {
+            text.push(GRAINS[step - i])
+        } else {
+            text.push(std.text.from_scalar(letter))
+        }
+        i += 1u64
+    }
+    text
+}
+
+fn settle_time(name: str) -> u64 { STEP_NS * (letters_in(name) + GRAINS.len) }
+
+fn Bar.machine(bar: Bar, group: Group) -> Item {
+    let current = group.current()
+    let text = if current && bar.since is .Some(since) { settled_name(group.name, since) } else { group.name.clone() }
+    let look = look_for(current, group.mark() == .Wanted && !current)
+    let listed = current && (bar.groups.len() > 1u64 || group.labels.len() > 1u64)
+    Item {
+        icon: if group.away { OUT_OF_REACH } else if group.remote { REMOTE } else { "" },
+        icon_look: if group.away { bold(ALERT) } else { look },
+        text,
+        look,
+        tab: group.last_seen(),
+        current,
+        working: group.mark() == .Working && !listed,
+    }
+}
+
+fn Bar.column(bar: Bar, cols: u64) -> Option<u64> {
+    if cols < NARROWEST { return .None }
+    match bar.side {
+        .Bottom => .None,
+        .Left | .Right => {
+            let tabs = 0u64
+            for group in bar.groups { tabs += group.labels.len() }
+            if tabs > 1u64 { .Some(ALONGSIDE) } else { .None }
+        }
+        .Machines => {
+            if bar.groups.len() < 2u64 { return .None }
+            let widest = 0u64
+            for group in bar.groups { widest = std.num.max(widest, bar.machine(group).width()) }
+            .Some(std.num.clamp(widest + 1u64, SLIMMEST, ALONGSIDE))
+        }
+    }
+}
+
+fn Bar.pane(bar: Bar, cols: u64, rows: u64) -> Area {
+    if bar.column(cols) is .Some(column) {
+        return Area {
+            x: if bar.side == .Right { 0u64 } else { column + GAP },
+            y: 0u64,
+            cols: cols - column - GAP,
+            rows: std.num.max(rows, 2u64) - 1u64,
+        }
+    }
+    let lines = if bar.groups.len() > 1u64 { 2u64 } else { 1u64 }
+    Area { x: 0u64, y: 0u64, cols, rows: std.num.max(rows, lines + 1u64) - lines }
+}
+
+fn divide(mut sheet: Sheet, x: u64, rows: u64) {
+    for y in 0..rows { let _ = sheet.write(x, y, x + 1u64, "│", Look { fg: QUIET, faint: true }) }
+}
+
+fn Bar.draw_machines(bar: Bar, mut sheet: Sheet, column: u64, mut hits: Vec<Hit>) {
+    divide(mut sheet, column, sheet.rows)
+    let current = 0u64
+    for i in 0..bar.groups.len() {
+        if bar.groups[i].current() { current = i }
+    }
+    let skipped = if current + 1u64 > sheet.rows { current + 1u64 - sheet.rows } else { 0u64 }
+    for y in 0..std.num.min(sheet.rows, bar.groups.len() - skipped) {
+        let item = bar.machine(bar.groups[y + skipped])
+        let _ = item.draw(mut sheet, 0u64, y, column - 1u64, bar.sweep)
+        hits.push(Hit { area: Area { x: 0u64, y, cols: column - 1u64, rows: 1u64 }, tab: item.tab })
+    }
+}
+
+fn Bar.draw_alongside(bar: Bar, mut sheet: Sheet, mut hits: Vec<Hit>) {
+    let bottom = sheet.rows - 1u64
+    let right = bar.side == .Right
+    let x = if right { sheet.cols - ALONGSIDE + 1u64 } else { 0u64 }
+    divide(mut sheet, if right { sheet.cols - ALONGSIDE - 1u64 } else { ALONGSIDE }, bottom)
+    let lines: Vec<(u64, Item)> = []
+    let current = 0u64
+    for group in bar.groups {
+        lines.push((0u64, Item { current: false, working: false, ..bar.machine(group) }))
+        for item in move items_of(group) {
+            if item.current { current = lines.len() }
+            lines.push((GAP, move item))
+        }
+    }
+    let skipped = if current + 1u64 > bottom { current + 1u64 - bottom } else { 0u64 }
+    let room = ALONGSIDE - 1u64
+    for y in 0..std.num.min(bottom, lines.len() - skipped) {
+        let (indent, item) = lines[y + skipped]
+        let _ = item.draw(mut sheet, x + indent, y, x + room, bar.sweep)
+        hits.push(Hit { area: Area { x, y, cols: room, rows: 1u64 }, tab: item.tab })
+    }
+}
+
+fn Bar.draw(bar: Bar, mut sheet: Sheet) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    if sheet.rows == 0u64 || bar.groups.len() == 0u64 { return hits }
+    let bottom = sheet.rows - 1u64
+    let free = sheet.cols
+    let column = bar.column(sheet.cols)
+    let at = 0u64
+    for i in 0..bar.groups.len() {
+        if bar.groups[i].current() { at = i }
+    }
+    let group = bar.groups[at]
+    if bar.note != "" {
+        let name = bar.machine(group).width()
+        if column is .Some(column) && bar.side == .Machines {
+            name = column + GAP
+            for item in items_of(group) {
+                if item.current { name += item.width() }
+            }
+        }
+        let width = width_of(bar.note)
+        let start = if width < sheet.cols { sheet.cols - width } else { 0u64 }
+        start = std.num.max(start, std.num.min(name, sheet.cols / 2u64) + GAP)
+        let _ = sheet.write(start, bottom, sheet.cols, bar.note, plain(bar.note_colour))
+        free = start - GAP
+    }
+    if column is .Some(column) {
+        if bar.side == .Machines {
+            bar.draw_machines(mut sheet, column, mut hits)
+            let _ = strip(mut sheet, column + GAP, bottom, free, items_of(group), bar.sweep, mut hits)
+        } else {
+            bar.draw_alongside(mut sheet, mut hits)
+        }
+    } else if bar.groups.len() > 1u64 {
+        let machines: Vec<Item> = []
+        for each in bar.groups { machines.push(bar.machine(each)) }
+        let _ = strip(mut sheet, 0u64, bottom, free, machines, bar.sweep, mut hits)
+        if bottom > 0u64 {
+            let _ = strip(mut sheet, 0u64, bottom - 1u64, sheet.cols, items_of(group), bar.sweep, mut hits)
+        }
+    } else {
+        let alone = group.labels.len() == 1u64
+        let look = bold(if alone && group.mark() == .Wanted { ALERT } else { INK })
+        let machine = bar.machine(group)
+        machine.look = look
+        if !group.away { machine.icon_look = look }
+        let after = strip(mut sheet, 0u64, bottom, free, [move machine], bar.sweep, mut hits)
+        if !alone {
+            let _ = strip(mut sheet, after + GAP + 1u64, bottom, free, items_of(group), bar.sweep, mut hits)
+        }
+    }
+    hits
+}
+
+fn tell_apart(mut labels: Vec<Label>, folders: Vec<str>) {
+    let shared: Vec<bool> = []
+    for one in labels {
+        let alike = 0u64
+        for other in labels {
+            if one.agent == other.agent && one.text == other.text { alike += 1u64 }
+        }
+        shared.push(alike > 1u64)
+    }
+    for i in 0..labels.len() {
+        if shared[i] && folders[i] != "" && folders[i] != labels[i].text {
+            labels[i].text = "${labels[i].text} ${folders[i]}"
+        }
+    }
+    for i in 0..labels.len() {
+        let earlier = 0u64
+        for j in 0..i {
+            if labels[j].agent == labels[i].agent && labels[j].text == labels[i].text { earlier += 1u64 }
+        }
+        if earlier > 0u64 { labels[i].text = "${labels[i].text} ${earlier + 1u64}" }
+    }
+}
+
+fn a_label(text: str, tab: u64, current: bool, mark: Mark) -> Label {
+    Label { text: text.clone(), agent: false, tab, current, mark, seen: tab }
+}
+
+fn a_bar(groups: Vec<Group>, side: Side) -> Bar {
+    Bar { groups: groups.clone(), side, since: .None, note: "", note_colour: QUIET, sweep: .None }
+}
+
+fn drawn(bar: Bar, cols: u64, rows: u64) -> (Vec<str>, Vec<Hit>) {
+    let sheet = blank_sheet(cols, rows)
+    let hits = bar.draw(mut sheet)
+    let lines: Vec<str> = []
+    for y in 0..rows {
+        let line = sheet.line(y)
+        let end = line.len()
+        while end > 0u64 && line.byte(end - 1u64) == ' ' { end -= 1u64 }
+        lines.push(line[0u64..end].clone())
+    }
+    (lines, hits)
+}
+
+test "one machine shows its name, then its tabs when there are several" {
+    let alone = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet)] }
+    let (lines, _) = drawn(a_bar([alone.clone()], .Bottom), 40u64, 1u64)
+    assert lines[0u64] == "fw16"
+    alone.labels.push(a_label("blog", 1u64, false, .Wanted))
+    let (lines, hits) = drawn(a_bar([move alone], .Bottom), 40u64, 1u64)
+    assert lines[0u64] == "fw16   leshy  blog"
+    assert hits.len() == 3u64 && hits[2u64].tab == 1u64 && hits[2u64].area.x == 14u64
+}
+
+test "several machines go under the current one's tabs" {
+    let here = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, false, .Quiet)] }
+    let there = Group { name: "x1", remote: true, away: false, labels: [a_label("blog", 1u64, true, .Quiet), a_label("api", 2u64, false, .Quiet)] }
+    let bar = a_bar([move here, move there], .Bottom)
+    let (lines, _) = drawn(bar, 40u64, 2u64)
+    assert lines[0u64] == "blog  api"
+    assert lines[1u64] == "fw16  \u{f048b}  x1"
+    assert bar.pane(80u64, 30u64) == Area { x: 0u64, y: 0u64, cols: 80u64, rows: 28u64 }
+}
+
+test "a note stays on the right and the tabs keep clear of it" {
+    let group = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("a-long-name-for-a-tab", 1u64, false, .Quiet)] }
+    let bar = a_bar([move group], .Bottom)
+    bar.note = "copied"
+    let (lines, _) = drawn(bar, 30u64, 1u64)
+    assert lines[0u64] == "fw16   leshy  a-long-na  copied"[0u64..14u64].clone() || lines[0u64].ends_with("  copied")
+    assert width_of(lines[0u64]) == 30u64
+}
+
+test "the current tab is always in view" {
+    let group = Group { name: "a", remote: false, away: false, labels: [a_label("first-tab", 0u64, false, .Quiet), a_label("second-tab", 1u64, false, .Quiet), a_label("third", 2u64, true, .Quiet)] }
+    let (lines, _) = drawn(a_bar([move group], .Bottom), 20u64, 1u64)
+    assert lines[0u64] == "a   … third"
+}
+
+test "tabs down the side leave the terminal the rest" {
+    let group = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("blog", 1u64, false, .Quiet)] }
+    let bar = a_bar([move group], .Left)
+    assert bar.pane(100u64, 30u64) == Area { x: 24u64, y: 0u64, cols: 76u64, rows: 29u64 }
+    let (lines, _) = drawn(bar, 100u64, 5u64)
+    assert lines[1u64].starts_with("  leshy")
+    assert bar.pane(50u64, 30u64) == Area { x: 0u64, y: 0u64, cols: 50u64, rows: 29u64 }
+}
+
+test "a machine's name settles from dots" {
+    assert settled_name("fw16", 0u64) == ".   "
+    assert settled_name("fw16", 2u64 * STEP_NS) == "+:. "
+    assert settled_name("fw16", settle_time("fw16")) == "fw16"
+}
+
+test "tabs with the same name are told apart" {
+    let labels: Vec<Label> = [a_label("vim", 0u64, true, .Quiet), a_label("vim", 1u64, false, .Quiet), a_label("vim", 2u64, false, .Quiet)]
+    tell_apart(mut labels, ["leshy", "blog", "blog"])
+    assert labels[0u64].text == "vim leshy" && labels[1u64].text == "vim blog" && labels[2u64].text == "vim blog 2"
+}

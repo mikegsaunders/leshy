@@ -1,0 +1,338 @@
+namespace leshy
+
+const PALETTE_WIDEST: u64 = 72u64
+const LONGEST_LIST: u64 = 12u64
+const AROUND: u64 = 5u64
+const AT_THE_TOP: u64 = 3u64
+const NOTHING: u64 = std.u64.MAX
+
+const ACTIONS: [(str, Action); 18] = [
+    ("new tab on this machine", .NewTab),
+    ("new tab on this computer", .NewLocalTab),
+    ("close the pane beside, or this tab", .Close),
+    ("bring back the closed tab", .Reopen),
+    ("next tab", .NextTab),
+    ("previous tab", .PreviousTab),
+    ("next machine", .NextMachine),
+    ("previous machine", .PreviousMachine),
+    ("next tab that wants you", .NextWaiting),
+    ("switch between the session and its pane", .OtherPane),
+    ("pick something to copy", .Pick),
+    ("copy the selection", .Copy),
+    ("paste", .Paste),
+    ("bigger text", .ZoomIn),
+    ("smaller text", .ZoomOut),
+    ("normal text size", .ZoomReset),
+    ("full screen", .Fullscreen),
+    ("hide the window, everything keeps running", .Hide),
+]
+
+const LAYOUTS: [(str, Side); 4] = [
+    ("tabs along the bottom", .Bottom),
+    ("tabs down the left", .Left),
+    ("tabs down the right", .Right),
+    ("machines down the left, their tabs along the bottom", .Machines),
+]
+
+@derive(std.Eq)
+enum Does {
+    Act(Action),
+    Go(u64),
+    Visit(Vec<str>),
+    Join(u64),
+    PutTabs(Side),
+    SetMotion(bool),
+}
+
+struct Entry {
+    name: str,
+    detail: str,
+    also: str,
+    alert: bool,
+    does: Does,
+}
+
+enum Outcome {
+    Waiting,
+    Closed,
+    Chose(Entry),
+    NotOurs,
+}
+
+struct Palette {
+    entries: Vec<Entry>,
+    recent: Vec<str>,
+    typed: str,
+    shown: Vec<Entry>,
+    chosen: u64,
+    first: u64,
+    since: u64,
+    area: Area,
+}
+
+fn entry(name: str, detail: str, move does: Does) -> Entry {
+    Entry { name: name.clone(), detail: detail.clone(), also: "", alert: false, does }
+}
+
+fn machine_entry(alias: str, name: str) -> Entry {
+    Entry { also: "ssh ${alias}", ..entry(name, "new tab", .Visit(["ssh", alias.clone()])) }
+}
+
+fn standard_entries(keys: Vec<Binding>, side: Side, motion: bool) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    for (name, action) in ACTIONS { entries.push(entry(name, key_for(keys, action), .Act(action))) }
+    for (name, layout) in LAYOUTS {
+        if layout != side { entries.push(entry(name, "setting", .PutTabs(layout))) }
+    }
+    entries.push(entry(if motion { "turn animation off" } else { "turn animation on" }, "setting", .SetMotion(!motion)))
+    entries
+}
+
+fn is_word_letter(byte: u8) -> bool {
+    (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') || byte >= 128u8
+}
+
+fn word_starts(text: str, word: str) -> bool {
+    let at = 0u64
+    while at + word.len() <= text.len() {
+        if (at == 0u64 || !is_word_letter(text.byte(at - 1u64))) && std.text.matches_at(text, at, word) { return true }
+        at += 1u64
+    }
+    false
+}
+
+fn letters_in_order(text: str, word: str) -> bool {
+    let at = 0u64
+    for i in 0..text.len() {
+        if at < word.len() && text.byte(i) == word.byte(at) { at += 1u64 }
+    }
+    at == word.len()
+}
+
+fn Entry.effort(entry: Entry, typed: str) -> u64 {
+    let name = lowercase(entry.name)
+    let rest = lowercase("${entry.detail} ${entry.also}")
+    let total = 0u64
+    for word in typed.split(" ") {
+        if word == "" { continue }
+        if name.starts_with(word) || word_starts(name, word) {
+            total += 1u64
+        } else if name.contains(word) {
+            total += 2u64
+        } else if rest.contains(word) {
+            total += 3u64
+        } else if letters_in_order(name, word) {
+            total += 6u64
+        } else {
+            return NOTHING
+        }
+    }
+    total * 2u64 - if total > 0u64 && name.starts_with(typed) { 1u64 } else { 0u64 }
+}
+
+fn open_palette(move entries: Vec<Entry>, recent: Vec<str>, since: u64) -> Palette {
+    let palette = Palette {
+        entries, recent: recent.clone(), typed: "", shown: [], chosen: 0u64, first: 0u64, since,
+        area: Area { x: 0u64, y: 0u64, cols: 0u64, rows: 0u64 },
+    }
+    palette.search()
+    palette
+}
+
+fn Palette.recency(palette: Palette, entry: Entry, typed: str) -> u64 {
+    if entry.does is .Go(_) { return NOTHING }
+    for i in 0..palette.recent.len() {
+        if palette.recent[i] == entry.name { return if typed != "" || i < AT_THE_TOP { i } else { NOTHING } }
+    }
+    NOTHING
+}
+
+fn Palette.search(mut palette: Palette) {
+    palette.chosen = 0u64
+    palette.first = 0u64
+    let typed = lowercase(palette.typed.trim())
+    let found: Vec<(u64, u64, u64)> = []
+    for i in 0..palette.entries.len() {
+        let effort = palette.entries[i].effort(typed)
+        if effort != NOTHING { found.push((effort, palette.recency(palette.entries[i], typed), i)) }
+    }
+    found.sort_by { a, b =>
+        if a.0 != b.0 { return if a.0 < b.0 { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.1 != b.1 { return if a.1 < b.1 { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.2 < b.2 { std.Ordering.Less } else if a.2 > b.2 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let shown: Vec<Entry> = []
+    let words: Vec<str> = []
+    for word in palette.typed.split(" ") {
+        if word != "" { words.push(word.clone()) }
+    }
+    if ssh_alias(words) is .Some(_) {
+        let known = false
+        for entry in palette.entries {
+            if entry.does is .Visit(argv) && argv == words { known = true }
+        }
+        if !known { shown.push(entry(std.text.join(words, " "), "new tab", .Visit(words.clone()))) }
+    }
+    for (_, _, i) in found { shown.push(palette.entries[i].clone()) }
+    palette.shown = shown
+}
+
+fn Palette.insert(mut palette: Palette, text: str) {
+    for letter in text.chars() {
+        if letter >= 32u32 && letter != 127u32 { palette.typed.push(std.text.from_scalar(letter)) }
+    }
+    palette.search()
+}
+
+fn Palette.step(mut palette: Palette, down: bool) {
+    let count = std.num.max(palette.shown.len(), 1u64)
+    palette.chosen = (palette.chosen + if down { 1u64 } else { count - 1u64 }) % count
+}
+
+fn Palette.choose(palette: Palette) -> Outcome {
+    if palette.chosen < palette.shown.len() { .Chose(palette.shown[palette.chosen].clone()) } else { .Waiting }
+}
+
+fn Palette.press(mut palette: Palette, pressed: Chord, text: str) -> Outcome {
+    let bare = !pressed.ctrl && !pressed.alt && !pressed.shift && !pressed.cmd
+    let ctrl = pressed.ctrl && !pressed.alt && !pressed.shift && !pressed.cmd
+    match pressed.key {
+        "escape" if bare => return .Closed,
+        "enter" if bare => return palette.choose(),
+        "down" | "tab" if bare => palette.step(true),
+        "up" if bare => palette.step(false),
+        "tab" if pressed.shift && !pressed.ctrl && !pressed.alt => palette.step(false),
+        "n" if ctrl => palette.step(true),
+        "p" if ctrl => palette.step(false),
+        "u" if ctrl => {
+            palette.typed = ""
+            palette.search()
+        }
+        "w" | "backspace" if ctrl => {
+            let kept = palette.typed.trim()
+            let end = std.text.rfind(kept, " ") catch { NotFound => NOTHING }
+            palette.typed = if end == NOTHING { "" } else { kept[0u64..end + 1u64].clone() }
+            palette.search()
+        }
+        "backspace" if !pressed.ctrl && !pressed.alt => {
+            if palette.typed.len() > 0u64 {
+                palette.typed = palette.typed[0u64..palette.typed.floor_char_boundary(palette.typed.len() - 1u64)].clone()
+            }
+            palette.search()
+        }
+        _ => {
+            if text == "" || pressed.ctrl != pressed.alt || pressed.cmd { return .NotOurs }
+            palette.insert(text)
+        }
+    }
+    .Waiting
+}
+
+fn Palette.click(mut palette: Palette, x: u64, y: u64) -> Outcome {
+    if !palette.area.holds(x, y) { return .Closed }
+    let top = palette.area.y + 3u64
+    if y < top || y >= palette.area.y + palette.area.rows - 2u64 { return .Waiting }
+    palette.chosen = palette.first + y - top
+    palette.choose()
+}
+
+fn Palette.place(mut palette: Palette, cols: u64, rows: u64) -> bool {
+    let width = std.num.min(less(cols, 4u64), PALETTE_WIDEST)
+    let most = std.num.min(less(rows, AROUND), LONGEST_LIST)
+    if width <= PAD * 4u64 || most == 0u64 { return false }
+    let lines = std.num.min(std.num.max(palette.shown.len(), 1u64), most)
+    palette.area = Area { x: (cols - width) / 2u64, y: (rows - most - AROUND) / 3u64, cols: width, rows: lines + AROUND }
+    palette.first = std.num.min(palette.first, palette.chosen)
+    palette.first = std.num.max(palette.first, less(palette.chosen + 1u64, lines))
+    true
+}
+
+fn Palette.draw(palette: Palette, since: Option<u64>) -> Sheet {
+    let width = palette.area.cols
+    let sheet = blank_sheet(width, palette.area.rows)
+    border(mut sheet, Area { x: 0u64, y: 0u64, cols: width, rows: palette.area.rows }, "", plain(QUIET), "", since)
+    let room = width - PAD * 2u64
+    let tail = palette.typed.clone()
+    while width_of(tail) + 1u64 > room { tail = tail[next_boundary(tail, 0u64)..tail.len()].clone() }
+    if tail == "" {
+        let _ = sheet.write(PAD + 2u64, 1u64, width - PAD, "a tab, a machine or something to do", plain(QUIET))
+    }
+    let after = sheet.write(PAD, 1u64, width - PAD, tail, bold(INK))
+    sheet.cursor = .Some((after, 1u64))
+    if palette.shown.len() == 0u64 {
+        let _ = sheet.write(PAD, 3u64, width - PAD, "nothing matches", plain(QUIET))
+    }
+    for line in 0..palette.area.rows - AROUND {
+        let at = palette.first + line
+        if at >= palette.shown.len() { break }
+        let entry = palette.shown[at]
+        let y = 3u64 + line
+        let chosen = at == palette.chosen
+        if chosen { sheet.fill(Area { x: 1u64, y, cols: width - 2u64, rows: 1u64 }, ALERT) }
+        let detail = cut_short(entry.detail, room / 3u64)
+        let name = cut_short(entry.name, less(room, width_of(detail) + 2u64))
+        let ink = if entry.alert { ALERT } else { INK }
+        let _ = sheet.write(PAD, y, width - PAD, name, plain(if chosen { ON_ALERT } else { ink }))
+        let _ = sheet.write(width - PAD - width_of(detail), y, width - PAD, detail, plain(if chosen { ON_ALERT } else { QUIET }))
+    }
+    sheet
+}
+
+fn a_palette(recent: Vec<str>) -> Palette {
+    let entries: Vec<Entry> = [
+        Entry { alert: true, ..entry("• blog", "x1", .Go(7u64)) },
+        machine_entry("x1", "x1"),
+        machine_entry("fw16", "framework"),
+    ]
+    for each in move standard_entries(default_keys(), .Bottom, true) { entries.push(move each) }
+    open_palette(move entries, recent, 0u64)
+}
+
+fn first_for(typed: str) -> str {
+    let palette = a_palette([])
+    palette.insert(typed)
+    if palette.shown.len() > 0u64 { palette.shown[0u64].name.clone() } else { "" }
+}
+
+test "typing finds the obvious thing first" {
+    assert first_for("blog") == "• blog"
+    assert first_for("fw16") == "framework"
+    assert first_for("next") == "next tab"
+    assert first_for("animation") == "turn animation off"
+    assert first_for("ssh mike@pi") == "ssh mike@pi"
+    assert first_for("zzzz") == ""
+}
+
+test "what was chosen lately comes first until something is typed" {
+    let palette = a_palette(["paste"])
+    assert palette.shown[0u64].name == "paste"
+    assert first_for("full") == "full screen"
+}
+
+test "the palette is moved and typed in with the keys felicitty uses" {
+    let palette = a_palette([])
+    let _ = palette.press(Chord { key: "up" }, "")
+    assert palette.chosen == palette.shown.len() - 1u64
+    let _ = palette.press(Chord { key: "tab" }, "")
+    assert palette.chosen == 0u64
+    let _ = palette.press(Chord { key: "a" }, "a")
+    let _ = palette.press(Chord { key: "space" }, " ")
+    let _ = palette.press(Chord { key: "é" }, "é")
+    assert palette.typed == "a é"
+    let _ = palette.press(Chord { key: "backspace" }, "")
+    assert palette.typed == "a "
+    let _ = palette.press(Chord { ctrl: true, key: "w" }, "")
+    assert palette.typed == ""
+    assert palette.press(Chord { alt: true, key: "x" }, "x") is .NotOurs
+    assert palette.press(Chord { key: "escape" }, "") is .Closed
+}
+
+test "the palette shows where it is and takes clicks" {
+    let palette = a_palette([])
+    assert palette.place(80u64, 24u64)
+    let sheet = palette.draw(.None)
+    assert sheet.line(3u64).contains("• blog")
+    assert sheet.look_at(5u64, 3u64).bg == ALERT
+    assert palette.click(palette.area.x + 4u64, palette.area.y + 4u64) is .Chose(entry) && entry.name == "x1"
+    assert palette.click(0u64, 0u64) is .Closed
+}

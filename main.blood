@@ -1,40 +1,78 @@
 namespace leshy
 
-const FONT: str = "CaskaydiaCove Nerd Font"
-const FONT_SIZE: f32 = 16.0
 const SMALLEST_STEP: f32 = 0.0625
 const RULER_SIZE: f32 = 2048.0
 const REGULAR: u8 = ui.FACE_USER
 const BOLD: u8 = ui.FACE_USER + 1u8
-const NO_ROOM_FOR_PROMPT_MARKS: f32 = 6.0
 const WIDTH: f32 = 1200.0
 const HEIGHT: f32 = 760.0
 const EVENTS: u64 = 64u64
 const COMPOSED: u64 = 4096u64
+const ARRIVING_NS: u64 = 300_000_000u64
 const FRAME_NS: u64 = 8_000_000u64
-const READING_NS: u64 = 16_000_000u64
 const BUSY_NS: u64 = 50_000_000u64
 const RESTING_NS: u64 = 1_000_000_000u64
-const FITTING_NS: u64 = 700_000_000u64
-const FULL_READ: u64 = 1024u64
-const PATIENCE: u64 = 64u64
+const MOVING_NS: u64 = 30_000_000u64
+const LAYERS: [str; 4] = ["first", "second", "third", "fourth"]
 const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
-struct App {
-    pane: ui.terminal.PaneState,
-    width: f32,
-    height: f32,
-    font_size: f32,
-    fitting: Option<Fitting>,
+fn colour(value: u32) -> ui.Color { ui.terminal.srgb_to_ui(hex(value), 1.0) }
+
+fn layer(app: App, mut v: ui.View<u8>, name: str, pane: ui.terminal.PaneState, area: Area) {
+    let (w, h) = (app.metrics.cell_w, app.metrics.cell_h)
+    v.col(name, ui.Box {
+        w: .Fill, h: .Fill,
+        pad: ui.Insets { left: EDGE + area.x.to_f32() * w, top: area.y.to_f32() * h, right: 0.0, bottom: 0.0 },
+    }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("pane", ui.Box { style: clip, ..ui.Box.fixed(area.cols.to_f32() * w, area.rows.to_f32() * h) }) { mut v =>
+            ui.terminal.view_pane(pane, mut v)
+        }
+    }
 }
 
-struct Fitting {
-    grid: vt.GridSize,
-    since: u64,
+fn underline(app: App, mut v: ui.View<u8>, place: Placed) {
+    let .Some(hovered) = app.hovered else { return }
+    if hovered.wire != place.wire { return }
+    let (w, h) = (app.metrics.cell_w, app.metrics.cell_h)
+    let ink = v.style(ui.Style { bg: .Some(colour(INK)) })
+    for spot in hovered.address.letters {
+        v.col("under ${spot.y} ${spot.x}", ui.Box {
+            w: .Fill, h: .Fill,
+            pad: ui.Insets {
+                left: EDGE + (place.area.x + spot.x).to_f32() * w,
+                top: (place.area.y + spot.y).to_f32() * h + app.metrics.ascent + 1.0,
+                right: 0.0, bottom: 0.0,
+            },
+        }) { mut v =>
+            v.stack("line", ui.Box { style: ink, ..ui.Box.fixed(w, 1.0) }) { mut _v => }
+        }
+    }
 }
 
 fn draw(app: App, mut v: ui.View<u8>) {
-    v.stack("leshy", ui.Box.fill()) { mut v => ui.terminal.view_pane(app.pane, mut v) }
+    let paper = v.style(ui.Style { bg: .Some(colour(PAPER)), clip_children: true })
+    v.stack("leshy", ui.Box { style: paper, ..ui.Box.fill() }) { mut v =>
+        if app.chrome.shown { layer(app, mut v, "chrome", app.chrome.pane, app.chrome.area) }
+        for i in 0..app.places.len() {
+            let place = app.places[i]
+            let at = app.screen_at(place.wire)
+            if at == NOTHING || i >= LAYERS.len || app.boxed(place.wire) { continue }
+            layer(app, mut v, LAYERS[i], app.screens[at].pane, place.area)
+            underline(app, mut v, place)
+        }
+        if app.over.shown { layer(app, mut v, "over", app.over.pane, app.over.area) }
+        for place in app.places {
+            let at = app.screen_at(place.wire)
+            if at != NOTHING && app.boxed(place.wire) && app.palette is .None {
+                layer(app, mut v, "running", app.screens[at].pane, place.area)
+            }
+        }
+    }
+}
+
+fn App.boxed(app: App, wire: u64) -> bool {
+    app.at < app.tabs.len() && app.tabs[app.at].box is .Some(box) && box.wire == wire
 }
 
 fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
@@ -51,14 +89,14 @@ fn drawable(text: str) -> Option<str> {
     .None
 }
 
-fn refresh(mut app: App) {
-    if !app.pane.has_pending_snapshot() { return }
-    app.pane.flush_snapshot()
-    for y in 0..app.pane.snap.rows.len() {
-        for x in 0..app.pane.snap.rows[y].runs.len() {
-            app.pane.snap.rows[y].runs[x].pinned = true
-            if drawable(app.pane.snap.rows[y].runs[x].text) is .Some(text) {
-                app.pane.snap.rows[y].runs[x].text = text
+fn refresh(mut pane: ui.terminal.PaneState) {
+    if !pane.has_pending_snapshot() { return }
+    pane.flush_snapshot()
+    for y in 0..pane.snap.rows.len() {
+        for x in 0..pane.snap.rows[y].runs.len() {
+            pane.snap.rows[y].runs[x].pinned = true
+            if drawable(pane.snap.rows[y].runs[x].text) is .Some(text) {
+                pane.snap.rows[y].runs[x].text = text
             }
         }
     }
@@ -67,10 +105,6 @@ fn refresh(mut app: App) {
 test "symbols the font lacks are drawn with ones it has" {
     assert drawable("⏺ on ⏵⏵") == .Some("● on ▸▸")
     assert drawable("plain") == .None
-}
-
-fn elapsed(since: u64, now: u64) -> u64 {
-    if now > since { now - since } else { 0u64 }
 }
 
 fn scale(window: ui.Window) -> f32 needs { ui.WindowHost } {
@@ -84,22 +118,22 @@ fn whole_pixels(length: f32, scale: f32) -> f32 {
     std.f32.round(length * scale) / scale
 }
 
-fn even_size(proportion: f32, scale: f32) -> (f32, f32) {
-    let width = whole_pixels(FONT_SIZE * proportion, scale)
+fn even_size(wanted: f32, proportion: f32, scale: f32) -> (f32, f32) {
+    let width = whole_pixels(wanted * proportion, scale)
     let steps = std.f32.round(width / proportion * scale / SMALLEST_STEP)
     (steps * SMALLEST_STEP / scale, width)
 }
 
 test "letters are drawn at a size that fills whole pixels" {
-    assert even_size(0.5859375, 1.0) == (15.375, 9.0)
-    assert even_size(0.5859375, 2.0) == (16.21875, 9.5)
+    assert even_size(16.0, 0.5859375, 1.0) == (15.375, 9.0)
+    assert even_size(16.0, 0.5859375, 2.0) == (16.21875, 9.5)
 }
 
-fn cell(window: ui.Window, face: u8) -> (ui.terminal.CellMetrics, f32) needs { ui.WindowHost } {
+fn cell(window: ui.Window, face: u8, wanted: f32) -> (ui.terminal.CellMetrics, f32) needs { ui.WindowHost } {
     let standard = ui.terminal.CellMetrics.default_mono()
     let scale_factor = scale(window)
     let proportion = window.measure_text("M", RULER_SIZE, face, "") / RULER_SIZE
-    let (size, width) = if proportion > 0.1 { even_size(proportion, scale_factor) } else { (FONT_SIZE, 0.0f32) }
+    let (size, width) = if proportion > 0.1 { even_size(wanted, proportion, scale_factor) } else { (wanted, 0.0f32) }
     let cell_w = if width > 1.0 { width } else { standard.cell_w }
     let metrics = match window.font_metrics(size, face) {
         .Some(font) if font.valid() => ui.terminal.CellMetrics {
@@ -107,11 +141,11 @@ fn cell(window: ui.Window, face: u8) -> (ui.terminal.CellMetrics, f32) needs { u
             cell_h: whole_pixels(font.ascent + font.descent, scale_factor),
             ascent: font.ascent,
             descent: font.descent,
-            pad_x: NO_ROOM_FOR_PROMPT_MARKS,
+            pad_x: 0.0,
             pad_y: 0.0,
             scale_factor,
         },
-        _ => ui.terminal.CellMetrics { cell_w, scale_factor, ..standard },
+        _ => ui.terminal.CellMetrics { cell_w, scale_factor, pad_x: 0.0, pad_y: 0.0, ..standard },
     }
     (metrics, size)
 }
@@ -131,286 +165,379 @@ fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { u
     text.into_str_lossy()
 }
 
-struct Shell {
-    own: Vec<ui.terminal.LocalSession>,
-    joined: Vec<Link>,
-}
-
-fn Shell.send(mut shell: Shell, bytes: [u8]) needs { pty.PtySys, std.os.Libc } {
-    for i in 0..shell.own.len() {
-        let _ = try { shell.own[i].send(bytes)? } catch { _ => 0u64 }
-    }
-    for i in 0..shell.joined.len() { shell.joined[i].tell(OUTPUT, bytes) }
-}
-
-fn Shell.resize(mut shell: Shell, size: vt.GridSize, pixels: Option<vt.PixelSize>) needs { pty.PtySys, std.os.Libc } {
-    for i in 0..shell.own.len() {
-        try { shell.own[i].resize(size, pixels)? } catch { _ => {} }
-    }
-}
-
-fn Shell.wait(shell: Shell) needs { std.os.Libc } {
-    for own in shell.own { let _ = own.wait_readable(1i32) }
-    for link in shell.joined { let _ = link.wait(1i32) }
-}
-
-fn Shell.ended(shell: Shell) -> bool {
-    for own in shell.own {
-        if own.is_eof() { return true }
-    }
-    for link in shell.joined {
-        if link.ended { return true }
-    }
-    false
-}
-
-fn leave(move shell: Shell) needs { pty.PtySys, std.os.Libc } {
-    let Shell { own, joined } = move shell
-    for one in move own { let _ = one.kill_and_close() }
-    for link in move joined {
-        link.say("\"detach\"")
-        hang_up(move link)
-    }
-}
-
-fn wire_size(grid: vt.GridSize, metrics: ui.terminal.CellMetrics) -> Size {
-    Size {
-        cols: grid.cols.to_u16(),
-        rows: grid.rows.to_u16(),
-        cell_width: (metrics.cell_w * metrics.scale_factor).to_u32(),
-        cell_height: (metrics.cell_h * metrics.scale_factor).to_u32(),
-    }
-}
-
-fn fit(mut window: ui.Window, mut app: App, size: Size, now: u64) needs { ui.WindowHost } {
-    let metrics = app.pane.metrics
-    let grid = vt.GridSize { rows: size.rows.to_u64(), cols: size.cols.to_u64() }
-    app.pane.term.resize_with_pixels(grid, app.pane.term.pixel_size())
-    app.pane.set_metrics(metrics, app.font_size)
-    if metrics.grid_for(app.width, app.height) == grid {
-        app.fitting = .None
-        return
-    }
-    app.fitting = .Some(Fitting { grid, since: now })
-    let width = std.f32.ceil(grid.cols.to_f32() * metrics.cell_w + 2.0 * metrics.pad_x)
-    let height = std.f32.ceil(grid.rows.to_f32() * metrics.cell_h + 2.0 * metrics.pad_y)
-    window.set_logical_size(width.to_u32(), height.to_u32())
-}
-
-fn tell_size(mut shell: Shell, mut app: App, now: u64) needs { std.os.Libc } {
-    let grid = app.pane.metrics.grid_for(app.width, app.height)
-    if app.fitting is .Some(fitting) {
-        if fitting.since == std.u64.MAX || (fitting.grid != grid && elapsed(fitting.since, now) < FITTING_NS) { return }
-        app.fitting = .None
-    }
-    for i in 0..shell.joined.len() {
-        shell.joined[i].say(asks_to_resize(wire_size(grid, app.pane.metrics)))
-    }
-}
-
-fn only_showing(mut actions: Vec<ui.terminal.PaneAction>) {
-    let asked = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
-    for action in move asked {
-        match move action {
-            .SendBytes(_) | .ResizePty { .. } => {}
-            other => actions.push(move other),
-        }
-    }
-}
-
-fn take_from(
-    mut link: Link,
-    mut window: ui.Window,
-    mut app: App,
-    now: u64,
-    mut actions: Vec<ui.terminal.PaneAction>,
-) -> u64 needs { ui.WindowHost, std.os.Libc, std.sys.Clock } {
-    let heard = 0u64
-    while elapsed(now, std.sys.Clock.now()) < READING_NS {
-        let more = link.hear() > 0u64
-        let frames = link.frames(EVERY)
-        if !more && frames.len() == 0u64 { break }
-        for frame in frames {
-            heard += 1u64
-            match frame.kind {
-                OUTPUT => app.pane.feed_deferred(frame.body.view_of(), now, mut actions),
-                SCREEN => {
-                    app.pane.feed_deferred(std.bytes.of_str(START_AFRESH).view_of(), now, mut actions)
-                    app.pane.feed_deferred(frame.body.view_of(), now, mut actions)
-                }
-                _ => {
-                    let said = news(frame.body)
-                    if said.resized is .Some(size) { fit(mut window, mut app, size, now) }
-                    if said.exited is .Some(_) { link.ended = true }
-                }
-            }
-        }
-    }
-    only_showing(mut actions)
-    heard
-}
-
-fn obey(
-    mut actions: Vec<ui.terminal.PaneAction>,
-    mut shell: Shell,
-    mut app: App,
-    window: ui.Window,
-    typed: bool,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc } {
-    let asked = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
-    for action in move asked {
-        match move action {
-            .SendBytes(bytes) => shell.send(bytes.view_of()),
-            .ResizePty { size, pixels } => shell.resize(size, pixels),
-            .CopyText(text) => { let _ = window.clipboard_write(text) }
-            .RequestPaste => {
-                if typed && window.clipboard_read() is .Some(text) {
-                    let more: Vec<ui.terminal.PaneAction> = []
-                    app.pane.handle_input(ui.terminal.PaneInput.Paste(text), 0u64, mut more)
-                    obey(mut more, mut shell, mut app, window, false)
-                }
-            }
-            .TitleChanged(title) => { let _ = window.set_title(title) }
-            .OpenLink(target) => {
-                if typed && target is .Url(address) {
-                    try { ui.desktop.open_url(address)? } catch { _ => {} }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn read_own(
-    mut own: ui.terminal.LocalSession,
-    mut app: App,
-    now: u64,
-    limits: ui.terminal.KittyTransferLimits,
-    mut output: std.bytes.Bytes,
-    mut actions: Vec<ui.terminal.PaneAction>,
-) -> u64 needs { pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Clock } {
-    let (reads, full, tries) = (0u64, false, 0u64)
-    while elapsed(now, std.sys.Clock.now()) < READING_NS {
-        output.clear()
-        match try { own.poll_read(mut output)? } catch { _ => ui.terminal.PollRead.Eof } {
-            .Ready(length) => {
-                full = length >= FULL_READ
-                tries = 0u64
-                app.pane.feed_local_deferred(output.view_of(), now, limits, mut actions)
-                reads += 1u64
-            }
-            .Pending => {
-                if !full || tries >= PATIENCE { break }
-                tries += 1u64
-            }
-            .Eof => break,
-        }
-    }
-    let _ = try { own.flush_tx()? } catch { _ => 0u64 }
-    reads
-}
-
-fn felicitty() -> str needs { std.sys.Env } {
+fn felicitty(runtime: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("FELICITTY_SOCKET") is .Some(path) { return path }
-    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"
     "${runtime}/felicitty/${VERSION}.sock"
 }
 
-fn join(wanted: str) -> Option<(Link, str)> needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
-    let path = felicitty()
-    let sessions = sessions_at(path)
+fn machine_name() -> str needs { std.sys.Fs } {
+    let name = file_text("/proc/sys/kernel/hostname").trim().split(".")[0u64].clone()
+    if name == "" { "local" } else { name }
+}
+
+fn choices_path(home: str) -> str needs { std.sys.Env } {
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"
+    "${state}/leshy/choices.json"
+}
+
+fn remember(app: App, path: str) needs { std.sys.Fs } {
+    let standard = read_settings(app.settings.source, app.settings.machine)
+    let (tabs_over, motion_over) = if standard is .Ok(standard) { (name_of_side(standard.tabs), standard.motion) } else { ("bottom", true) }
+    let text = std.json.encode(Choices {
+        recent: app.recent.clone(), tabs: name_of_side(app.settings.tabs), motion: .Some(app.settings.motion),
+        tabs_over, motion_over: .Some(motion_over),
+    })
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.write_text(path, text)?
+    } catch {
+        _ => {}
+    }
+}
+
+fn palette_entries(app: App, path: str) -> Vec<Entry> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let entries: Vec<Entry> = []
+    for group in app.groups() {
+        for label in group.labels {
+            if label.current { continue }
+            let tab = app.tabs[label.tab]
+            entries.push(Entry { alert: label.mark == .Wanted, ..entry(title_of(label), group.name, .Go(tab.id)) })
+        }
+    }
+    if app.joining {
+        for about in sessions_at(path) {
+            let open = about.closing
+            for tab in app.tabs {
+                if tab.machine.len() == 0u64 && tab.session == about.session { open = true }
+            }
+            let name = if about.standing.name == "" { "session ${about.session}" } else { about.standing.name.clone() }
+            if !open { entries.push(Entry { alert: about.standing.wants, ..entry(name, "open in felicitty", .Join(about.session)) }) }
+        }
+    }
+    for alias in known_machines(app.home) { entries.push(machine_entry(alias, app.settings.host(alias))) }
+    for each in move standard_entries(app.settings.keys, app.settings.tabs, app.settings.motion) { entries.push(move each) }
+    entries
+}
+
+fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str, now: u64) needs {
+    ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process,
+} {
+    while app.todo.len() > 0u64 {
+        let asked = std.mem.replace(mut app.todo, Vec.new<Todo>())
+        for todo in move asked {
+            match move todo {
+                .Say { wire, text } => wires.say(wire, text),
+                .Type { wire, bytes } => wires.send(wire, bytes.view_of()),
+                .Drop { wire } => wires.drop(wire),
+                .Follow { wire, machine, session } => wires.start(mut app, wire, machine, asks_to_follow(session), false, now),
+                .Create { wire, machine, folder, run, grid } => {
+                    let far = machine.len() > 0u64
+                    let launch = Launch {
+                        shell: if far { [] } else { app.settings.shell.clone() },
+                        scrollback: app.settings.scrollback,
+                        cwd: if folder == "" && !far { app.home.clone() } else { folder },
+                        env: if far { [] } else { environment() },
+                        run,
+                    }
+                    wires.start(mut app, wire, machine, asks_to_create(launch, wire_size(grid, app.metrics)), true, now)
+                }
+                .Reopen { wire, machine } => wires.start(mut app, wire, machine, "\"reopen\"", true, now),
+                .Shell { wire, folder, grid } => wires.shell(mut app, wire, shell_of(app), folder, grid, now),
+                .Program { wire, argv, grid } => wires.shell(mut app, wire, argv, "", grid, now),
+                .Read { wire, path, grid } => {
+                    wires.shell(mut app, wire, [wires.reader(app.home), "read", "--stay", path], "", grid, now)
+                }
+                .Show(path) => wires.show(mut app, path, "opened", now),
+                .Through { machine, url, there } => wires.open_through(mut app, machine, url, there, now),
+                .Fetch { tab, machine, path, document } => wires.fetch(mut app, tab, machine, path, document, now),
+                .Find { tab, path, document } => {
+                    let there = try { std.sys.Fs.exists(path)? } catch { _ => false }
+                    if !there { app.tell("no such file", now) } else if document { app.read_beside(tab, path, last_part(path), now) } else { app.todo.push(.Show(path)) }
+                }
+                .ResizeOwn { wire, grid, pixels } => wires.resize(wire, grid, pixels),
+                .Copy(text) => { let _ = window.clipboard_write(text) }
+                .Paste => {
+                    if window.clipboard_read() is .Some(text) { app.paste(text, now) }
+                }
+                .Open(address) => wires.show(mut app, address, "opened in the browser", now),
+                .Grow { cols, rows } => {
+                    let width = std.f32.ceil(cols.to_f32() * app.metrics.cell_w + 2.0 * EDGE)
+                    let height = std.f32.ceil(rows.to_f32() * app.metrics.cell_h)
+                    window.set_logical_size(width.to_u32(), height.to_u32())
+                }
+                .Measure => {
+                    let (metrics, font_size) = cell(window, app.faces.regular, app.zoom)
+                    app.remeasure(metrics, font_size)
+                }
+                .Fullscreen => window.core.toggle_fullscreen(),
+                .OpenPalette => {
+                    app.palette = .Some(open_palette(palette_entries(app, wires.path), app.recent, now))
+                    app.picker = .None
+                }
+                .Remember => remember(app, choices),
+            }
+        }
+    }
+}
+
+fn first_tab(mut app: App, wires: Wires, joining: Option<str>) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let .Some(wanted) = joining else {
+        let _ = app.open([], std.sys.Env.var("PWD") ?? app.home, .None)
+        return true
+    }
+    let sessions = sessions_at(wires.path)
     let own = std.sys.Env.var("FELICITTY_SESSION") ?? ""
-    let wanted = if wanted == "" { own } else { wanted }
+    let every = wanted == ""
+    let wanted = if every { own } else { wanted }
     let .Some(about) = chosen(sessions, wanted) else {
         std.sys.Stdio.eprintln(if sessions.len() == 0u64 {
             "leshy: felicitty has nothing open"
         } else {
             "leshy: felicitty has nothing called ${wanted}"
         })
-        return .None
+        return false
     }
-    let .Some(link) = dial(path) else { return .None }
+    let .Some(link) = dial(wires.path) else { return false }
     link.say(asks_to_follow(about.session))
-    if link.first_news(2000i32).opened is .None {
-        hang_up(move link)
+    let answered = link.first_news(2000i32).opened is .Some(_)
+    hang_up(move link)
+    if !answered {
         std.sys.Stdio.eprintln("leshy: this felicitty is too old, press Alt+Q and run fe to update it")
-        return .None
+        return false
     }
-    let title = if about.standing.name == "" { "leshy" } else { about.standing.name }
-    .Some((move link, title))
+    app.joining = true
+    app.fitting = .Some(Fitting { grid: vt.GridSize { rows: 0u64, cols: 0u64 }, since: std.u64.MAX })
+    let first = about.session
+    for each in sessions {
+        if each.session != first && (!every || each.closing) { continue }
+        let at = app.join(each.session, [], each.standing.name)
+        if each.session == first { app.at = at }
+    }
+    true
 }
 
-fn own_shell(size: vt.GridSize) -> Option<ui.terminal.LocalSession> needs {
-    pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio,
-} {
-    let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
-    try {
-        .Some(ui.terminal.LocalSession.spawn_with_env(
-            program, ["-l"], "", size, [("TERM_PROGRAM", "leshy")], .None,
-            ["FELICITTY_SOCKET", "FELICITTY_SESSION"],
-        )?)
-    } catch {
-        _ => {
-            std.sys.Stdio.eprintln("leshy: could not start the shell")
-            .None
+fn App.pointed(app: App, x: f32, y: f32) -> (u64, u64) {
+    let across = if x > EDGE { (x - EDGE) / app.metrics.cell_w } else { 0.0 }
+    let down = if y > 0.0 { y / app.metrics.cell_h } else { 0.0 }
+    (std.f32.floor(across).to_u64(), std.f32.floor(down).to_u64())
+}
+
+fn App.under(app: App, x: f32, y: f32) -> u64 {
+    let (col, row) = app.pointed(x, y)
+    if app.palette is .Some(_) { return NOTHING }
+    if app.tabs[app.at].box is .Some(box) {
+        for i in 0..app.places.len() {
+            if app.places[i].wire == box.wire && app.places[i].area.holds(col, row) { return i }
+        }
+        return NOTHING
+    }
+    for i in 0..app.places.len() {
+        if app.places[i].area.holds(col, row) { return i }
+    }
+    NOTHING
+}
+
+fn App.place_with(app: App, wire: u64) -> u64 {
+    for i in 0..app.places.len() {
+        if app.places[i].wire == wire { return i }
+    }
+    NOTHING
+}
+
+struct Pointer {
+    x: f32,
+    y: f32,
+    held: u64,
+    mods: u32,
+    swallowed: i32,
+}
+
+fn App.forward(
+    mut app: App, event: ui.engine.HostEvent, place: Placed, pointer: Pointer, text: str, mut tracker: ui.terminal.InputTracker, now: u64,
+) {
+    let at = app.screen_at(place.wire)
+    if at == NOTHING { return }
+    let (left, top) = (EDGE + place.area.x.to_f32() * app.metrics.cell_w, place.area.y.to_f32() * app.metrics.cell_h)
+    let mouse = event.kind == ui.engine.EV_DOWN || event.kind == ui.engine.EV_UP || event.kind == ui.engine.EV_MOVE
+    let event = if mouse {
+        ui.engine.HostEvent { a: ((pointer.x - left) * 16.0).to_i32(), b: ((pointer.y - top) * 16.0).to_i32(), t_ns: now, ..event }
+    } else {
+        ui.engine.HostEvent { t_ns: now, ..event }
+    }
+    let context = ui.terminal.InputContext {
+        overlay_open: !(app.screens[at].pane.overlay is ui.terminal.Overlay.None),
+        has_selection: app.screens[at].pane.selection is .Some(_),
+        platform: ui.terminal.HostPlatform.current(),
+    }
+    if ui.terminal.translate_host_event(
+        event, app.metrics, app.screens[at].pane.term.size(), pointer.x - left, pointer.y - top, context, text, mut tracker,
+    ) is .Some(input) {
+        if input is .Paste(_) { return }
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.screens[at].pane.handle_input(input, now, mut actions)
+        app.screens[at].pane.hover = .None
+        app.act(at, move actions, true)
+    }
+}
+
+fn App.hover(mut app: App, place: Placed, col: u64, row: u64, ctrl: bool) {
+    let found = app.link_under(place.wire, less(col, place.area.x), less(row, place.area.y), ctrl)
+    let same = match app.hovered {
+        .Some(before) => found is .Some(address) && before.wire == place.wire && before.address.letters == address.letters && before.address.url == address.url,
+        .None => found is .None,
+    }
+    if same { return }
+    app.hovered = if found is .Some(address) { .Some(Hovered { wire: place.wire, address: address.clone(), col, row }) } else { .None }
+    app.changed = true
+}
+
+fn App.take_event(
+    mut app: App, event: ui.engine.HostEvent, text: str, mut pointer: Pointer, mut tracker: ui.terminal.InputTracker, now: u64,
+) {
+    let kind = event.kind
+    if kind == ui.engine.EV_MODS { pointer.mods = event.mods }
+    if kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_BLUR {
+        app.focused = kind == ui.engine.EV_FOCUS
+        app.tell_focus(app.focused, now)
+        if app.focused {
+            app.arrived = now
+            app.look_here(now)
+        }
+        app.changed = true
+    }
+    if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP || kind == ui.engine.EV_MOVE {
+        pointer.x = event.a.to_f32() / 16.0
+        pointer.y = event.b.to_f32() / 16.0
+    }
+    if kind == ui.engine.EV_DOWN {
+        let (col, row) = app.pointed(pointer.x, pointer.y)
+        if app.click(col, row, now) { return }
+        let at = app.under(pointer.x, pointer.y)
+        if at == NOTHING { return }
+        pointer.held = app.places[at].wire
+        app.pressed = .None
+        let ctrl = ui.terminal.mods_from_host(event.mods).ctrl
+        if ui.engine.button_from_mods(event.mods) is .Left && (ctrl || elapsed(app.arrived, now) > ARRIVING_NS) {
+            let area = app.places[at].area
+            app.pressed = app.link_under(app.places[at].wire, col - area.x, row - area.y, ctrl)
+            if app.pressed is .Some(_) && ctrl { return }
+        }
+        app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now)
+        return
+    }
+    if kind == ui.engine.EV_UP || kind == ui.engine.EV_MOVE || kind == ui.engine.EV_SCROLL {
+        let held = if pointer.held != 0u64 { app.place_with(pointer.held) } else { NOTHING }
+        let at = if held != NOTHING { held } else { app.under(pointer.x, pointer.y) }
+        if kind == ui.engine.EV_MOVE {
+            let (col, row) = app.pointed(pointer.x, pointer.y)
+            if at != NOTHING && pointer.held == 0u64 {
+                app.hover(app.places[at].clone(), col, row, ui.terminal.mods_from_host(pointer.mods).ctrl)
+            } else if app.hovered is .Some(_) {
+                app.hovered = .None
+                app.changed = true
+            }
+        }
+        if kind == ui.engine.EV_UP {
+            pointer.held = 0u64
+            if app.pressed is .Some(address) {
+                let url = address.url.clone()
+                let (col, row) = app.pointed(pointer.x, pointer.y)
+                let still = at != NOTHING && app.link_under(app.places[at].wire, less(col, app.places[at].area.x), less(row, app.places[at].area.y), true) is .Some(under) && under.url == url
+                app.pressed = .None
+                if still { app.follow_link(url, now) }
+            }
+        }
+        if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
+        return
+    }
+    if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT {
+        if pressed(event) is .Some(pressed) {
+            let code = if kind == ui.engine.EV_TEXT { event.b } else { event.a }
+            let typed = if kind == ui.engine.EV_TEXT || code == 32i32 { std.text.from_scalar(code.to_u32()) } else { "" }
+            if app.press(pressed, typed, (event.mods & ui.engine.MOD_REPEAT) != 0u32, now) {
+                pointer.swallowed = code
+                return
+            }
         }
     }
+    if kind == ui.engine.EV_COMMIT {
+        app.typed = now
+        if app.palette is .Some(_) {
+            app.paste(text, now)
+            return
+        }
+        if app.tabs[app.at].box is .Some(box) && box.wire == 0u64 { return }
+    }
+    if kind == ui.engine.EV_KEY_UP && event.a == pointer.swallowed {
+        pointer.swallowed = 0i32
+        return
+    }
+    let at = app.place_with(app.front())
+    if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
 }
 
 fn run(joining: Option<str>) -> u8 needs {
     ui.WindowHost,
-    ui.desktop.Host,
     pty.PtySys,
     ui.terminal.KittyTransferSys,
     std.os.Libc,
     std.sys.Env,
+    std.sys.Fs,
     std.sys.Clock,
+    std.sys.Process,
     std.sys.Stdio,
 } {
-    let shell = Shell { own: [], joined: [] }
-    let title = "leshy"
-    if joining is .Some(wanted) {
-        match move join(wanted) {
-            .Some((link, name)) => {
-                shell.joined.push(move link)
-                title = name
-            }
-            .None => {
-                leave(move shell)
-                return 1u8
-            }
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home}/.config"
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"
+    let config = "${config}/felicitty/init.lua"
+    let here = machine_name()
+    let choices = choices_path(home)
+    let chosen = choices_of(file_text(choices))
+    let source = file_text(config)
+    let mistake = ""
+    let settings = match read_settings(source, here) {
+        .Ok(settings) => settings.clone(),
+        .Err(why) => {
+            mistake = why.clone()
+            standard_settings(here)
         }
     }
+    settings.chosen(chosen)
+    let path = felicitty(runtime)
+    let wires = Wires {
+        links: [], own: [], jobs: [], shared: [], path, folder: "${runtime}/felicitty",
+        program: if path.ends_with("-dev.sock") { "felicitty-dev" } else { "felicitty" },
+        limits: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")),
+        output: std.bytes.Bytes.with_capacity(65_536u64),
+    }
     let window = ui.Window.open(
-        WIDTH, HEIGHT, title, ui.tokens.Theme.Dark,
+        WIDTH, HEIGHT, "leshy", ui.tokens.Theme.Dark,
         ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 },
     )
     if !window.is_open() {
         std.sys.Stdio.eprintln("leshy: could not open a window")
-        leave(move shell)
+        wires.leave()
         return 1u8
     }
-    let face = if window.font(REGULAR, FONT, 0u8) { REGULAR } else { ui.FACE_MONO }
-    let bold = if window.font(BOLD, FONT, 3u8) { BOLD } else { face }
-    let (metrics, font_size) = cell(window, face)
-    let size = metrics.grid_for(WIDTH, HEIGHT)
-    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), width: WIDTH, height: HEIGHT, font_size, fitting: .Some(Fitting { grid: size, since: std.u64.MAX }) }
-    app.pane.set_custom_theme(spacedust(), .Dark)
-    app.pane.set_metrics(metrics, font_size)
-    app.pane.mono_face = face
-    app.pane.bold_face = bold
-    app.pane.color_emoji_icons = window.has_cap(ui.CAP_ICONS)
-
-    if shell.joined.len() == 0u64 {
-        match own_shell(size) {
-            .Some(own) => shell.own.push(move own),
-            .None => {
-                window.close()
-                leave(move shell)
-                return 1u8
-            }
-        }
+    let face = if window.font(REGULAR, settings.font, 0u8) { REGULAR } else { ui.FACE_MONO }
+    let bold = if window.font(BOLD, settings.font, 3u8) { BOLD } else { face }
+    let (metrics, font_size) = cell(window, face, settings.font_size)
+    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS) }
+    let began = std.sys.Clock.now()
+    let app = new_app(metrics, font_size, move faces, move settings, here, home, began)
+    app.recent = chosen.recent.clone()
+    app.width = WIDTH
+    app.height = HEIGHT
+    if mistake != "" { app.tell(mistake, began) }
+    if !first_tab(mut app, wires, joining) {
+        window.close()
+        wires.leave()
+        return 1u8
     }
+    app.look_here(began)
+    app.arrange(began)
+    carry_out(mut app, mut wires, mut window, choices, began)
     window.set_visible(true)
 
     let scene = ui.Scene.open<u8>(512u64, WIDTH, HEIGHT)
@@ -421,106 +548,124 @@ fn run(joining: Option<str>) -> u8 needs {
     )
     let scratch: buf<u8> = std.buf.filled<u8>(COMPOSED, 0u8)
     let tracker = ui.terminal.InputTracker.new()
-    let limits = ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR"))
-    let actions: Vec<ui.terminal.PaneAction> = []
-    let output = std.bytes.Bytes.with_capacity(65_536u64)
-    let (x, y) = (0.0f32, 0.0f32)
-    let (drawn, heard) = (0u64, 0u64)
+    let pointer = Pointer { x: 0.0, y: 0.0, held: 0u64, mods: 0u32, swallowed: 0i32 }
+    let (drawn, heard, moved, looked) = (0u64, 0u64, 0u64, began)
+    let title = ""
     let first = true
-    let running = true
 
-    while running {
+    while !app.quit {
         let now = std.sys.Clock.now()
-        if app.fitting is .Some(fitting) && elapsed(fitting.since, now) >= FITTING_NS {
-            tell_size(mut shell, mut app, now)
-        }
-        let reads = 0u64
-        for i in 0..shell.own.len() {
-            reads += read_own(mut shell.own[i], mut app, now, limits, mut output, mut actions)
-        }
-        for i in 0..shell.joined.len() {
-            reads += take_from(mut shell.joined[i], mut window, mut app, now, mut actions)
-        }
+        let reads = wires.read_own(mut app, now) + wires.read_links(mut app, now)
         if reads > 0u64 { heard = now }
-        if shell.ended() { running = false }
-        obey(mut actions, mut shell, mut app, window, false)
+        wires.finish_jobs(mut app, now)
+        app.attend()
+        app.tick(now)
+        carry_out(mut app, mut wires, mut window, choices, now)
+        if app.quit { break }
+        if elapsed(looked, now) >= RESTING_NS {
+            looked = now
+            wires.look_at_running(mut app)
+            let fresh = file_text(config)
+            if fresh != source {
+                source = fresh
+                app.reload(source, choices_of(file_text(choices)), now)
+            }
+        }
 
-        let waiting = app.pane.dirty || app.pane.has_pending_snapshot()
-        let busy = waiting || elapsed(heard, now) < BUSY_NS
+        let waiting = false
+        for place in app.places {
+            let at = app.screen_at(place.wire)
+            if at != NOTHING && (app.screens[at].pane.dirty || app.screens[at].pane.has_pending_snapshot()) { waiting = true }
+        }
+        let busy = waiting || app.changed || elapsed(heard, now) < BUSY_NS
         let count = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, EVENTS)
             window.poll(if busy { 0u64 } else if elapsed(heard, now) < RESTING_NS { 4u64 } else { 16u64 }, mut into)
         }
-        if busy && count == 0u64 && reads == 0u64 {
-            shell.wait()
+        if busy && count == 0u64 && reads == 0u64 { wires.wait() }
+        if count > 0u64 {
+            for i in 0..app.screens.len() { refresh(mut app.screens[i].pane) }
+            heard = now
         }
-        if count > 0u64 { refresh(mut app) }
-        let typed = false
         for i in 0..count {
             let event = events.get(i)
+            if app.quit || app.at >= app.tabs.len() { break }
             if event.kind == ui.engine.EV_QUIT {
-                running = false
+                if ui.terminal.mods_from_host(pointer.mods).ctrl {
+                    app.type_text("\x11")
+                    continue
+                }
+                app.quit = true
                 break
             }
             if event.kind == ui.engine.EV_RESIZE {
-                let (width, height) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
-                let (measured, font_size) = cell(window, face)
-                if measured.scale_factor != app.pane.metrics.scale_factor {
-                    app.font_size = font_size
-                    app.pane.set_metrics(measured, font_size)
-                }
-                app.pane.dirty = true
-                app.width = width
-                app.height = height
-                scene.input_with(mut app, ui.Input.Resize { width, height }, draw, on)
-            }
-            if event.kind == ui.engine.EV_DOWN || event.kind == ui.engine.EV_UP || event.kind == ui.engine.EV_MOVE {
-                x = event.a.to_f32() / 16.0
-                y = event.b.to_f32() / 16.0
-            }
-            typed = true
-            heard = now
-            if event.kind == ui.engine.EV_RESIZE && shell.joined.len() > 0u64 {
-                tell_size(mut shell, mut app, now)
+                app.width = event.a.to_f32() / 16.0
+                app.height = event.b.to_f32() / 16.0
+                if scale(window) != app.metrics.scale_factor { app.todo.push(.Measure) }
+                app.changed = true
+                scene.input_with(mut app, ui.Input.Resize { width: app.width, height: app.height }, draw, on)
                 continue
             }
             let text = composed(window, event.kind, mut scratch)
-            let context = ui.terminal.InputContext {
-                overlay_open: !(app.pane.overlay is ui.terminal.Overlay.None),
-                has_selection: app.pane.selection is .Some(_),
-                platform: ui.terminal.HostPlatform.current(),
-            }
-            let when = std.sys.Clock.now()
-            let event = ui.engine.HostEvent { t_ns: when, ..event }
-            if ui.terminal.translate_host_event(
-                event, app.pane.metrics, app.pane.term.size(), x, y, context, text, mut tracker,
-            ) is .Some(input) {
-                app.pane.handle_input(input, when, mut actions)
-                obey(mut actions, mut shell, mut app, window, true)
-            }
+            app.take_event(event, text, mut pointer, mut tracker, std.sys.Clock.now())
+            carry_out(mut app, mut wires, mut window, choices, std.sys.Clock.now())
         }
+        if app.quit || app.at >= app.tabs.len() { break }
 
         let when = std.sys.Clock.now()
-        if first || typed || elapsed(drawn, when) >= FRAME_NS {
-            refresh(mut app)
-            app.pane.tick(when, mut actions)
-            obey(mut actions, mut shell, mut app, window, false)
-            if app.pane.has_pending_media_sync() { app.pane.sync_gpu_media(mut window) }
-            if first || app.pane.dirty || window.has_pending_submit() {
-                first = false
-                app.pane.dirty = false
-                scene.invalidate()
-                let frame = scene.step_host_with(app, mut window, draw)
-                let _ = window.present(mut scene, frame, scene.wants_frame())
-                app.pane.mark_presented()
-                drawn = std.sys.Clock.now()
+        if !first && count == 0u64 && elapsed(drawn, when) < FRAME_NS { continue }
+        if app.moving(when) && elapsed(moved, when) >= MOVING_NS { app.changed = true }
+        let redraw = first || app.changed
+        if app.changed {
+            app.changed = false
+            moved = when
+            app.arrange(when)
+            carry_out(mut app, mut wires, mut window, choices, when)
+            let name = app.name_of_tab(app.tabs[app.at])
+            if name != title {
+                title = name
+                let _ = window.set_title(title)
             }
         }
+        for place in app.places.clone() {
+            let at = app.screen_at(place.wire)
+            if at == NOTHING { continue }
+            let fresh = app.screens[at].pane.has_pending_snapshot()
+            refresh(mut app.screens[at].pane)
+            if fresh && app.hovered is .Some(hovered) && hovered.wire == place.wire {
+                let (col, row) = (hovered.col, hovered.row)
+                app.hover(place, col, row, ui.terminal.mods_from_host(pointer.mods).ctrl)
+            }
+            let actions: Vec<ui.terminal.PaneAction> = []
+            app.screens[at].pane.tick(when, mut actions)
+            app.act(at, move actions, true)
+            app.screens[at].pane.focused = app.focused && place.wire == app.front()
+            app.screens[at].pane.dim_alpha = if place.dim { UNSEEN } else { 0.0 }
+            if app.screens[at].pane.has_pending_media_sync() { app.screens[at].pane.sync_gpu_media(mut window) }
+            if app.screens[at].pane.dirty {
+                redraw = true
+                app.screens[at].pane.dirty = false
+            }
+            if app.boxed(place.wire) && app.used_rows(place.wire) > place.area.rows { app.changed = true }
+        }
+        refresh(mut app.chrome.pane)
+        refresh(mut app.over.pane)
+        if redraw || window.has_pending_submit() {
+            first = false
+            scene.invalidate()
+            let frame = scene.step_host_with(app, mut window, draw)
+            let _ = window.present(mut scene, frame, scene.wants_frame())
+            for place in app.places {
+                let at = app.screen_at(place.wire)
+                if at != NOTHING { app.screens[at].pane.mark_presented() }
+            }
+            drawn = std.sys.Clock.now()
+        }
     }
-    app.pane.release_gpu_media(mut window)
+    for i in 0..app.screens.len() { app.screens[i].pane.release_gpu_media(mut window) }
     scene.close()
     window.close()
-    leave(move shell)
+    wires.leave()
     0u8
 }
 
@@ -529,21 +674,19 @@ pub fn main() -> u8 {
         std.sys.SystemEnv,
         std.sys.SystemStdio,
         std.sys.SystemProcess,
+        std.sys.SystemFs,
         std.sys.Clock.Live,
         std.os.Libc,
         pty.PtySys,
         ui.terminal.KittyTransferSys,
         ui.WindowHost,
-        ui.desktop.DesktopSys,
     } {
-        provide { ui.desktop.Host.Live } {
-            std.sys.Process.ignore_sigpipe()
-            let asked = std.os.args()
-            run(if asked.len() > 0u64 && asked[0] == "attach" {
-                .Some(if asked.len() > 1u64 { asked[1].clone() } else { "" })
-            } else {
-                .None
-            })
-        }
+        std.sys.Process.ignore_sigpipe()
+        let asked = std.os.args()
+        run(if asked.len() > 0u64 && asked[0] == "attach" {
+            .Some(if asked.len() > 1u64 { asked[1].clone() } else { "" })
+        } else {
+            .None
+        })
     }
 }

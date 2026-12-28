@@ -1,0 +1,208 @@
+namespace leshy
+
+const LONGEST_NAME: u64 = 28u64
+const SHELLS: [str; 8] = ["sh", "bash", "zsh", "fish", "dash", "nu", "pwsh", "powershell"]
+const AGENTS: [str; 9] = ["aider", "amp", "claude", "codex", "copilot", "cursor-agent", "gemini", "goose", "opencode"]
+const SSH_VALUE_OPTIONS: str = "BbcDEeFIiJLlmOoPpQRSWw"
+
+@derive(std.Json, std.Eq)
+struct Foreground {
+    argv: Vec<str> = [],
+    folder: str = "",
+}
+
+fn last_part(path: str) -> str {
+    let end = path.len()
+    while end > 0u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+    let start = end
+    while start > 0u64 && path.byte(start - 1u64) != '/' { start -= 1u64 }
+    path[start..end].clone()
+}
+
+fn one_of(names: [str], name: str) -> bool {
+    for known in names {
+        if known == name { return true }
+    }
+    false
+}
+
+fn program(argv: Vec<str>) -> Option<str> {
+    if argv.len() == 0u64 { return .None }
+    let first = argv[0u64].clone()
+    while first.starts_with("-") { first = first[1u64..first.len()].clone() }
+    let name = last_part(first)
+    if !one_of(SHELLS, name) { return .Some(name) }
+    if argv.len() < 2u64 || argv[1u64].starts_with("-") { return .None }
+    .Some(last_part(argv[1u64]))
+}
+
+fn agent_in(argv: Vec<str>) -> Option<str> {
+    for i in 0..std.num.min(argv.len(), 2u64) {
+        let name = last_part(argv[i])
+        if one_of(AGENTS, name) { return .Some(name) }
+    }
+    .None
+}
+
+fn host_part(wanted: str) -> Option<str> {
+    let host = wanted.clone()
+    let url = host.starts_with("ssh://")
+    if url { host = host[6u64..host.len()].clone() }
+    let parts = host.split("@")
+    host = parts[parts.len() - 1u64].clone()
+    if url {
+        host = host.split("/")[0u64].clone()
+        host = host.split(":")[0u64].clone()
+    }
+    if host == "" { .None } else { .Some(host) }
+}
+
+fn ssh_alias(argv: Vec<str>) -> Option<str> {
+    if argv.len() == 0u64 || last_part(argv[0u64]) != "ssh" { return .None }
+    let i = 1u64
+    while i < argv.len() {
+        let arg = argv[i]
+        if arg == "--" { return if i + 1u64 < argv.len() { host_part(argv[i + 1u64]) } else { .None } }
+        if !arg.starts_with("-") || arg == "-" { return host_part(arg) }
+        let takes = 0u64
+        for at in 1u64..arg.len() {
+            if SSH_VALUE_OPTIONS.contains(arg[at..at + 1u64]) {
+                takes = if at + 1u64 == arg.len() { 1u64 } else { 0u64 }
+                break
+            }
+        }
+        i += 1u64 + takes
+    }
+    .None
+}
+
+fn short_path(path: str, home: str) -> str {
+    if home == "" || !path.starts_with(home) { return path.clone() }
+    if path == home { return "~" }
+    if path.byte(home.len()) != '/' { return path.clone() }
+    "~${path[home.len()..path.len()]}"
+}
+
+fn folder_name(folder: str, home: str) -> str {
+    if folder == "" { return "shell" }
+    let name = last_part(short_path(folder, home))
+    if name == "" { "/" } else { name }
+}
+
+fn is_number(text: str) -> bool {
+    if text == "" { return false }
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
+}
+
+fn remote_name(title: str) -> str {
+    let title = title.trim()
+    let place = title.clone()
+    if title.contains(":") {
+        let at = title.find(":") ?? 0u64
+        let login = title[0u64..at]
+        if login.contains("@") && !login.contains(" ") { place = title[at + 1u64..title.len()].trim() }
+    }
+    if is_number(place) { return "tmux" }
+    if place == "" || place.starts_with("ssh ") { return "shell" }
+    if place.contains(" ") { place } else { last_part(place) }
+}
+
+fn given_name(title: str, agent: str) -> Option<str> {
+    let title = title.trim()
+    let first = title.split(" ")[0u64].split(":")[0u64].clone()
+    let automatic = first == "" || first.contains("@") || first.contains("/") || first.contains("~")
+        || last_part(first) == agent || agent_title(first, agent)
+    if automatic { .None } else { .Some(title) }
+}
+
+fn agent_title(first: str, agent: str) -> bool {
+    if first.len() != agent.len() { return false }
+    for i in 0..first.len() {
+        if (first.byte(i) | 32u8) != (agent.byte(i) | 32u8) { return false }
+    }
+    true
+}
+
+fn shorten(name: str, most: u64) -> str {
+    let short = ""
+    let count = 0u64
+    let total = letters_in(name)
+    for letter in name.chars() {
+        if letter < 32u32 || letter == 127u32 { continue }
+        if count + 1u64 == most && total > most {
+            short.push("…")
+            break
+        }
+        short.push(std.text.from_scalar(letter))
+        count += 1u64
+    }
+    short
+}
+
+fn name_of(running: Foreground, title: str, home: str) -> str {
+    let name = if ssh_alias(running.argv) is .Some(_) {
+        remote_name(title)
+    } else if agent_in(running.argv) is .Some(agent) {
+        given_name(title, agent) ?? folder_name(running.folder, home)
+    } else {
+        program(running.argv) ?? folder_name(running.folder, home)
+    }
+    shorten(name, LONGEST_NAME)
+}
+
+fn quoted(word: str) -> str {
+    let safe = word != ""
+    for i in 0..word.len() {
+        let c = word.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !letter && !"@%+=:,./_-".contains(word[word.floor_char_boundary(i)..next_boundary(word, i)]) { safe = false }
+    }
+    if safe { return word.clone() }
+    let inside = word.replace("'", "'\\''")
+    "'${inside}'"
+}
+
+fn next_boundary(word: str, at: u64) -> u64 {
+    let next = at + 1u64
+    while next < word.len() && !word.is_char_boundary(next) { next += 1u64 }
+    next
+}
+
+fn command_line(argv: Vec<str>) -> str {
+    let words: Vec<str> = []
+    for arg in argv { words.push(quoted(arg)) }
+    std.text.join(words, " ")
+}
+
+fn called(argv: Vec<str>, folder: str, title: str) -> str {
+    name_of(Foreground { argv: argv.clone(), folder: folder.clone() }, title, "/home/me")
+}
+
+test "a tab is named after what runs in it" {
+    assert called(["-zsh"], "/home/me/dev/leshy", "") == "leshy"
+    assert called(["-zsh"], "/home/me", "") == "~"
+    assert called(["-zsh"], "/", "") == "/"
+    assert called(["/usr/bin/btop"], "/home/me", "") == "btop"
+    assert called(["bash", "./build.sh"], "/home/me", "") == "build.sh"
+    assert called(["node", "/opt/claude"], "/home/me/dev/leshy", "Claude Code") == "leshy"
+    assert called(["claude"], "/home/me/dev/leshy", "tabs and boxes") == "tabs and boxes"
+    assert called(["ssh", "x1"], "/home/me", "mike@x1: ~/dev/blog") == "blog"
+    assert called(["ssh", "x1"], "/home/me", "0") == "tmux"
+    assert called(["a-very-long-program-name-indeed"], "/", "") == "a-very-long-program-name-in…"
+}
+
+test "ssh is followed to the machine it names" {
+    assert ssh_alias(["ssh", "x1"]) == .Some("x1")
+    assert ssh_alias(["/usr/bin/ssh", "-p", "22", "-tt", "mike@x1", "ls"]) == .Some("x1")
+    assert ssh_alias(["ssh", "-p22", "ssh://mike@x1:2222/"]) == .Some("x1")
+    assert ssh_alias(["ssh"]) is .None
+    assert ssh_alias(["sshd", "x1"]) is .None
+}
+
+test "a command is written as it could be typed" {
+    assert command_line(["ssh", "-p", "22", "x1"]) == "ssh -p 22 x1"
+    assert command_line(["echo", "it's here", ""]) == "echo 'it'\\''s here' ''"
+}

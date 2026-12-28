@@ -1,0 +1,140 @@
+namespace leshy
+
+const JOB_PATIENCE_NS: u64 = 30_000_000_000u64
+
+enum Errand {
+    Fetch { tab: u64, place: str, name: str, document: bool },
+    Forward { url: str, machine: Vec<str>, there: u64, here: u64, tried: bool },
+    Show { said: str },
+}
+
+struct Job {
+    child: std.sys.IoChild,
+    errand: Errand,
+    out: std.bytes.Bytes,
+    since: u64,
+}
+
+fn over_shared(machine: Vec<str>, folder: str) -> std.sys.Command {
+    let command = std.sys.command(machine[0u64])
+    for word in ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "RemoteCommand=none", "-oControlPath=${folder}/%C"] {
+        command.args.push(word.clone())
+    }
+    command
+}
+
+fn Wires.begin(mut wires: Wires, mut app: App, command: std.sys.Command, move errand: Errand, now: u64) needs { std.sys.Process } {
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true,
+        })?
+        wires.jobs.push(Job { child: move child, errand: move errand, out: std.bytes.Bytes.new(), since: now })
+    } catch {
+        _ => app.tell("could not start ${command.program}", now),
+    }
+}
+
+fn Wires.fetch(mut wires: Wires, mut app: App, tab: u64, machine: Vec<str>, path: str, document: bool, now: u64) needs { std.sys.Process } {
+    let command = over_shared(machine, wires.folder)
+    for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
+    let there = quoted(if path.starts_with("~/") { path[2u64..path.len()].clone() } else { path.clone() })
+    command.args.push("test -f ${there} && head -c ${LARGEST_COPY + 1u64} -- ${there}")
+    let place = ssh_alias(machine) ?? ""
+    wires.begin(mut app, command, .Fetch { tab, place, name: last_part(path), document }, now)
+}
+
+fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, here: u64, tried: bool, now: u64) needs { std.sys.Process } {
+    let command = over_shared(machine, wires.folder)
+    for word in ["-O", "forward", "-L", "${here}:localhost:${there}"] { command.args.push(word.clone()) }
+    for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
+    wires.begin(mut app, command, .Forward { url: url.clone(), machine: machine.clone(), there, here, tried }, now)
+}
+
+fn Wires.show(mut wires: Wires, mut app: App, path: str, said: str, now: u64) needs { std.sys.Process } {
+    let command = std.sys.command("xdg-open")
+    command.args.push(path.clone())
+    wires.begin(mut app, command, .Show { said: said.clone() }, now)
+}
+
+fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    let at = 0u64
+    while at < wires.jobs.len() {
+        let ended = false
+        while !ended {
+            let length = try { wires.jobs[at].child.read_stdout_within(mut wires.jobs[at].out, 0u64)? } catch {
+                std.sys.IoError { kind, .. } => {
+                    if kind is .TimedOut { break }
+                    0u64
+                }
+            }
+            if length == 0u64 { ended = true }
+        }
+        let late = elapsed(wires.jobs[at].since, now) > JOB_PATIENCE_NS
+        if !ended && !late {
+            at += 1u64
+            continue
+        }
+        let exit = try { wires.jobs[at].child.wait_within(200_000_000u64)? } catch { _ => .None }
+        let worked = !late && exit == .Some(std.sys.Exit.Code { code: 0u8 })
+        let removed: Option<Job> = try { .Some(wires.jobs.remove(at)?) } catch { _ => .None }
+        if move removed is .Some(job) {
+            let Job { child, errand, out, .. } = move job
+            child.abort()
+            wires.came_of(mut app, move errand, move out, worked, now)
+        }
+    }
+}
+
+fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { std.sys.Process, std.sys.Fs } {
+    match move errand {
+        .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
+        .Fetch { tab, place, name, document } => {
+            if !worked {
+                app.tell("could not find that file on ${place}", now)
+                return
+            }
+            if out.len() > LARGEST_COPY {
+                app.tell("that file is too big to copy from ${place}", now)
+                return
+            }
+            let folder = "${wires.folder}/copies/${place}"
+            let path = "${folder}/${name}"
+            try {
+                std.sys.Fs.make_dir_all(folder)?
+                std.sys.Fs.write(path, out.view_of().to_vec())?
+            } catch {
+                _ => {
+                    app.tell("could not keep a copy of ${name}", now)
+                    return
+                }
+            }
+            if document { app.read_beside(tab, path, name, now) } else { app.todo.push(.Show(path)) }
+        }
+        .Forward { url, machine, there, here, tried } => {
+            if worked {
+                wires.shared.push(Shared { place: ssh_alias(machine) ?? "", there, here })
+                app.todo.push(.Open(through(url, here)))
+            } else if !tried {
+                wires.forward(mut app, machine, url, there, 20_000u64 + (there * 7u64 + now % 9_973u64) % 40_000u64, true, now)
+            } else {
+                app.tell("${ssh_alias(machine) ?? "it"} would not share port ${there}", now)
+            }
+        }
+    }
+}
+
+struct Shared {
+    place: str,
+    there: u64,
+    here: u64,
+}
+
+fn Wires.open_through(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, now: u64) needs { std.sys.Process } {
+    for shared in wires.shared {
+        if shared.place == (ssh_alias(machine) ?? "") && shared.there == there {
+            app.todo.push(.Open(through(url, shared.here)))
+            return
+        }
+    }
+    wires.forward(mut app, machine, url, there, if there >= 1024u64 { there } else { there + 8000u64 }, false, now)
+}

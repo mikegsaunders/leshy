@@ -1,0 +1,172 @@
+namespace leshy
+
+@derive(Copy, std.Eq)
+enum Action {
+    Copy, Paste, Palette, WebPage, Pick, ZoomIn, ZoomOut, ZoomReset, Close, Reopen, Hide, NewTab, NewLocalTab,
+    PreviousTab, NextTab, PreviousMachine, NextMachine, NextWaiting, OtherPane, Fullscreen,
+    Type(u64), Call(u64),
+}
+
+@derive(std.Eq)
+struct Chord {
+    ctrl: bool = false,
+    alt: bool = false,
+    shift: bool = false,
+    cmd: bool = false,
+    key: str = "",
+}
+
+struct Binding {
+    chord: Chord,
+    action: Action,
+}
+
+const NAMED_ACTIONS: [(str, Action); 20] = [
+    ("copy", .Copy), ("paste", .Paste), ("palette", .Palette), ("web_page", .WebPage), ("pick", .Pick),
+    ("zoom_in", .ZoomIn), ("zoom_out", .ZoomOut), ("zoom_reset", .ZoomReset), ("close", .Close), ("reopen", .Reopen),
+    ("hide", .Hide), ("new_tab", .NewTab), ("new_local_tab", .NewLocalTab), ("previous_tab", .PreviousTab),
+    ("next_tab", .NextTab), ("previous_machine", .PreviousMachine), ("next_machine", .NextMachine),
+    ("next_waiting", .NextWaiting), ("other_pane", .OtherPane), ("fullscreen", .Fullscreen),
+]
+
+const DEFAULT_KEYS: [(str, Action); 23] = [
+    ("ctrl+shift+c", .Copy), ("ctrl+shift+v", .Paste), ("ctrl+space", .Palette), ("ctrl+shift+space", .Pick),
+    ("ctrl+=", .ZoomIn), ("ctrl++", .ZoomIn), ("ctrl+shift++", .ZoomIn), ("ctrl+-", .ZoomOut), ("ctrl+0", .ZoomReset),
+    ("alt+w", .Close), ("alt+shift+w", .Reopen), ("alt+q", .Hide), ("ctrl+]", .NewTab), ("ctrl+shift+t", .NewLocalTab),
+    ("alt+,", .PreviousTab), ("alt+.", .NextTab), ("ctrl+shift+tab", .PreviousMachine), ("ctrl+tab", .NextMachine),
+    ("alt+/", .NextWaiting), ("ctrl+alt+,", .OtherPane), ("ctrl+alt+.", .OtherPane), ("ctrl+enter", .Fullscreen),
+    ("ctrl+shift+=", .ZoomIn),
+]
+
+const KEY_NAMES: [(i32, str); 27] = [
+    (32i32, "space"), (13i32, "enter"), (9i32, "tab"), (127i32, "backspace"), (27i32, "escape"),
+    (0xF700i32, "up"), (0xF701i32, "down"), (0xF702i32, "left"), (0xF703i32, "right"),
+    (0xF704i32, "f1"), (0xF705i32, "f2"), (0xF706i32, "f3"), (0xF707i32, "f4"), (0xF708i32, "f5"), (0xF709i32, "f6"),
+    (0xF70Ai32, "f7"), (0xF70Bi32, "f8"), (0xF70Ci32, "f9"), (0xF70Di32, "f10"), (0xF70Ei32, "f11"), (0xF70Fi32, "f12"),
+    (0xF728i32, "delete"), (0xF729i32, "home"), (0xF72Bi32, "end"), (0xF72Ci32, "pageup"), (0xF72Di32, "pagedown"),
+    (0xF727i32, "insert"),
+]
+
+fn lowercase(text: str) -> str {
+    let out = ""
+    for letter in text.chars() {
+        out.push(std.text.from_scalar(if letter >= 65u32 && letter <= 90u32 { letter + 32u32 } else { letter }))
+    }
+    out
+}
+
+fn action_named(name: str) -> Option<Action> {
+    for (known, action) in NAMED_ACTIONS {
+        if known == name { return .Some(action) }
+    }
+    .None
+}
+
+fn chord(text: str) -> Option<Chord> {
+    let lower = lowercase(text)
+    let found = Chord {}
+    if lower.ends_with("+") {
+        found.key = "+"
+        lower = lower[0u64..lower.len() - 1u64].clone()
+    }
+    let parts = lower.split("+")
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if found.key == "" && i + 1u64 == parts.len() {
+            found.key = part.clone()
+            break
+        }
+        match part {
+            "ctrl" => { found.ctrl = true }
+            "alt" => { found.alt = true }
+            "shift" => { found.shift = true }
+            "super" | "cmd" => { found.cmd = true }
+            "" => {}
+            _ => return .None,
+        }
+    }
+    if letters_in(found.key) == 1u64 { return .Some(found) }
+    for (_, name) in KEY_NAMES {
+        if name == found.key { return .Some(found) }
+    }
+    .None
+}
+
+fn Chord.show(chord: Chord) -> str {
+    let text = ""
+    if chord.ctrl { text.push("ctrl+") }
+    if chord.alt { text.push("alt+") }
+    if chord.shift { text.push("shift+") }
+    if chord.cmd { text.push("super+") }
+    text.push(chord.key)
+    text
+}
+
+fn Chord.is(chord: Chord, key: str) -> bool {
+    chord.key == key && !chord.ctrl && !chord.alt && !chord.shift && !chord.cmd
+}
+
+fn default_keys() -> Vec<Binding> {
+    let keys: Vec<Binding> = []
+    for (text, action) in DEFAULT_KEYS {
+        if chord(text) is .Some(chord) { keys.push(Binding { chord, action }) }
+    }
+    keys
+}
+
+fn bound(keys: Vec<Binding>, pressed: Chord) -> Option<Action> {
+    for binding in keys {
+        if binding.chord == pressed { return .Some(binding.action) }
+    }
+    .None
+}
+
+fn key_for(keys: Vec<Binding>, action: Action) -> str {
+    let best = ""
+    for binding in keys {
+        if binding.action != action { continue }
+        let shown = binding.chord.show()
+        if best == "" || std.text.cmp(shown, best) == .Less { best = shown }
+    }
+    best
+}
+
+fn pressed(event: ui.engine.HostEvent) -> Option<Chord> {
+    let typed = event.kind == ui.engine.EV_TEXT
+    if !typed && event.kind != ui.engine.EV_KEY { return .None }
+    let mods = ui.terminal.mods_from_host(event.mods)
+    let code = if typed { event.b } else { event.a }
+    let found = Chord { ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, cmd: mods.super_key, key: "" }
+    for (known, name) in KEY_NAMES {
+        if known == code { found.key = name.clone() }
+    }
+    if found.key == "" && code >= 32i32 { found.key = lowercase(std.text.from_scalar(code.to_u32())) }
+    if found.key == "" { .None } else { .Some(found) }
+}
+
+test "keys are read as they are written" {
+    assert chord("Ctrl+Shift+C") == .Some(Chord { ctrl: true, shift: true, key: "c" })
+    assert chord("ctrl++") == .Some(Chord { ctrl: true, key: "+" })
+    assert chord("alt+/") == .Some(Chord { alt: true, key: "/" })
+    assert chord("ctrl+nonsense") is .None
+    assert chord("hyper+a") is .None
+    assert chord("ctrl+shift++") is .Some(read) && read.show() == "ctrl+shift++"
+}
+
+test "the keys leshy starts with all work" {
+    let keys = default_keys()
+    assert keys.len() == 23u64
+    assert bound(keys, Chord { alt: true, key: "," }) == .Some(Action.PreviousTab)
+    assert bound(keys, Chord { alt: true, shift: true, key: "w" }) == .Some(Action.Reopen)
+    assert bound(keys, Chord { key: "w" }) is .None
+    assert key_for(keys, .NewTab) == "ctrl+]"
+}
+
+test "what the window sends is matched to a key" {
+    let comma = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 4u32, a: 0i32, b: 44i32, t_ns: 0u64 }
+    assert pressed(comma) == .Some(Chord { alt: true, key: "," })
+    let capital = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 6u32, a: 0i32, b: 87i32, t_ns: 0u64 }
+    assert pressed(capital) == .Some(Chord { alt: true, shift: true, key: "w" })
+    let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 9i32, b: 0i32, t_ns: 0u64 }
+    assert pressed(tab) == .Some(Chord { ctrl: true, key: "tab" })
+}

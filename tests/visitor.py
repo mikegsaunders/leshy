@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import struct
 import sys
@@ -26,6 +27,13 @@ if what == "create":
     server.sendall(struct.pack(">BI", 1, len(typed)) + typed)
     time.sleep(0.6)
     tell("detach")
+elif what == "renew":
+    about = os.stat(sys.argv[3])
+    build = f"{about.st_size}-{about.st_mtime_ns}"
+    tell({"renew": {"path": sys.argv[3], "version": 6, "build": build}})
+    print(server.recv(200))
+    while server.recv(65536):
+        pass
 else:
     tell({"attach": {"session": int(sys.argv[3]), "who": ""}})
     tell({"resize": size(120, 35)})

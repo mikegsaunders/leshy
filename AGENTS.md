@@ -6,9 +6,12 @@ which apply here too, including no code comments. What is done and what is next 
 board, project `leshy` (LSH): read a task before starting it, and keep details there, not here.
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
-  tests. `tests/window.sh` types into real windows on unseen screens: `shell` is leshy alone and
-  `session` joins a felicitty of its own, built with `cargo build` in `~/dev/felicitty`. Never test
-  against Mike's felicitty.
+  tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
+  and leaves pictures in `target/window`: look at them. Most join a felicitty of their own, built with
+  `cargo build` in `~/dev/felicitty`. Never test against Mike's felicitty.
+- `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
+  `carry_out` in `main.blood` does them, through `Wires`, which owns every shell and connection.
+- Bars, boxes and the palette are text: they are written on a `Sheet`, then fed to a pane as codes.
 - Blood is pre-alpha and breaks old code between releases, so stay on the version in `package.lock`
   until there is a reason to move. Its guide for agents is `~/.blood/default/share/skill/SKILL.md`.
 - Blood refuses headers for downloaded packages unless they are in a system folder, so `wgpu-native`
@@ -17,9 +20,9 @@ board, project `leshy` (LSH): read a task before starting it, and keep details t
   `main` never provides a network, so leshy cannot use one. Keep it that way: use ssh.
 - Mike works on this as a design engineer. Explain what changes on screen, not the code.
 - Wherever felicitty is orange, leshy is red, so the two can be told apart. It means the same thing.
-- `leshy attach` follows a felicitty session (`link.blood`), which sends the first screen as ordinary
+- `leshy attach` follows felicitty's sessions (`link.blood`), which sends the first screen as ordinary
   terminal codes (`ToServer::Follow`). That message is only on felicitty's `leshy` branch, so build
-  felicitty from there for the `session` test. Only felicitty answers a program's questions, so replies made
+  felicitty from there for the window tests. Only felicitty answers a program's questions, so replies made
   while showing its output are dropped. Say nothing about the window's size until it has been fitted
   to the session's, or it would resize what Mike is working in.
 - Every letter is pinned to its cell. Blood spaces out whole runs otherwise, and long lines drift.

@@ -22,7 +22,14 @@ if [ -z "${PLACE:-}" ]; then
   printf '[Wallet]\nEnabled=false\nFirst Use=false\n' > "$place/config/kwalletrc"
   printf 'PS1="$ "\n' > "$place/home/.bash_profile"
   [ ! -d "$HOME/.local/share/fonts" ] || ln -s "$HOME/.local/share/fonts" "$place/home/.local/share/fonts"
-  trap 'rm -rf "$place"' EXIT
+  tidy() {
+    for one in $(grep -lsaz "^PLACE=$place\$" /proc/[0-9]*/environ); do
+      one=${one#/proc/}
+      kill "${one%/environ}" 2> /dev/null
+    done
+    rm -rf "$place"
+  }
+  trap tidy EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
     XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" FELICITTY="${FELICITTY:-$HOME/dev/felicitty/target/debug/felicitty}" \
     timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \

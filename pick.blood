@@ -1,0 +1,500 @@
+namespace leshy
+
+const PROMPTS: str = "$❯➜%"
+const BULLETS: str = "│┃┆▎▌•●⏺◦⎿└├─*-+"
+const QUOTES: str = "\"'`()<>[]{},|│┃"
+const WRAP_SLACK: u64 = 4u64
+const LONGEST_COMMAND: u64 = 8u64
+const COMMANDS: str = " ansible apt apt-get awk aws bash blood brew bun bunx cargo fe felicitty leshy cd chmod chown claude clang cmake code cp curl deno dig dnf docker docker-compose export ffmpeg flatpak fnm gcc gh git grep gsettings hc helical helm journalctl jq kubectl ln ls mkdir mv nano nmcli node npm npx nvim pip pip3 pipx pkill pnpm podman psql pwsh python python3 rg rm rmdir rpm rsync ruff rustc rustup scp sed sh ssh ssh-keygen sudo systemctl tailscale tar tmux uv uvx vim wezterm wget winget wrangler yarn zig zsh "
+const ALSO_ENGLISH: str = " cat echo find go head install just kill less make open sort source tail test time touch watch which "
+
+struct Letter {
+    text: str,
+    ink: u32,
+    x: u64,
+    y: u64,
+}
+
+@derive(Copy, std.Eq)
+struct Spot {
+    y: u64,
+    x: u64,
+}
+
+struct Target {
+    text: str,
+    start: Spot,
+    end: Spot,
+}
+
+struct Picker {
+    rows: Vec<Vec<Letter>>,
+    wrapped: Vec<bool>,
+    targets: Vec<Target>,
+    at: u64,
+    marked: Option<(Spot, Spot)>,
+}
+
+enum Picked {
+    Waiting,
+    Cancelled,
+    NotOurs,
+    Copy(str),
+    Put(str),
+}
+
+fn Spot.before(one: Spot, other: Spot) -> bool { one.y < other.y || (one.y == other.y && one.x < other.x) }
+
+fn Letter.blank(letter: Letter) -> bool { letter.text == " " || letter.text == "" }
+
+fn Letter.one_of(letter: Letter, set: str) -> bool { !letter.blank() && set.contains(letter.text) }
+
+fn letters_of(snap: vt.Snapshot) -> (Vec<Vec<Letter>>, Vec<bool>) {
+    let rows: Vec<Vec<Letter>> = []
+    let wrapped: Vec<bool> = []
+    for y in 0..snap.rows.len() {
+        let row: Vec<Letter> = []
+        for x in 0..snap.size.cols { row.push(Letter { text: " ", ink: 0u32, x, y }) }
+        for run in snap.rows[y].runs {
+            let at = run.start_col
+            let ink = run.style.fg.raw()
+            for letter in run.text.chars() {
+                let width = ui.tokens.scalar_width(letter)
+                if width == 0u64 || at >= row.len() { continue }
+                row[at] = Letter { text: std.text.from_scalar(letter), ink, x: at, y }
+                if width == 2u64 && at + 1u64 < row.len() { row[at + 1u64] = Letter { text: "", ink, x: at + 1u64, y } }
+                at += width
+            }
+        }
+        rows.push(row)
+        wrapped.push(snap.rows[y].wrapped)
+    }
+    (rows, wrapped)
+}
+
+fn content_end(line: Vec<Letter>, most: u64) -> u64 {
+    let end = std.num.min(most, line.len())
+    while end > 0u64 && line[end - 1u64].blank() { end -= 1u64 }
+    end
+}
+
+fn joined_lines(rows: Vec<Vec<Letter>>, wrapped: Vec<bool>) -> Vec<Vec<Letter>> {
+    let lines: Vec<Vec<Letter>> = []
+    let joining = false
+    for y in 0..rows.len() {
+        let end = if wrapped[y] { rows[y].len() } else { content_end(rows[y], NOTHING) }
+        if !joining { lines.push([]) }
+        let last = lines.len() - 1u64
+        for i in 0..end { lines[last].push(rows[y][i].clone()) }
+        joining = wrapped[y]
+    }
+    lines
+}
+
+fn text_of(line: Vec<Letter>, from: u64, to: u64) -> str {
+    let text = ""
+    for i in from..to { text.push(line[i].text) }
+    text.trim()
+}
+
+fn target_of(line: Vec<Letter>, from: u64, to: u64) -> Target {
+    let last = line[to - 1u64]
+    Target { text: text_of(line, from, to), start: Spot { y: line[from].y, x: line[from].x }, end: Spot { y: last.y, x: last.x + 1u64 } }
+}
+
+fn words_of(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for word in text.split(" ") {
+        if word != "" { words.push(word.clone()) }
+    }
+    words
+}
+
+fn shellish(word: str) -> bool {
+    word.starts_with("-") || word.contains("/") || word.contains(".") || word.contains("=") || word.contains("*")
+}
+
+fn looks_like_command(text: str) -> bool {
+    let words = words_of(text)
+    if words.len() == 0u64 { return false }
+    if words[0u64].starts_with("./") && words.len() > 1u64 { return true }
+    let first = words[0u64]
+    if ALSO_ENGLISH.contains(" ${first} ") {
+        for i in 1u64..words.len() {
+            if shellish(words[i]) { return true }
+        }
+        return false
+    }
+    COMMANDS.contains(" ${first} ") && words.len() > 1u64
+}
+
+fn is_message(text: str) -> bool {
+    let words = words_of(text)
+    if words.len() <= 3u64 { return false }
+    for word in words {
+        if shellish(word) { return false }
+    }
+    true
+}
+
+fn skip_blanks(line: Vec<Letter>, from: u64) -> u64 {
+    let at = from
+    while at < line.len() && line[at].blank() { at += 1u64 }
+    at
+}
+
+fn skip_margin(line: Vec<Letter>) -> u64 {
+    let at = skip_blanks(line, 0u64)
+    while at + 1u64 < line.len() && line[at].one_of(BULLETS) && line[at + 1u64].blank() { at = skip_blanks(line, at + 1u64) }
+    let digits = at
+    while digits < line.len() && line[digits].one_of("0123456789") { digits += 1u64 }
+    if digits > at && digits + 1u64 < line.len() && line[digits].one_of(".)") && line[digits + 1u64].blank() {
+        return skip_blanks(line, digits + 1u64)
+    }
+    at
+}
+
+fn after_prompt(line: Vec<Letter>, at: u64, end: u64) -> u64 {
+    let stop = at
+    let login = false
+    while stop < end && !line[stop].blank() {
+        if line[stop].text == "@" { login = true }
+        stop += 1u64
+    }
+    if stop == at { return NOTHING }
+    let last = line[stop - 1u64]
+    if !((login && last.one_of("$#%")) || (stop == at + 1u64 && last.one_of(PROMPTS))) { return NOTHING }
+    let start = skip_blanks(line, stop)
+    if start < end { start } else { NOTHING }
+}
+
+fn trim_frame(line: Vec<Letter>) -> u64 {
+    let end = content_end(line, NOTHING)
+    while end > 1u64 && line[end - 1u64].one_of("│┃") && line[end - 2u64].blank() { end = content_end(line, end - 1u64) }
+    end
+}
+
+fn command_at(lines: Vec<Vec<Letter>>, at: u64, cols: u64) -> Option<Target> {
+    let end = trim_frame(lines[at])
+    let margin = skip_margin(lines[at])
+    let prompted = if margin < end { after_prompt(lines[at], margin, end) } else { NOTHING }
+    let start = if prompted == NOTHING { margin } else { prompted }
+    if start >= end { return .None }
+    let first = text_of(lines[at], start, end)
+    if !looks_like_command(first) && (prompted == NOTHING || is_message(first)) { return .None }
+    let target = target_of(lines[at], start, end)
+    let used = lines[at][end - 1u64].x + 1u64
+    let indent = lines[at][start].x
+    for next in at + 1u64..std.num.min(lines.len(), at + 1u64 + LONGEST_COMMAND) {
+        let end = trim_frame(lines[next])
+        let start = skip_margin(lines[next])
+        if start >= end { break }
+        let more = text_of(lines[next], start, end)
+        let escaped = target.text.ends_with("\\")
+        let word = width_of(words_of(more)[0u64])
+        let fitted = used + 1u64 + word + WRAP_SLACK <= cols
+        let afresh = looks_like_command(more) || after_prompt(lines[next], start, end) != NOTHING
+        if !escaped && (fitted || afresh || lines[next][start].x < indent) { break }
+        if escaped { target.text = target.text[0u64..target.text.len() - 1u64].trim() }
+        target.text = "${target.text} ${more}"
+        let last = lines[next][end - 1u64]
+        target.end = Spot { y: last.y, x: last.x + 1u64 }
+        used = last.x + 1u64
+    }
+    if prompted == NOTHING {
+        let last = target.text.byte(target.text.len() - 1u64)
+        let prose = last == '.' || last == ':' || last == ',' || last == ';' || last == '!' || last == '?'
+        if prose { return .None }
+    }
+    .Some(target)
+}
+
+fn is_link(text: str) -> bool {
+    for scheme in ["https://", "http://", "ssh://", "file://"] {
+        if text.starts_with(scheme) && text.len() > scheme.len() { return true }
+    }
+    false
+}
+
+fn is_path(text: str) -> bool {
+    let lettered = false
+    for letter in text.chars() {
+        let alphabetic = (letter | 32u32) >= 97u32 && (letter | 32u32) <= 122u32
+        let digit = letter >= 48u32 && letter <= 57u32
+        if alphabetic || letter >= 128u32 { lettered = true }
+        if !alphabetic && !digit && letter < 128u32 && !"/._-~+@:%#=".contains(std.text.from_scalar(letter)) { return false }
+    }
+    if !lettered { return false }
+    for start in ["/", "~/", "./", "../"] {
+        if text.starts_with(start) { return true }
+    }
+    if text.contains("/") {
+        let parts = text.split("/")
+        let whole = parts[0u64] != "" && parts[1u64] != ""
+        return whole && (parts.len() > 2u64 || text.contains(".") || text.contains("_") || text.contains("-"))
+    }
+    let name = text.split(":")[0u64].clone()
+    let at = std.text.rfind(name, ".") catch { NotFound => 0u64 }
+    if at < 2u64 { return false }
+    let ending = name[at + 1u64..name.len()].clone()
+    if ending.len() == 0u64 || ending.len() > 5u64 || ending.byte(0u64) < 'a' || ending.byte(0u64) > 'z' { return false }
+    for i in 0..ending.len() {
+        if !is_word_letter(ending.byte(i) | 32u8) { return false }
+    }
+    true
+}
+
+fn parts_of(line: Vec<Letter>, mut out: Vec<Target>) {
+    let ticks: Vec<u64> = []
+    for i in 0..line.len() {
+        if line[i].text == "`" { ticks.push(i) }
+    }
+    let pair = 0u64
+    while pair + 1u64 < ticks.len() {
+        if text_of(line, ticks[pair] + 1u64, ticks[pair + 1u64]) != "" { out.push(target_of(line, ticks[pair] + 1u64, ticks[pair + 1u64])) }
+        pair += 2u64
+    }
+    let start = 0u64
+    for i in 0..line.len() + 1u64 {
+        if i < line.len() && !line[i].blank() && !line[i].one_of(QUOTES) { continue }
+        let end = i
+        while end > start && line[end - 1u64].one_of(".,:;!?…") { end -= 1u64 }
+        if end > start {
+            let text = text_of(line, start, end)
+            if is_link(text) || is_path(text) { out.push(target_of(line, start, end)) }
+        }
+        start = i + 1u64
+    }
+}
+
+fn coloured_commands(line: Vec<Letter>, base: u32, mut out: Vec<Target>) {
+    let at = 0u64
+    while at < line.len() {
+        if line[at].blank() || line[at].ink == base {
+            at += 1u64
+            continue
+        }
+        let ink = line[at].ink
+        let stop = at
+        while stop < line.len() && (line[stop].blank() || line[stop].ink == ink) { stop += 1u64 }
+        let end = content_end(line, stop)
+        if looks_like_command(text_of(line, at, end)) { out.push(target_of(line, at, end)) }
+        at = stop
+    }
+}
+
+fn usual_ink(lines: Vec<Vec<Letter>>) -> u32 {
+    let (best, most) = (0u32, 0u64)
+    for one in lines {
+        let at = skip_margin(one)
+        if at >= one.len() { continue }
+        let count = 0u64
+        for other in lines {
+            let there = skip_margin(other)
+            if there < other.len() && other[there].ink == one[at].ink { count += 1u64 }
+        }
+        if count > most {
+            best = one[at].ink
+            most = count
+        }
+    }
+    best
+}
+
+fn starts_with_prompt(line: Vec<Letter>) -> bool {
+    line.len() > 0u64 && line[0u64].one_of(PROMPTS) && (line.len() == 1u64 || line[1u64].blank())
+}
+
+fn find_targets(rows: Vec<Vec<Letter>>, wrapped: Vec<bool>, cols: u64) -> Vec<Target> {
+    let lines = joined_lines(rows, wrapped)
+    let base = usual_ink(lines)
+    let found: Vec<Target> = []
+    for at in 0..lines.len() {
+        let above = at + 1u64 < lines.len() && starts_with_prompt(lines[at + 1u64]) && (at == 0u64 || content_end(lines[at - 1u64], NOTHING) == 0u64)
+        if above { continue }
+        if command_at(lines, at, cols) is .Some(target) { found.push(target.clone()) }
+        coloured_commands(lines[at], base, mut found)
+        parts_of(lines[at], mut found)
+    }
+    found.sort_by { a, b =>
+        if a.start.before(b.start) { std.Ordering.Greater } else if b.start.before(a.start) { std.Ordering.Less } else { std.Ordering.Equal }
+    }
+    let kept: Vec<Target> = []
+    for target in found {
+        let known = target.text == ""
+        for other in kept {
+            if other.text == target.text || other.start == target.start { known = true }
+        }
+        if !known { kept.push(target.clone()) }
+    }
+    kept
+}
+
+fn open_picker(snap: vt.Snapshot) -> Option<Picker> {
+    let (rows, wrapped) = letters_of(snap)
+    let targets = find_targets(rows, wrapped, snap.size.cols)
+    if targets.len() == 0u64 { return .None }
+    let typing = if snap.cursor is .Visible { row, .. } { row } else { NOTHING }
+    let at = 0u64
+    for i in 0..targets.len() {
+        if targets[i].start.y < typing {
+            at = i
+            break
+        }
+    }
+    .Some(Picker { rows, wrapped, targets, at, marked: .None })
+}
+
+fn Picker.row_end(picker: Picker, y: u64) -> u64 {
+    if picker.wrapped[y] { picker.rows[y].len() } else { content_end(picker.rows[y], NOTHING) }
+}
+
+fn Picker.step(picker: Picker, from: Spot, forward: bool) -> Spot {
+    let next = from
+    if forward {
+        if from.x < picker.row_end(from.y) { next.x += 1u64 } else if from.y + 1u64 < picker.rows.len() { next = Spot { y: from.y + 1u64, x: 0u64 } }
+    } else if from.x > 0u64 {
+        next.x -= 1u64
+    } else if from.y > 0u64 {
+        next = Spot { y: from.y - 1u64, x: picker.row_end(from.y - 1u64) }
+    }
+    if next != from && next.x < picker.row_end(next.y) && picker.rows[next.y][next.x].text == "" { return picker.step(next, forward) }
+    next
+}
+
+fn Picker.next_word(picker: Picker, from: Spot, forward: bool) -> Spot {
+    let at = from
+    let in_word = false
+    while true {
+        let next = picker.step(at, forward)
+        if next == at { return at }
+        let passed = if forward { at } else { next }
+        let word = passed.x < picker.rows[passed.y].len() && !picker.rows[passed.y][passed.x].blank()
+        if in_word && !word { return at }
+        if word { in_word = true }
+        at = next
+    }
+    at
+}
+
+fn Picker.moved(picker: Picker, from: Spot, key: str, words: bool) -> Spot {
+    match key {
+        "up" if from.y > 0u64 => Spot { y: from.y - 1u64, x: std.num.min(from.x, picker.row_end(from.y - 1u64)) },
+        "down" if from.y + 1u64 < picker.rows.len() => Spot { y: from.y + 1u64, x: std.num.min(from.x, picker.row_end(from.y + 1u64)) },
+        "home" => Spot { y: from.y, x: std.num.min(skip_blanks(picker.rows[from.y], 0u64), picker.row_end(from.y)) },
+        "end" => Spot { y: from.y, x: picker.row_end(from.y) },
+        "left" => if words { picker.next_word(from, false) } else { picker.step(from, false) },
+        "right" => if words { picker.next_word(from, true) } else { picker.step(from, true) },
+        _ => from,
+    }
+}
+
+fn Picker.ends(picker: Picker) -> (Spot, Spot) {
+    if picker.marked is .Some((one, other)) { return if other.before(one) { (other, one) } else { (one, other) } }
+    (picker.targets[picker.at].start, picker.targets[picker.at].end)
+}
+
+fn Picker.text(picker: Picker) -> str {
+    if picker.marked is .None { return picker.targets[picker.at].text.clone() }
+    let (start, end) = picker.ends()
+    let text = ""
+    for y in start.y..end.y + 1u64 {
+        let from = if y == start.y { start.x } else { 0u64 }
+        let to = if y == end.y { end.x } else { picker.row_end(y) }
+        for x in from..std.num.min(to, picker.rows[y].len()) { text.push(picker.rows[y][x].text) }
+        if y < end.y && !picker.wrapped[y] { text.push("\n") }
+    }
+    text.trim()
+}
+
+fn Picker.press(mut picker: Picker, pressed: Chord) -> Picked {
+    if pressed.alt || pressed.cmd { return .NotOurs }
+    let key = pressed.key
+    match key {
+        "escape" => return .Cancelled,
+        "enter" | "tab" if !pressed.shift && !pressed.ctrl => {
+            let text = picker.text()
+            return if text == "" { .Waiting } else if key == "enter" { .Copy(text) } else { .Put(text) }
+        }
+        "left" | "right" | "up" | "down" | "home" | "end" => {}
+        _ => return .NotOurs,
+    }
+    if picker.marked is .Some((fixed, moving)) {
+        if pressed.shift {
+            picker.marked = .Some((fixed, picker.moved(moving, key, pressed.ctrl)))
+            return .Waiting
+        }
+        let (start, end) = picker.ends()
+        let at = if fixed != moving && key == "left" { start } else if fixed != moving && key == "right" { end } else { picker.moved(moving, key, pressed.ctrl) }
+        picker.marked = .Some((at, at))
+        return .Waiting
+    }
+    let (start, end) = picker.ends()
+    if pressed.shift {
+        let back = key == "up" || key == "home"
+        let (fixed, moving) = if back { (end, start) } else { (start, end) }
+        picker.marked = .Some((fixed, picker.moved(moving, key, pressed.ctrl)))
+    } else if key == "up" {
+        picker.at = std.num.min(picker.at + 1u64, picker.targets.len() - 1u64)
+    } else if key == "down" {
+        picker.at = less(picker.at, 1u64)
+    } else {
+        let at = if key == "left" || key == "home" { start } else { end }
+        picker.marked = .Some((at, at))
+    }
+    .Waiting
+}
+
+fn Picker.selection(picker: Picker, snap: vt.Snapshot) -> Option<vt.Selection> {
+    let (start, end) = picker.ends()
+    if start == end { return .None }
+    let top = less(snap.scroll.scrollback_len, snap.scroll.viewport_offset)
+    .Some(vt.Selection {
+        anchor: vt.AbsPoint.new(top + start.y, start.x),
+        focus: vt.AbsPoint.new(top + end.y, less(end.x, 1u64)),
+        kind: .Char,
+    })
+}
+
+fn screen_of(text: [str], cols: u64) -> (Vec<Vec<Letter>>, Vec<bool>) {
+    let rows: Vec<Vec<Letter>> = []
+    let wrapped: Vec<bool> = []
+    for y in 0..text.len {
+        let row: Vec<Letter> = []
+        for letter in text[y].chars() { row.push(Letter { text: std.text.from_scalar(letter), ink: 0u32, x: row.len(), y }) }
+        while row.len() < cols { row.push(Letter { text: " ", ink: 0u32, x: row.len(), y }) }
+        rows.push(row)
+        wrapped.push(false)
+    }
+    (rows, wrapped)
+}
+
+fn picked_from(text: [str]) -> Vec<str> {
+    let (rows, wrapped) = screen_of(text, 60u64)
+    let out: Vec<str> = []
+    for target in find_targets(rows, wrapped, 60u64) { out.push(target.text.clone()) }
+    out
+}
+
+test "commands, paths and links can be picked, nearest first" {
+    assert picked_from(["❯ git status", "see src/main.rs:12 for more"]) == ["src/main.rs:12", "git status"]
+    assert picked_from(["Run `cargo test` now, or read https://a.org/b."]) == ["https://a.org/b", "cargo test"]
+    assert picked_from(["nothing of note here"]).len() == 0u64
+}
+
+test "a command split over two lines is put back together" {
+    let found = picked_from(["  sudo dnf install clang lld wayland-devel libxcb-devel mesa", "  freetype-devel"])
+    assert found.contains("sudo dnf install clang lld wayland-devel libxcb-devel mesa freetype-devel")
+}
+
+test "the picker moves up the screen and can select by hand" {
+    let (rows, wrapped) = screen_of(["one", "❯ git status", "two", "❯ cargo test"], 60u64)
+    let picker = Picker { targets: find_targets(rows, wrapped, 60u64), rows, wrapped, at: 0u64, marked: .None }
+    assert picker.text() == "cargo test"
+    let _ = picker.press(Chord { key: "up" })
+    assert picker.text() == "git status"
+    let _ = picker.press(Chord { key: "left" })
+    let _ = picker.press(Chord { ctrl: true, shift: true, key: "right" })
+    assert picker.press(Chord { key: "enter" }) is .Copy(text) && text == "git"
+    assert picker.press(Chord { key: "x" }) is .NotOurs
+}

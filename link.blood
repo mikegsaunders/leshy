@@ -7,6 +7,11 @@ const HEAD: u64 = 5u64
 const LARGEST: u64 = 536_870_912u64
 const EVERY: u64 = std.u64.MAX
 const VERSION: str = "6"
+const GREETING: str = "\x01felicitty "
+const SHARED: [str; 16] = [
+    "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+    "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=auto", "-oControlPersist=30",
+]
 const START_AFRESH: str = "\x1bc\x1b[3J"
 
 @derive(std.Json, std.Eq, Copy)
@@ -20,12 +25,15 @@ struct Size {
 @derive(std.Json, std.Eq)
 struct Standing {
     name: str = "",
+    working: bool = false,
+    wants: bool = false,
 }
 
 @derive(std.Json, std.Eq)
 struct About {
     session: u64,
     doing: str = "",
+    open: bool = false,
     closing: bool = false,
     seen: u64 = 0u64,
     standing: Standing = Standing {},
@@ -37,12 +45,55 @@ struct Opened {
 }
 
 @derive(std.Json, std.Eq)
+struct Request {
+    command: str,
+    why: str = "",
+    from: str = "",
+    cwd: str = "",
+}
+
+@derive(std.Json, std.Eq)
+struct Ask {
+    id: u64,
+    request: Request,
+    running: Option<u64> = .None,
+}
+
+@derive(std.Json, std.Eq)
+struct Over {
+    ask: u64,
+    problem: Option<str> = .None,
+}
+
+@derive(std.Json, std.Eq)
+struct Companion {
+    session: u64,
+    command: str = "",
+}
+
+@derive(std.Json, std.Eq)
 struct News {
     opened: Option<Opened> = .None,
     resized: Option<Size> = .None,
+    foreground: Option<Foreground> = .None,
+    ask: Option<Ask> = .None,
+    over: Option<Over> = .None,
     exited: Option<u32> = .None,
+    visit: Option<Vec<str>> = .None,
+    beside: Option<Companion> = .None,
+    said: Option<str> = .None,
     refused: Option<str> = .None,
     sessions: Option<Vec<About>> = .None,
+}
+
+@derive(std.Json)
+struct Launch {
+    shell: Vec<str>,
+    scrollback: u64,
+    cwd: str,
+    env: Vec<Vec<str>>,
+    run: Option<str>,
+    passing: bool = false,
 }
 
 struct Frame {
@@ -51,9 +102,21 @@ struct Frame {
 }
 
 struct Link {
-    socket: std.os.Fd,
+    socket: Vec<std.os.Fd>,
+    ssh: Vec<std.sys.IoChild>,
     arrived: std.bytes.Bytes,
+    unsent: std.bytes.Bytes,
+    greeted: bool,
     ended: bool,
+    trouble: str,
+}
+
+fn over_socket(move socket: std.os.Fd) -> Link {
+    let link = Link {
+        socket: [], ssh: [], arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), greeted: true, ended: false, trouble: "",
+    }
+    link.socket.push(move socket)
+    link
 }
 
 fn next_frame(arrived: std.bytes.Bytes, mut at: u64) -> Option<Frame> fails { std.sys.IoError } {
@@ -93,6 +156,24 @@ fn asks_to_follow(session: u64) -> str {
     "{\"follow\":{\"session\":${session},\"who\":\"\"}}"
 }
 
+fn asks_to_create(launch: Launch, size: Size) -> str {
+    let (launch, size) = (std.json.encode(launch), std.json.encode(size))
+    "{\"create\":{\"launch\":${launch},\"size\":${size},\"who\":\"\"}}"
+}
+
+fn asks_to_run(ask: u64, size: Size) -> str {
+    let size = std.json.encode(size)
+    "{\"run\":{\"ask\":${ask},\"size\":${size}}}"
+}
+
+fn asks_to_dismiss(ask: u64) -> str { "{\"dismiss\":{\"ask\":${ask}}}" }
+
+fn asks_to_close_beside(session: u64) -> str { "{\"beside\":{\"session\":${session},\"wish\":\"close\"}}" }
+
+fn is_only(body: std.bytes.Bytes, message: str) -> bool {
+    body.len() == message.len() && body.view_of() == std.bytes.of_str(message).view_of()
+}
+
 fn named(about: About, wanted: str) -> bool {
     "${about.session}" == wanted || about.standing.name == wanted
 }
@@ -110,15 +191,65 @@ fn chosen(sessions: Vec<About>, wanted: str) -> Option<About> {
 fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
     try {
         let socket = std.os.unix_connect(path)?
-        .Some(Link { socket: move socket, arrived: std.bytes.Bytes.new(), ended: false })
+        .Some(over_socket(move socket))
     } catch {
         _ => .None,
     }
 }
 
+fn dial_over_ssh(machine: Vec<str>, folder: str, program: str) -> Option<Link> needs { std.sys.Process } {
+    let command = std.sys.command(machine[0u64])
+    for word in SHARED { command.args.push(word.clone()) }
+    command.args.push("-oControlPath=${folder}/%C")
+    for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
+    command.args.push("exec \"$$HOME/.local/bin/${program}\" attach")
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+            stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true,
+        })?
+        let link = Link {
+            socket: [], ssh: [], arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), greeted: false, ended: false, trouble: "",
+        }
+        link.ssh.push(move child)
+        .Some(move link)
+    } catch {
+        _ => .None,
+    }
+}
+
+fn after_greeting(arrived: std.bytes.Bytes) -> Option<(u64, str)> {
+    let hello = std.bytes.of_str(GREETING)
+    let at = 0u64
+    while at + hello.len() <= arrived.len() {
+        if arrived.view_range(at, at + hello.len()) == hello.view_of() {
+            let version = ""
+            let end = at + hello.len()
+            while end < arrived.len() {
+                let letter = arrived.byte(end)
+                end += 1u64
+                if letter == '\n' { return .Some((end, version.trim())) }
+                version.push(std.text.from_scalar(letter.to_u32()))
+            }
+            return .None
+        }
+        at += 1u64
+    }
+    .None
+}
+
+fn Link.push(mut link: Link, bytes: [u8]) needs { std.os.Libc } {
+    for i in 0..link.socket.len() {
+        try { std.os.send_all(link.socket[i], bytes)? } catch { _ => { link.ended = true } }
+    }
+    for i in 0..link.ssh.len() {
+        try { link.ssh[i].write_all(bytes)? } catch { _ => { link.ended = true } }
+    }
+}
+
 fn Link.tell(mut link: Link, kind: u8, body: [u8]) needs { std.os.Libc } {
     if link.ended { return }
-    try { std.os.send_all(link.socket, framed(kind, body).view_of())? } catch { _ => { link.ended = true } }
+    let frame = framed(kind, body)
+    if link.greeted { link.push(frame.view_of()) } else { link.unsent.push_bytes(frame.view_of()) }
 }
 
 fn Link.say(mut link: Link, message: str) needs { std.os.Libc } {
@@ -126,7 +257,8 @@ fn Link.say(mut link: Link, message: str) needs { std.os.Libc } {
 }
 
 fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
-    let sockets = std.os.poll_batch_fd(link.socket.borrow(), std.os.POLLIN)
+    if link.socket.len() == 0u64 { return false }
+    let sockets = std.os.poll_batch_fd(link.socket[0u64].borrow(), std.os.POLLIN)
     try {
         std.os.Libc.poll(mut sockets, std.ffi.CNfds.from_u64(1u64), patience)? > 0i32
     } catch {
@@ -135,14 +267,49 @@ fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
 }
 
 fn Link.hear(mut link: Link) -> u64 needs { std.os.Libc } {
-    if link.ended || !link.wait(0i32) { return 0u64 }
-    let length = try { link.arrived.read_from_fd_upto(link.socket, 262_144u64)? } catch { _ => 0u64 }
+    if link.ended { return 0u64 }
+    if link.ssh.len() > 0u64 { return link.hear_ssh() }
+    if !link.wait(0i32) { return 0u64 }
+    let length = try { link.arrived.read_from_fd_upto(link.socket[0u64], 262_144u64)? } catch { _ => 0u64 }
     if length == 0u64 { link.ended = true }
+    length
+}
+
+fn Link.hear_ssh(mut link: Link) -> u64 needs { std.os.Libc } {
+    let quiet = false
+    let length = try { link.ssh[0u64].read_stdout_within(mut link.arrived, 0u64)? } catch {
+        std.sys.IoError { kind, .. } => {
+            quiet = kind is .TimedOut
+            0u64
+        }
+    }
+    if length == 0u64 && !quiet {
+        link.ended = true
+        let said = std.bytes.Bytes.new()
+        let _ = try { link.ssh[0u64].read_stderr_within(mut said, 50_000_000u64)? } catch { _ => 0u64 }
+        for line in said.into_str_lossy().lines() {
+            if line.trim() != "" { link.trouble = line.trim() }
+        }
+    }
+    if !link.greeted && after_greeting(link.arrived) is .Some((end, version)) {
+        if version != VERSION {
+            link.ended = true
+            link.trouble = "it runs another version of felicitty"
+            return 0u64
+        }
+        let rest = link.arrived.len() - end
+        link.arrived.copy_within(0u64, end, rest)
+        link.arrived.truncate(rest)
+        link.greeted = true
+        let unsent = std.mem.replace(mut link.unsent, std.bytes.Bytes.new())
+        link.push(unsent.view_of())
+    }
     length
 }
 
 fn Link.frames(mut link: Link, most: u64) -> Vec<Frame> {
     let whole: Vec<Frame> = []
+    if !link.greeted { return whole }
     let at = 0u64
     while whole.len() < most {
         let next = try { next_frame(link.arrived, mut at)? } catch {
@@ -174,12 +341,13 @@ fn Link.first_news(mut link: Link, patience: i32) -> News needs { std.os.Libc } 
     News {}
 }
 
-fn hang_up(move link: Link) needs { std.os.Libc } {
-    let Link { socket, .. } = move link
-    std.os.close_quiet(move socket)
+fn hang_up(move link: Link) needs { std.os.Libc, std.sys.Process } {
+    let Link { socket, ssh, .. } = move link
+    for one in move socket { std.os.close_quiet(move one) }
+    for one in move ssh { one.abort() }
 }
 
-fn sessions_at(path: str) -> Vec<About> needs { std.os.Libc } {
+fn sessions_at(path: str) -> Vec<About> needs { std.os.Libc, std.sys.Process } {
     let .Some(link) = dial(path) else { return [] }
     link.say("\"list\"")
     let answer = link.first_news(2000i32)
@@ -213,11 +381,11 @@ fn about(session: u64, name: str, seen: u64) -> About {
 }
 
 test "taking the first message leaves the others waiting" {
-    provide { std.os.Libc } {
+    provide { std.os.Libc, std.sys.SystemProcess } {
         let ends: Option<(std.os.Fd, std.os.Fd)> = try { .Some(std.os.unix_pair()?) } catch { _ => .None }
         let .Some((near, far)) = move ends else { assert false; return }
-        let link = Link { socket: move near, arrived: std.bytes.Bytes.new(), ended: false }
-        let felicitty = Link { socket: move far, arrived: std.bytes.Bytes.new(), ended: false }
+        let link = over_socket(move near)
+        let felicitty = over_socket(move far)
         felicitty.say("{\"opened\":{\"session\":7}}")
         felicitty.say("{\"resized\":{\"cols\":100,\"rows\":30,\"cell_width\":9,\"cell_height\":19}}")
         felicitty.tell(SCREEN, std.bytes.of_str("hello").view_of())
@@ -235,7 +403,11 @@ test "it reads the messages it needs and passes over the rest" {
         == .Some(Size { cols: 100u16, rows: 40u16, cell_width: 9u32, cell_height: 19u32 })
     assert read("{\"exited\":3}").exited == .Some(3u32)
     assert read("\"moving\"") == News {}
-    assert read("{\"foreground\":{\"argv\":[\"zsh\"],\"folder\":\"/\"}}") == News {}
+    assert read("{\"foreground\":{\"argv\":[\"zsh\"],\"folder\":\"/\"}}").foreground == .Some(Foreground { argv: ["zsh"], folder: "/" })
+    let ask = read("{\"ask\":{\"id\":4,\"request\":{\"command\":\"ls\",\"why\":\"to see\",\"from\":\"claude\",\"cwd\":\"/tmp\"},\"running\":null}}").ask
+    assert ask is .Some(ask) && ask.id == 4u64 && ask.request.command == "ls" && ask.running is .None
+    assert read("{\"beside\":null}") == News {}
+    assert read("{\"beside\":{\"session\":9,\"command\":\"bun dev\"}}").beside is .Some(side) && side.session == 9u64
 }
 
 test "a session is found by number or name, and otherwise the last one looked at" {
@@ -244,4 +416,18 @@ test "a session is found by number or name, and otherwise the last one looked at
     assert chosen(sessions, "ulex") is .Some(found) && found.session == 3u64
     assert chosen(sessions, "1") is .Some(found) && found.session == 1u64
     assert chosen(sessions, "nothing") is .None
+}
+
+test "a new session is asked for the way felicitty reads it" {
+    let launch = Launch { shell: [], scrollback: 50000u64, cwd: "/tmp", env: [["A", "b"]], run: .None }
+    let asked = asks_to_create(launch, Size { cols: 80u16, rows: 24u16 })
+    assert asked == "{\"create\":{\"launch\":{\"shell\":[],\"scrollback\":50000,\"cwd\":\"/tmp\",\"env\":[[\"A\",\"b\"]],\"run\":null,\"passing\":false},\"size\":{\"cols\":80,\"rows\":24,\"cell_width\":0,\"cell_height\":0},\"who\":\"\"}}"
+}
+
+test "whatever a machine says before felicitty answers is passed over" {
+    let arrived = std.bytes.Bytes.new()
+    arrived.push_str("Welcome to x1\n\x01felicitty 6")
+    assert after_greeting(arrived) is .None
+    arrived.push_str("\nrest")
+    assert after_greeting(arrived) is .Some((end, version)) && version == "6" && arrived.len() - end == 4u64
 }
