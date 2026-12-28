@@ -1,6 +1,6 @@
 ---
 name: leshy
-description: Put a command in front of the user, ready to run, with `leshy prepare`, or run something in a pane beside the session with `leshy beside`. Show a picture with `leshy show`. Only inside the leshy terminal, when $LESHY_SOCKET is set. Use beside for dev servers, logs and long test runs the user would want to watch. Use prepare instead of asking them to copy and paste when a command needs them (sudo, system installs, logins, passwords, approval).
+description: Put a command in front of the user, ready to run, with `leshy prepare`, or run something in a pane beside the session with `leshy beside`. Show a picture with `leshy show`, or a web page such as a dev server's with `leshy browse`. Only inside the leshy terminal, when $LESHY_SOCKET is set. Use beside for dev servers, logs and long test runs the user would want to watch. Use prepare instead of asking them to copy and paste when a command needs them (sudo, system installs, logins, passwords, approval).
 ---
 
 These work only when `$LESHY_SOCKET` is set. Without it, give the command in your
@@ -38,6 +38,21 @@ leshy show shot.png --beside
 
 Shows a picture in that pane, such as a screenshot you took. It updates when the
 file changes.
+
+```bash
+leshy browse localhost:3000
+```
+
+Shows a web page in that pane, drawn by Ladybird. From another machine the user is
+asked first, and localhost means that machine. Then:
+
+- `leshy browse --read` prints its address, text, errors and failed requests.
+- `--shot [file]` saves what they see and prints the path. `--shot --wide` loads it
+  afresh at desktop width, but not from another machine.
+- `--reload`, `--scroll down`, `--click "Save"`, `--type hello --into "Name"`,
+  `--press enter` and `--close` do what they say. Each says what it did.
+- Don't act on a page that isn't yours to change unless they asked.
+- Ladybird is young: check a page that looks wrong in another browser before blaming it.
 
 `leshy open https://example.org` opens a page in the user's own browser, even over
 ssh. Do it only when they asked to see it.

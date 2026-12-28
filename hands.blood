@@ -1,0 +1,572 @@
+namespace leshy
+
+const TO_START_NS: u64 = 15_000_000_000u64
+const TO_ANSWER_NS: u64 = 5_000_000_000u64
+const TO_REACT_NS: u64 = 250_000_000u64
+const TO_DRAW_NS: u64 = 400_000_000u64
+const LAST_ERRORS_NS: u64 = 200_000_000u64
+const MOST_PROBLEMS: u64 = 40u64
+const LONGEST_PROBLEM: u64 = 500u64
+const LARGEST_PACKET: u64 = 67_108_864u64
+const MOVED_ON: str = "the page moved on"
+const BRIDGE: str = "exec 3<>\"/dev/tcp/127.0.0.1/$$1\" || exit 1; cat <&3 & exec cat >&3"
+const PAGE_KEYS: [(str, str); 14] = [
+    ("enter", "\x1b[13u"), ("tab", "\x1b[9u"), ("shift+tab", "\x1b[9;2u"), ("escape", "\x1b[27u"), ("backspace", "\x1b[127u"),
+    ("space", " "), ("delete", "\x1b[3~"), ("up", "\x1b[A"), ("down", "\x1b[B"), ("right", "\x1b[C"), ("left", "\x1b[D"),
+    ("home", "\x1b[H"), ("end", "\x1b[F"), ("pagedown", "\x1b[6~"),
+]
+
+struct Stuck { why: str }
+
+@derive(std.Json)
+struct Found {
+    problem: Option<str> = .None,
+    what: str = "",
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+    menu: bool = false,
+}
+
+@derive(std.Json)
+struct Seen {
+    text: str = "",
+    picture: str = "",
+    problem: str = "",
+}
+
+@derive(std.Json)
+struct Drawn {
+    width: u64 = 0u64,
+    height: u64 = 0u64,
+    kind: str = "",
+    data: str = "",
+}
+
+@derive(std.Json)
+struct DrawnReply {
+    drawn: Option<Drawn> = .None,
+}
+
+struct Troubles {
+    found: Vec<str>,
+    asked_for: Vec<(u64, str)>,
+}
+
+struct Reach {
+    bridge: std.sys.IoChild,
+    arrived: std.bytes.Bytes,
+    tab: str,
+    watcher: str,
+    console: str,
+    moves: u64,
+    answer: Option<str>,
+    troubles: Troubles,
+}
+
+struct Pane {
+    folder: str,
+    socket: str,
+    session: u64,
+    scale: f64,
+    agreed: str,
+}
+
+fn is_glance(words: Vec<str>) -> bool {
+    if words.len() == 0u64 { return false }
+    let count = words.len()
+    match words[0u64] {
+        "--read" | "--reload" | "--close" => count == 1u64,
+        "--shot" => count == 1u64 || (count == 2u64 && words[1u64] == "--wide"),
+        "--scroll" | "--press" => count == 2u64,
+        "--click" => count == 2u64 || (count == 3u64 && all_digits(words[2u64]) && words[2u64].len() < 5u64 && words[2u64] != "0"),
+        "--type" => count == 2u64 || (count == 4u64 && words[2u64] == "--into"),
+        _ => false,
+    }
+}
+
+fn acts_on_page(words: Vec<str>) -> bool {
+    words.len() > 0u64 && (words[0u64] == "--scroll" || words[0u64] == "--click" || words[0u64] == "--type" || words[0u64] == "--press")
+}
+
+fn same_site(asked: str, now: str) -> bool {
+    if !is_web(asked) || !is_web(now) { return false }
+    let secure = (asked.starts_with("https://"), now.starts_with("https://"))
+    let site = (bare_site(asked), bare_site(now))
+    if site.0 != site.1 { return false }
+    secure.0 == secure.1 || (!secure.0 && port_there(asked) is .None && host_of(asked) == site.0)
+}
+
+fn bare_site(url: str) -> str {
+    let site = lowercase(site_of(url))
+    let usual = if url.starts_with("https://") { ":443" } else { ":80" }
+    if site.ends_with(usual) { site[0u64..site.len() - usual.len()].clone() } else { site }
+}
+
+fn script_with(script: str, set: Vec<(str, str)>, wanted: str) -> str {
+    let script = script.clone()
+    for (name, value) in set { script = script.replace(name, value).clone() }
+    let script = script.replace("WANTED", std.json.encode(wanted)).clone()
+    "(() => { try { return ${script} } catch (e) { return JSON.stringify({ problem: 'the page got in the way: ' + e }) } })()"
+}
+
+fn click_at(x: f64, y: f64, scale: f64) -> str {
+    let across = std.num.clamp(x * scale + 0.5, 0.0, 60000.0).to_u64() + 1u64
+    let down = std.num.clamp(y * scale + 0.5, 0.0, 60000.0).to_u64() + 1u64
+    "\x1b[<35;${across};${down}M\x1b[<0;${across};${down}M\x1b[<0;${across};${down}m"
+}
+
+fn typed_into_page(text: str) -> str {
+    let kept = ""
+    let plain = true
+    for letter in text.chars() {
+        if letter < 32u32 || (letter >= 127u32 && letter < 160u32) { continue }
+        if letter > 126u32 { plain = false }
+        kept.push(std.text.from_scalar(letter))
+    }
+    if plain { kept } else { "\x1b[200~${kept}\x1b[201~" }
+}
+
+fn error_said(preview: std.json.Cursor) -> str fails { std.json.Bad } {
+    let (name, message) = (preview.str_or("name", "")?, preview.str_or("message", "")?)
+    if name != "" && message != "" { "${name}: ${message}" } else { preview.str_or("kind", "something")? }
+}
+
+fn Troubles.add(mut troubles: Troubles, text: str) {
+    let line = text.replace("\n", " ").clone()
+    troubles.found.push(cut_short(line.trim(), LONGEST_PROBLEM))
+}
+
+fn Troubles.console(mut troubles: Troubles, message: std.json.Cursor) fails { std.json.Bad } {
+    let level = message.str_or("level", "")?
+    if level != "error" && level != "warn" { return }
+    let words: Vec<str> = []
+    if message.opt_field("arguments")? is .Some(all) {
+        let each = all
+        while each.next_elem()? is .Some(word) {
+            if word.kind()? == .Str {
+                words.push(word.as_str()?)
+            } else if word.kind()? == .Object && word.opt_field("preview")? is .Some(preview) {
+                words.push(error_said(preview)?)
+            } else {
+                words.push(std.bytes.Bytes.from_vec(word.raw()?.to_vec()).into_str_lossy())
+            }
+        }
+    }
+    troubles.add("${if level == "warn" { "warning" } else { level }}: ${std.text.join(words, " ")}")
+}
+
+fn Troubles.uncaught(mut troubles: Troubles, message: std.json.Cursor) fails { std.json.Bad } {
+    let preview = message.field("pageError")?.field("exception")?.field("preview")?
+    let first = preview.str_or("stack", "")?.split("\n")[0u64].trim().clone()
+    let at = if first.starts_with("@") { first[1u64..first.len()].clone() } else { first }
+    troubles.add("uncaught ${error_said(preview)?} ${at}")
+}
+
+fn Troubles.request(mut troubles: Troubles, request: std.json.Cursor) fails { std.json.Bad } {
+    let id = request.u64_or("resourceId", 0u64)?
+    if request.opt_str("url")? is .Some(url) { troubles.asked_for.push((id, "${request.str_or("method", "GET")?} ${url}")) }
+    let .Some(updates) = request.opt_field("resourceUpdates")? else { return }
+    let status = updates.str_or("status", "")?
+    if status.len() != 3u64 || !(status.starts_with("4") || status.starts_with("5")) { return }
+    for (which, what) in troubles.asked_for.clone() {
+        if which == id { troubles.add("${status} from ${what}") }
+    }
+}
+
+fn Troubles.take(mut troubles: Troubles, groups: std.json.Cursor) fails { std.json.Bad } {
+    let groups = groups
+    while groups.next_elem()? is .Some(group) {
+        let kind = group.index(0u64)?.as_str()?
+        let each = group.index(1u64)?
+        while each.next_elem()? is .Some(one) {
+            try {
+                if kind == "console-message" { troubles.console(one)? }
+                if kind == "error-message" { troubles.uncaught(one)? }
+                if kind == "network-event" { troubles.request(one)? }
+            } catch { _ => {} }
+        }
+    }
+}
+
+fn Troubles.missed(mut troubles: Troubles, failed: str) {
+    for line in failed.lines() {
+        let words = line.split(" ")
+        if words.len() < 2u64 { continue }
+        let known = false
+        for before in troubles.found {
+            if before.starts_with(words[0u64]) && before.ends_with(words[1u64]) { known = true }
+        }
+        if !known { troubles.add("${words[0u64]} from ${words[1u64]}") }
+    }
+}
+
+fn next_packet(mut arrived: std.bytes.Bytes) -> Option<std.bytes.Bytes> fails { Stuck } {
+    let (length, at) = (0u64, 0u64)
+    loop {
+        if at >= arrived.len() { return .None }
+        let c = arrived.byte(at)
+        at += 1u64
+        if c == ':' && at > 1u64 { break }
+        if c < '0' || c > '9' || at > 9u64 { fail Stuck { why: "the page said something odd" } }
+        length = length * 10u64 + (c - '0').to_u64()
+    }
+    if length > LARGEST_PACKET { fail Stuck { why: "the page said too much at once" } }
+    if arrived.len() < at + length { return .None }
+    let body = std.bytes.Bytes.with_capacity(length)
+    body.push_bytes(arrived.view_range(at, at + length))
+    drop_front(mut arrived, at + length)
+    .Some(move body)
+}
+
+fn Reach.send(mut hand: Reach, packet: str) fails { Stuck } {
+    try { hand.bridge.write_all(std.bytes.of_str("${packet.len()}:${packet}").view_of())? } catch { _ => fail Stuck { why: "the page has closed" } }
+}
+
+fn Reach.take(mut hand: Reach, body: std.bytes.Bytes) fails { Stuck, std.json.Bad } {
+    let packet = std.json.Cursor.new(body.view_of())
+    let from = packet.str_or("from", "")?
+    if packet.opt_field("tabs")? is .Some(tabs) {
+        let all = tabs
+        if all.next_elem()? is .Some(tab) {
+            hand.tab = tab.field("actor")?.as_str()?
+            hand.send("{\"to\":${std.json.encode(hand.tab)},\"type\":\"getWatcher\"}")?
+        }
+        return
+    }
+    if hand.watcher == "" && from == hand.tab && packet.opt_str("actor")? is .Some(watcher) {
+        hand.watcher = watcher.clone()
+        let to = std.json.encode(watcher)
+        hand.send("{\"to\":${to},\"type\":\"watchTargets\",\"targetType\":\"frame\"}")?
+        hand.send("{\"to\":${to},\"type\":\"watchResources\",\"resourceTypes\":[\"console-message\",\"error-message\",\"network-event\"]}")?
+        return
+    }
+    match packet.str_or("type", "")? {
+        "target-available-form" => {
+            let target = packet.field("target")?
+            if !target.bool_or("isTopLevelTarget", false)? { return }
+            if hand.console != "" { hand.troubles = Troubles { found: [], asked_for: [] } }
+            hand.console = target.field("consoleActor")?.as_str()?
+            hand.moves += 1u64
+        }
+        "evaluationResult" if from == hand.console => {
+            let result = packet.field("result")?
+            hand.answer = .Some(if result.kind()? == .Str { result.as_str()? } else { "" })
+        }
+        "resources-available-array" | "resources-updated-array" => hand.troubles.take(packet.field("array")?)?,
+        _ => {}
+    }
+}
+
+fn Reach.listen(mut hand: Reach, until: u64) -> bool needs { std.sys.Clock } fails { Stuck } {
+    loop {
+        if next_packet(mut hand.arrived)? is .Some(body) {
+            try { hand.take(body)? } catch {
+                Stuck { why } => fail Stuck { why },
+                std.json.Bad { .. } => {}
+            }
+            return true
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        let length = try { hand.bridge.read_stdout_within(mut hand.arrived, until - now)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { return false }
+                0u64
+            }
+        }
+        if length == 0u64 { fail Stuck { why: "the page has closed" } }
+    }
+}
+
+fn Reach.eval(mut hand: Reach, script: str) -> str needs { std.sys.Clock } fails { Stuck } {
+    let (moves, until) = (hand.moves, std.sys.Clock.now() + TO_ANSWER_NS)
+    hand.answer = .None
+    hand.send("{\"to\":${std.json.encode(hand.console)},\"type\":\"evaluateJSAsync\",\"text\":${std.json.encode(script)}}")?
+    while hand.listen(until)? {
+        if hand.moves != moves { fail Stuck { why: MOVED_ON } }
+        if hand.answer is .Some(answer) { return answer.clone() }
+    }
+    fail Stuck { why: "the page did not answer" }
+}
+
+fn Reach.settle(mut hand: Reach) needs { std.sys.Clock } fails { Stuck } {
+    let until = std.sys.Clock.now() + TO_START_NS
+    loop {
+        let state = try { hand.eval("location.href === 'about:blank' ? '' : document.readyState")? } catch {
+            Stuck { why } => {
+                if why != MOVED_ON { fail Stuck { why } }
+                ""
+            }
+        }
+        if state == "complete" { break }
+        if std.sys.Clock.now() > until { fail Stuck { why: "the page is still loading" } }
+        std.sys.Clock.sleep(std.time.millis(50i64))
+    }
+    let quiet = std.sys.Clock.now() + LAST_ERRORS_NS
+    while hand.listen(quiet)? {}
+}
+
+fn Reach.reload(mut hand: Reach) needs { std.sys.Clock } fails { Stuck } {
+    let (moves, until) = (hand.moves, std.sys.Clock.now() + TO_START_NS)
+    hand.send("{\"to\":${std.json.encode(hand.tab)},\"type\":\"reloadDescriptor\",\"bypassCache\":true}")?
+    while hand.moves == moves {
+        if !hand.listen(until)? { fail Stuck { why: "the page did not reload" } }
+    }
+}
+
+fn Reach.address(mut hand: Reach, pane: Pane) -> str needs { std.sys.Clock } fails { Stuck } {
+    let now = hand.eval("location.href")?
+    if pane.agreed != "" && !same_site(pane.agreed, now) {
+        fail Stuck { why: "the page has gone to another site, so ask the person what it shows" }
+    }
+    now
+}
+
+fn Reach.problems(mut hand: Reach) -> Vec<str> needs { std.sys.Clock } fails { Stuck } {
+    let failed = hand.eval(FAILED_REQUESTS)?
+    hand.troubles.missed(failed)
+    hand.troubles.found.clone()
+}
+
+fn Reach.ask(mut hand: Reach, script: str, set: Vec<(str, str)>, wanted: str) -> Found needs { std.sys.Clock } fails { Stuck } {
+    let answer = hand.eval(script_with(script, set, wanted))?
+    let found = try { std.json.decode<Found>(answer)? } catch { _ => fail Stuck { why: "the page could not say" } }
+    if found.problem is .Some(why) { fail Stuck { why: why.clone() } }
+    found
+}
+
+fn Reach.find(mut hand: Reach, kind: str, wanted: str, which: str) -> Found needs { std.sys.Clock } fails { Stuck } {
+    hand.ask(FIND_ON_PAGE, [("WHICH", std.json.encode(kind)), ("NTH", which.clone())], wanted)?
+}
+
+fn Pane.input(pane: Pane, codes: str) needs { std.os.Libc, std.sys.Process } fails { Stuck } {
+    let answer = ask_server(pane.socket, "{\"feed\":{\"session\":${pane.session},\"text\":${std.json.encode(codes)}}}")
+    if !(answer is .Some(body) && is_only(body, "\"done\"")) { fail Stuck { why: "the page has closed" } }
+}
+
+fn rest_for(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis((ns / 1_000_000u64).to_i64())) }
+
+fn Reach.fill(mut hand: Reach, pane: Pane, text: str, into: str) -> str needs { std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
+    let place = ""
+    if into != "" {
+        let found = hand.find("field", into, "0")?
+        if found.menu {
+            let chosen = hand.ask(CHOOSE_FROM_MENU, [("AT_X", "${found.x}"), ("AT_Y", "${found.y}")], text)?
+            return "${chosen.what} in the ${found.what}"
+        }
+        pane.input(click_at(found.x, found.y, pane.scale))?
+        rest_for(TO_REACT_NS)
+        place = " into the ${found.what}"
+    }
+    let _ = hand.ask(ACTIVE_FIELD, [("SELECT", if into == "" { "false" } else { "true" })], "")?
+    pane.input(typed_into_page(text))?
+    rest_for(TO_REACT_NS)
+    let reads = try { hand.ask(ACTIVE_FIELD, [("SELECT", "false")], "")?.what } catch { _ => return "typed${place}" }
+    "typed${place}, which now reads “${reads}”"
+}
+
+fn Pane.drawn(pane: Pane) -> str needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { Stuck } {
+    rest_for(TO_DRAW_NS)
+    let .Some(body) = ask_server(pane.socket, "{\"drawn\":{\"session\":${pane.session}}}") else { fail Stuck { why: "the page has closed" } }
+    let reply = try { std.json.decode_bytes<DrawnReply>(body.view_of())? } catch { _ => DrawnReply {} }
+    let .Some(drawn) = reply.drawn else { fail Stuck { why: "nothing has been drawn yet" } }
+    if drawn.kind == "png" { return drawn.data.clone() }
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(drawn.data).view_of(), .Standard)? } catch { _ => [] }
+    let each = if drawn.kind == "rgb" { 3u64 } else { 4u64 }
+    if bytes.len() == 0u64 || bytes.len() != drawn.width * drawn.height * each { fail Stuck { why: "the picture was damaged" } }
+    let rgba: Vec<u8> = if each == 4u64 { bytes } else {
+        let wider = Vec.with_capacity<u8>(drawn.width * drawn.height * 4u64)
+        for i in 0..drawn.width * drawn.height {
+            for part in 0..3u64 { wider.push(bytes[i * 3u64 + part]) }
+            wider.push(255u8)
+        }
+        wider
+    }
+    base64_of(as_png(Pixels { width: drawn.width, height: drawn.height, rgba }).view_of())
+}
+
+fn Pane.wide(pane: Pane, url: str) -> str needs { std.sys.Process } fails { Stuck } {
+    if pane.agreed != "" { fail Stuck { why: "--wide only works on the computer the person is at, so use --shot" } }
+    let command = std.sys.command("sh")
+    for word in ["-c", "${WIDE_SCRIPT} | base64 -w0", "page", page_settings(""), url.clone()] { command.args.push(word.clone()) }
+    let png = try { std.sys.Process.run(command)?.stdout.trim().clone() } catch { _ => "" }
+    if png == "" { fail Stuck { why: "Ladybird could not draw it at that width" } }
+    png
+}
+
+fn Reach.carry_out(mut hand: Reach, pane: Pane, words: Vec<str>) -> Seen needs { std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
+    hand.settle()?
+    if words[0u64] == "--reload" {
+        hand.reload()?
+        hand.settle()?
+    }
+    let before = hand.address(pane)?
+    let acts = acts_on_page(words)
+    let known: Vec<str> = if acts { hand.problems()? } else { [] }
+    let last = if words.len() > 1u64 { words[1u64].clone() } else { "" }
+    let done = match words[0u64] {
+        "--shot" => {
+            let picture = if last == "--wide" { pane.wide(before)? } else { pane.drawn()? }
+            let _ = hand.address(pane)?
+            return Seen { picture }
+        }
+        "--read" => hand.eval(READ_PAGE)?,
+        "--reload" => "reloaded",
+        "--scroll" => hand.ask(SCROLL_PAGE, [], last)?.what,
+        "--click" => {
+            let found = hand.find("click", last, if words.len() > 2u64 { words[2u64].clone() } else { "0" })?
+            pane.input(click_at(found.x, found.y, pane.scale))?
+            "clicked the ${found.what}"
+        }
+        "--type" => hand.fill(pane, last, if words.len() > 3u64 { words[3u64].clone() } else { "" })?,
+        _ => {
+            let key = lowercase(last)
+            let (codes, names): (str, Vec<str>) = ("", [])
+            for (name, code) in PAGE_KEYS {
+                names.push(name.clone())
+                if name == key { codes = code.clone() }
+            }
+            if codes == "" { fail Stuck { why: "the keys are ${std.text.join(names, ", ")}" } }
+            pane.input(codes)?
+            "pressed ${key}"
+        }
+    }
+    if acts {
+        rest_for(TO_REACT_NS)
+        hand.settle()?
+    }
+    let now = hand.address(pane)?
+    let lines: Vec<str> = [done]
+    if acts && now != before { lines.push("the page is now ${now}") }
+    let problems: Vec<str> = []
+    for problem in hand.problems()? {
+        let old = false
+        for each in known { if acts && now == before && each == problem { old = true } }
+        if !old { problems.push(problem.clone()) }
+    }
+    if problems.len() > 0u64 { lines.push("\nproblems:") } else if !acts { lines.push("\nno problems") }
+    for i in 0..std.num.min(problems.len(), MOST_PROBLEMS) { lines.push(problems[i].clone()) }
+    if problems.len() > MOST_PROBLEMS { lines.push("and ${problems.len() - MOST_PROBLEMS} more") }
+    Seen { text: std.text.join(lines, "\n") }
+}
+
+fn port_of(folder: str) -> str needs { std.sys.Fs } {
+    let browser = file_text("${folder}/pid").trim().clone()
+    if !all_digits(browser) { return "" }
+    let names = try { std.sys.Fs.list("/tmp")? } catch { _ => return "" }
+    for entry in names {
+        if !entry.name.starts_with("ladybird-terminal-${browser}-") { continue }
+        for line in file_text("/tmp/${entry.name}").lines() {
+            if !line.contains("listening on port ") { continue }
+            let words = line.trim().split(" ")
+            let port = words[words.len() - 1u64].clone()
+            if all_digits(port) { return port }
+        }
+    }
+    ""
+}
+
+fn take_hold(pane: Pane) -> Reach needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Stuck } {
+    let until = std.sys.Clock.now() + TO_START_NS
+    let port = port_of(pane.folder)
+    while port == "" {
+        if std.sys.Clock.now() > until { fail Stuck { why: "the page has not started" } }
+        std.sys.Clock.sleep(std.time.millis(50i64))
+        port = port_of(pane.folder)
+    }
+    let command = std.sys.command("bash")
+    for word in ["-c", BRIDGE, "bridge", port] { command.args.push(word.clone()) }
+    let bridge = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    } catch { _ => fail Stuck { why: "the page could not be reached" } }
+    Reach {
+        bridge: move bridge, arrived: std.bytes.Bytes.new(), tab: "", watcher: "", console: "", moves: 0u64, answer: .None,
+        troubles: Troubles { found: [], asked_for: [] },
+    }
+}
+
+fn Reach.meet(mut hand: Reach) needs { std.sys.Clock } fails { Stuck } {
+    let until = std.sys.Clock.now() + TO_START_NS
+    while hand.console == "" {
+        if hand.tab == "" { hand.send("{\"to\":\"root\",\"type\":\"listTabs\"}")? }
+        let soon = std.num.min(until, std.sys.Clock.now() + LAST_ERRORS_NS)
+        while hand.console == "" && hand.listen(soon)? {}
+        if std.sys.Clock.now() > until { fail Stuck { why: "the page has not started" } }
+    }
+}
+
+fn look_at_page(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio } {
+    if words.len() < 6u64 { return 2u8 }
+    let session = try { std.num.parse_u64(words[2u64])? } catch { _ => return 2u8 }
+    let scale = try { std.num.parse_f64(words[3u64])? } catch { _ => 1.0 }
+    let pane = Pane { folder: words[0u64].clone(), socket: words[1u64].clone(), session, scale, agreed: words[4u64].clone() }
+    let glance: Vec<str> = []
+    for i in 5u64..words.len() { glance.push(words[i].clone()) }
+    if !is_glance(glance) { return 2u8 }
+    let seen = try {
+        let hand = take_hold(pane)?
+        let seen = try {
+            hand.meet()?
+            hand.carry_out(pane, glance)?
+        } catch { Stuck { why } => Seen { problem: why } }
+        let Reach { bridge, .. } = move hand
+        bridge.abort()
+        seen
+    } catch { Stuck { why } => Seen { problem: why } }
+    show(std.json.encode(seen))
+    0u8
+}
+
+fn packets_in(text: str) -> Vec<str> {
+    let arrived = std.bytes.Bytes.new()
+    arrived.push_str(text)
+    let all: Vec<str> = []
+    loop {
+        let next = try { next_packet(mut arrived)? } catch { _ => { all.push("odd"); .None } }
+        match move next {
+            .Some(body) => all.push(body.into_str_lossy()),
+            .None => return all,
+        }
+    }
+}
+
+test "packets carry their length" {
+    assert packets_in("8:{\"a\": 1}2:{}5:{") == ["{\"a\": 1}", "{}"]
+    assert packets_in("") == [] && packets_in("8") == []
+    assert packets_in("x:{}") == ["odd"] && packets_in("99999999999:{}") == ["odd"] && packets_in(":{}") == ["odd"]
+}
+
+test "options say what to do" {
+    assert is_glance(["--shot", "--wide"]) && is_glance(["--click", "Save", "2"]) && is_glance(["--type", "a b", "--into", "Name"])
+    assert !is_glance([]) && !is_glance(["--shot", "--big"]) && !is_glance(["--click"]) && !is_glance(["--click", "a", "0"]) && !is_glance(["3000"])
+}
+
+test "typing never presses a key that was not asked for" {
+    assert typed_into_page("hi there") == "hi there"
+    assert typed_into_page("café x") == "\x1b[200~café x\x1b[201~"
+    assert typed_into_page("a\n\x1b[201~\x0cb") == "a[201~b"
+}
+
+test "clicks are in the screen's own pixels" {
+    assert click_at(10.0, 20.0, 1.5) == "\x1b[<35;16;31M\x1b[<0;16;31M\x1b[<0;16;31m"
+}
+
+test "words from an agent stay words in the script" {
+    let script = script_with("find(WHICH, WANTED)", [("WHICH", "\"click\"")], "\"); WHICH(\"")
+    assert script.contains("return find(\"click\", \"\\\"); WHICH(\\\"\") }")
+}
+
+test "another site is told from the one agreed" {
+    assert same_site("http://localhost:4000/a", "http://localhost:4000/b") && !same_site("http://localhost:4000/", "http://localhost:4001/")
+    assert same_site("http://example.org/", "https://example.org/x") && !same_site("https://example.org/", "http://example.org/")
+    assert !same_site("https://example.org/", "https://example.org.evil.com/") && !same_site("http://localhost/", "https://localhost/")
+    assert !same_site("https://example.org/", "about:blank")
+}
+
+test "problems are one line each" {
+    let troubles = Troubles { found: [], asked_for: [] }
+    let said = "[[\"console-message\",[{\"level\":\"log\",\"arguments\":[\"fine\"]},{\"level\":\"warn\",\"arguments\":[\"old\",3,{\"preview\":{\"name\":\"TypeError\",\"message\":\"x is\\nnull\"}}]}]],[\"network-event\",[{\"resourceId\":7,\"url\":\"http://a/x\",\"method\":\"POST\"},{\"resourceId\":7,\"resourceUpdates\":{\"status\":\"404\"}}]]]"
+    try { troubles.take(std.json.Cursor.new(std.bytes.of_str(said).view_of()))? } catch { _ => { assert false } }
+    troubles.missed("404 http://a/x\n500 http://a/y")
+    assert troubles.found == ["warning: old 3 TypeError: x is null", "404 from POST http://a/x", "500 from http://a/y"]
+}

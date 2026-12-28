@@ -169,10 +169,15 @@ fn address_at(snap: vt.Snapshot, x: u64, y: u64) -> Option<Address> {
     written
 }
 
+fn after_scheme(url: str) -> u64 ensures { at => at <= url.len() } {
+    let at = std.text.find(url, "://") catch { NotFound => NOTHING }
+    if at == NOTHING { 0u64 } else { std.num.min(at + 3u64, url.len()) }
+}
+
 fn site_of(url: str) -> str {
-    let from = (std.text.find(url, "://") catch { NotFound => 0u64 }) + 3u64
+    let from = after_scheme(url)
     let end = from
-    while end < url.len() && !"/?#\\".contains(url[end..next_boundary(url, end)]) { end += 1u64 }
+    while end < url.len() && !"/?#\\".contains(url[end..next_boundary(url, end)]) { end = next_boundary(url, end) }
     url[from..end].clone()
 }
 
@@ -197,7 +202,7 @@ fn port_there(url: str) -> Option<u64> {
 
 fn through(url: str, port: u64) -> str {
     let site = site_of(url)
-    let from = (std.text.find(url, "://") catch { NotFound => 0u64 }) + 3u64
+    let from = after_scheme(url)
     "${url[0u64..from]}localhost:${port}${url[from + site.len()..url.len()]}"
 }
 

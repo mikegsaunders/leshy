@@ -26,6 +26,11 @@ keep details there, not here.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
+- Web pages beside (`browse.blood`) are `ladybird --headless=terminal` in a passing session, always on the computer
+  with the window. One from another machine is asked about first and kept to its site by Ladybird's own blocker
+  (`kept_to`). What an agent asks of a page goes server, window, then a short-lived `leshy look` (`hands.blood`), which
+  reaches Ladybird's DevTools on 127.0.0.1 through a small `bash` process, as leshy has no network. Clicks and typing are
+  sent as the terminal would send them. The scripts run in the page are in `scripts.blood`.
 - `leshy phone` (`phone.blood`) is for a phone app over ssh, in lines of JSON the felicitty app also reads: add
   fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
   Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so

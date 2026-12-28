@@ -4,8 +4,9 @@ const JOB_PATIENCE_NS: u64 = 30_000_000_000u64
 
 enum Errand {
     Fetch { tab: u64, place: str, name: str, document: bool },
-    Forward { url: str, machine: Vec<str>, there: u64, here: u64, tried: bool },
+    Forward { url: str, machine: Vec<str>, there: u64, here: u64, page: u64, tried: bool },
     Show { said: str },
+    Look { wire: u64, ask: u64, acts: bool },
 }
 
 struct Job {
@@ -43,11 +44,11 @@ fn Wires.fetch(mut wires: Wires, mut app: App, tab: u64, machine: Vec<str>, path
     wires.begin(mut app, command, .Fetch { tab, place, name: last_part(path), document }, now)
 }
 
-fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, here: u64, tried: bool, now: u64) needs { std.sys.Process } {
+fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, here: u64, page: u64, tried: bool, now: u64) needs { std.sys.Process } {
     let command = over_shared(machine, wires.folder)
     for word in ["-O", "forward", "-L", "${here}:localhost:${there}"] { command.args.push(word.clone()) }
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
-    wires.begin(mut app, command, .Forward { url: url.clone(), machine: machine.clone(), there, here, tried }, now)
+    wires.begin(mut app, command, .Forward { url: url.clone(), machine: machine.clone(), there, here, page, tried }, now)
 }
 
 fn Wires.show(mut wires: Wires, mut app: App, path: str, said: str, now: u64) needs { std.sys.Process } {
@@ -85,8 +86,13 @@ fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.P
     }
 }
 
-fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { std.sys.Process, std.sys.Fs } {
+fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs } {
     match move errand {
+        .Look { wire, ask, acts } => {
+            let seen = try { std.json.decode_bytes<Seen>(out.view_of())? } catch { _ => Seen { problem: "the page did not answer" } }
+            if acts && seen.problem == "" { app.tell(seen.text.split("\n")[0u64], now) }
+            wires.say(wire, seen_as_text(ask, seen))
+        }
         .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
         .Fetch { tab, place, name, document } => {
             if !worked {
@@ -110,12 +116,12 @@ fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: 
             }
             if document { app.read_beside(tab, path, name, now) } else { app.todo.push(.Show(path)) }
         }
-        .Forward { url, machine, there, here, tried } => {
+        .Forward { url, machine, there, here, page, tried } => {
             if worked {
                 wires.shared.push(Shared { place: ssh_alias(machine) ?? "", there, here })
-                app.todo.push(.Open(through(url, here)))
+                app.brought(url, here, page, now)
             } else if !tried {
-                wires.forward(mut app, machine, url, there, 20_000u64 + (there * 7u64 + now % 9_973u64) % 40_000u64, true, now)
+                wires.forward(mut app, machine, url, there, 20_000u64 + (there * 7u64 + now % 9_973u64) % 40_000u64, page, true, now)
             } else {
                 app.tell("${ssh_alias(machine) ?? "it"} would not share port ${there}", now)
             }
@@ -129,12 +135,17 @@ struct Shared {
     here: u64,
 }
 
-fn Wires.open_through(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, now: u64) needs { std.sys.Process } {
+fn Wires.open_through(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, page: u64, now: u64) needs { std.sys.Process } {
     for shared in wires.shared {
         if shared.place == (ssh_alias(machine) ?? "") && shared.there == there {
-            app.todo.push(.Open(through(url, shared.here)))
+            app.brought(url, shared.here, page, now)
             return
         }
     }
-    wires.forward(mut app, machine, url, there, if there >= 1024u64 { there } else { there + 8000u64 }, false, now)
+    wires.forward(mut app, machine, url, there, if there >= 1024u64 { there } else { there + 8000u64 }, page, false, now)
+}
+
+fn App.brought(mut app: App, url: str, here: u64, page: u64, now: u64) {
+    let near = through(url, here)
+    if page == 0u64 { app.todo.push(.Open(near)) } else { app.show_page(page, near, true, now) }
 }

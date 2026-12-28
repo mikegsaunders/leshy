@@ -1,0 +1,269 @@
+namespace leshy
+
+const PAGE_SCRIPT: str = r#"folder=$1
+tidy() {
+    rm -rf "$folder"
+    [ -z "$browser" ] || rm -f "/tmp/ladybird-terminal-$browser"[-.]* "/tmp/tty-graphics-protocol-ladybird-$browser"-*
+}
+leave() {
+    kill "$browser" 2> /dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$browser" 2> /dev/null || exit 129
+        sleep 0.1
+    done
+    kill -KILL "$browser" 2> /dev/null
+    exit 129
+}
+PATH=$PATH:$HOME/.local/bin
+command -v ladybird > /dev/null || { echo "Ladybird isn't installed on this computer."; exit 1; }
+if [ -n "$5" ]; then
+    found=$(getent ahosts "$5") || { echo "That address could not be found."; exit 1; }
+    if echo "$found" | grep -qE '^(127\.|0\.|::1 |:: |::ffff:(127\.|0\.))'; then
+        echo "That address leads back to this computer, so it wasn't opened."
+        exit 1
+    fi
+fi
+trap tidy EXIT
+mkdir -p "$(dirname "$folder")" && mkdir -m 700 "$folder" "$folder/config" || exit 1
+printf %s "$2" > "$folder/config/Settings.json"
+ladybird --headless=terminal --profile-path "$folder" "--device-pixel-ratio=$3" --devtools=0 "$4" <&0 2> /dev/null &
+browser=$!
+trap leave HUP TERM
+echo "$browser" > "$folder/pid"
+wait "$browser""#
+const HOW_TO_BROWSE: str = "Shows a web page in a pane beside this session, drawn by Ladybird on the
+computer the person is sitting at. Returns at once.
+
+  leshy browse localhost:3000
+  leshy browse 3000
+  leshy browse https://example.org
+
+Once it is open:
+
+  leshy browse --read           its address, text and problems
+  leshy browse --shot [file]    save a picture of what the person sees
+  leshy browse --shot --wide    load it afresh, 1280 pixels wide, whole length;
+                                not from another machine
+  leshy browse --reload         load it again and list any problems
+  leshy browse --scroll down    or up, top, bottom, or some words to find
+  leshy browse --click Save     click what is called that; add 2 for the second
+  leshy browse --type hello --into Name    replace what a field says
+  leshy browse --press enter    or tab, escape, up, down and so on
+  leshy browse --close          close it
+
+--click and --into take the words on it, its label, or a CSS selector.
+
+Problems are errors in the page and requests that failed. From another machine,
+localhost means that machine, and the person is asked first."
+const NEAR: str = r"/^(http|ws)s?:\/\/([^\/]*@)?(\[|[0-9.]+[:\/]|[^.\/]+[:\/]|[^\/]*\.(local|localhost|lan|home|internal|arpa)\.?[:\/])/"
+
+fn all_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    text != ""
+}
+
+fn filled_in(text: str) -> Option<str> {
+    let text = text.trim().clone()
+    while text.starts_with(":") { text = text[1u64..text.len()].clone() }
+    if text == "" { return .None }
+    if all_digits(text) {
+        return if text.len() < 6u64 && port_there("http://localhost:${text}") is .Some(_) { .Some("http://localhost:${text}") } else { .None }
+    }
+    let first = text[0u64..next_boundary(text, 0u64)].clone()
+    let full = if text.starts_with("http://") || text.starts_with("https://") {
+        text
+    } else if text.contains("://") || "/.-~".contains(first) {
+        return .None
+    } else {
+        let site = site_of("http://${text}")
+        if all_digits(site) && site.len() < 6u64 { return filled_in("localhost:${text}") }
+        let name = site.split(":")[0u64].clone()
+        let near = name == "localhost" || name.ends_with(".localhost") || site.starts_with("[") || all_digits(name.replace(".", ""))
+        "${if near { "http" } else { "https" }}://${text}"
+    }
+    if is_web(full) { .Some(full) } else { .None }
+}
+
+fn typed_address(text: str) -> Option<str> {
+    let text = text.trim()
+    if text.starts_with("url ") { return filled_in(text[4u64..text.len()]) }
+    let scheme = std.text.find(text, "://") catch { NotFound => NOTHING }
+    let bare = if scheme == NOTHING { text.clone() } else { text[scheme + 3u64..text.len()].clone() }
+    let site = site_of("http://${bare}")
+    let dot = std.text.find(site, ".") catch { NotFound => 0u64 }
+    let dotted = dot > 0u64 && dot + 1u64 < site.len() && site.byte(dot + 1u64) != '.'
+    if dotted || site.contains(":") || site == "localhost" { filled_in(text) } else { .None }
+}
+
+fn page_title(url: str) -> str {
+    let from = after_scheme(url)
+    let title = url[from..url.len()].clone()
+    if title.ends_with("/") { title[0u64..title.len() - 1u64].clone() } else { title }
+}
+
+fn kept_to(url: str) -> str
+    requires url.starts_with("http")
+{
+    let secure = url.starts_with("https://")
+    let site = lowercase(site_of(url))
+    let usual = if secure { ":443" } else { ":80" }
+    if site.ends_with(usual) { site = site[0u64..site.len() - usual.len()].clone() }
+    let origins: Vec<str> = if secure { ["https://${site}", "wss://${site}"] } else { ["http://${site}", "ws://${site}"] }
+    if !secure && port_there(url) is .None && !site.contains(":") {
+        origins.push("https://${site}")
+        origins.push("wss://${site}")
+    }
+    let rules: Vec<str> = [r"*$subdocument", r"*$object", NEAR.clone()]
+    for origin in origins {
+        for kind in ["", r"$subdocument", r"$object"] { rules.push("@@|${origin}/${kind}") }
+    }
+    std.text.join(rules, "\n")
+}
+
+fn page_settings(rules: str) -> str {
+    let blocking = if rules == "" { "{\"enabled\":false}" } else { "{\"enabled\":true,\"customFilters\":${std.json.encode(rules)}}" }
+    "{\"appearance\":{\"websiteColorScheme\":\"dark\"},\"contentBlockers\":${blocking}}"
+}
+
+fn page_command(folder: str, url: str, scale: f32, kept: bool) -> str {
+    let rules = if kept { kept_to(url) } else { "" }
+    let host = if kept && port_there(url) is .None { host_of(url) } else { "" }
+    "exec ${command_line(["sh", "-c", PAGE_SCRIPT, "page", folder.clone(), page_settings(rules), "${scale}", url.clone(), host])}"
+}
+
+fn host_of(url: str) -> str {
+    let site = site_of(url)
+    let colon = std.text.rfind(site, ":") catch { NotFound => site.len() }
+    let bracket = std.text.rfind(site, "]") catch { NotFound => 0u64 }
+    if colon < bracket { colon = site.len() }
+    let host = site[0u64..colon].clone()
+    let opened = host.replace("[", "").clone()
+    opened.replace("]", "").clone()
+}
+
+@derive(std.Json)
+struct SeenReply {
+    seen: Option<Seen> = .None,
+    refused: Option<str> = .None,
+}
+
+fn without_codes(text: str) -> str {
+    let kept = ""
+    for letter in text.chars() {
+        if letter == 10u32 || letter == 9u32 || (letter >= 32u32 && !(letter >= 127u32 && letter < 160u32)) { kept.push(std.text.from_scalar(letter)) }
+    }
+    kept
+}
+
+fn save_picture(picture: str, file: str) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(picture).view_of(), .Standard)? } catch { _ => return complain("the picture was damaged") }
+    if file != "" {
+        let path = if file.starts_with("/") { file.clone() } else { "${here()}/${file}" }
+        try { std.sys.Fs.write(path, bytes)? } catch { _ => return complain("could not write ${path}") }
+        show(path)
+        return 0u8
+    }
+    for n in 0..100u64 {
+        let path = "/tmp/leshy-page-${std.sys.Process.pid()}-${n}.png"
+        let saved = try {
+            let out = std.sys.Fs.open(path, .CreateNew)?
+            let whole = try {
+                std.sys.Fs.write_all(out, bytes.view_of())?
+                true
+            } catch { _ => false }
+            std.os.close_quiet(move out)
+            whole
+        } catch { _ => false }
+        if saved {
+            show(path)
+            return 0u8
+        }
+    }
+    complain("nowhere to save the picture")
+}
+
+fn glance(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let (wanted, file): (Vec<str>, str) = ([], "")
+    for i in 0..words.len() {
+        if i > 0u64 && words[0u64] == "--shot" && !words[i].starts_with("--") && file == "" { file = words[i].clone() } else { wanted.push(words[i].clone()) }
+    }
+    if !is_glance(wanted) { return complain("that isn't something to do with a page\n\n${HOW_TO_BROWSE}") }
+    let .Some((socket, session)) = own_session() else { return complain("this shell is not inside the terminal, so it has no page") }
+    let asked = "{\"page\":{\"session\":${session},\"argv\":${std.json.encode(wanted)}}}"
+    let .Some(body) = ask_server(socket, asked) else { return complain("the terminal is no longer there") }
+    let reply = try { std.json.decode_bytes<SeenReply>(body.view_of())? } catch { _ => SeenReply {} }
+    let .Some(seen) = reply.seen else { return complain(reply.refused ?? "unexpected answer") }
+    if seen.problem != "" { return complain(without_codes(seen.problem)) }
+    if wanted[0u64] == "--shot" { return save_picture(seen.picture, file) }
+    show(without_codes(seen.text))
+    0u8
+}
+
+fn browse(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if asks_for_help(words) {
+        show(HOW_TO_BROWSE)
+        return 0u8
+    }
+    if words.len() > 0u64 && words[0u64].starts_with("--") { return glance(words) }
+    if words.len() != 1u64 { return complain("which page?\n\n${HOW_TO_BROWSE}") }
+    let .Some(url) = filled_in(words[0u64]) else { return complain("only http and https addresses can be shown\n\n${HOW_TO_BROWSE}") }
+    if !visited(["browse", url]) { return complain("no window is showing this session, so there is nowhere to show it") }
+    show("asked the window to show it beside this session")
+    0u8
+}
+
+fn filled(text: str) -> str { filled_in(text) ?? "" }
+
+fn guessed(text: str) -> str { typed_address(text) ?? "" }
+
+test "short addresses are filled in, and only web pages are taken" {
+    assert filled("3000") == "http://localhost:3000"
+    assert filled(":3000") == "http://localhost:3000"
+    assert filled("3000/about") == "http://localhost:3000/about"
+    assert filled("localhost:3000/a?b") == "http://localhost:3000/a?b"
+    assert filled("127.0.0.1:80") == "http://127.0.0.1:80"
+    assert filled("[::1]:80") == "http://[::1]:80"
+    assert filled("example.org/x") == "https://example.org/x"
+    for wrong in ["", "file:///etc/passwd", "/etc/passwd", "--help-me", "a b", "javascript://x", "99999", "me@example.org", "http://%6cocalhost/", "http://:80/", "http://"] {
+        assert filled(wrong) == ""
+    }
+}
+
+test "an address is told from other words" {
+    assert guessed("lentil.party") == "https://lentil.party"
+    assert guessed(" localhost ") == "http://localhost"
+    assert guessed("url 3000") == "http://localhost:3000"
+    assert guessed("http://box.lan/a") == "http://box.lan/a"
+    for words in ["blog", "3000", "full screen", "ssh pi@box.local", "ssh://box.local", "wait...", ""] {
+        assert guessed(words) == ""
+    }
+}
+
+test "a page from another machine is kept to its own site" {
+    let near = kept_to("http://localhost:3000/a")
+    assert near.contains(r"@@|http://localhost:3000/$subdocument") && near.contains("@@|ws://localhost:3000/")
+    assert !near.contains("https://localhost")
+    assert kept_to("http://Example.org:80/").contains("@@|https://example.org/")
+    assert !kept_to("https://example.org/").contains("|http://")
+}
+
+test "an address stays one word" {
+    let line = page_command("/run/p", r"http://localhost/?a=1&b='$(id)'", 1.5, false)
+    assert line.contains(r"'http://localhost/?a=1&b='\''$(id)'\'''")
+    assert host_of("http://[::1]:80/a") == "::1" && host_of("https://a.b/c") == "a.b"
+    assert page_title("http://localhost:3000/") == "localhost:3000"
+}
+
+test "any address can be read without stopping leshy" (seed: u64) {
+    let dice = Dice { at: seed }
+    let marks = ["é", "漢", "/", ":", "[", "]", ".", "://", "http", "localhost", "80", "?", "@", " ", "%"]
+    let text = ""
+    for _ in 0..dice.pick(12u64) { text = "${text}${marks[dice.pick(marks.len())]}" }
+    let _ = typed_address(text)
+    let _ = port_there(text)
+    let found = filled_in(text) ?? "http://localhost"
+    assert is_web(found) && kept_to(found).contains("@@|http")
+    let _ = host_of(through(found, 3000u64))
+}

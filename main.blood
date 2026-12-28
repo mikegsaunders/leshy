@@ -245,7 +245,18 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true })
                 }
                 .Show(path) => wires.show(mut app, path, "opened", now),
-                .Through { machine, url, there } => wires.open_through(mut app, machine, url, there, now),
+                .Look { wire, ask, pane, drawn, agreed, words } => {
+                    let command = std.sys.command(this_program())
+                    for word in ["look", page_folder(wires.folder, pane), wires.path.clone(), "${drawn}", "${app.metrics.scale_factor}", agreed] { command.args.push(word.clone()) }
+                    for word in words { command.args.push(word.clone()) }
+                    wires.begin(mut app, command, .Look { wire, ask, acts: acts_on_page(words) }, now)
+                }
+                .Page { wire, url, kept, grid } => {
+                    let folder = page_folder(wires.folder, wire)
+                    let run = page_command(folder, url, app.metrics.scale_factor, kept)
+                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(run), grid, passing: true })
+                }
+                .Through { machine, url, there, page } => wires.open_through(mut app, machine, url, there, page, now),
                 .Fetch { tab, machine, path, document } => wires.fetch(mut app, tab, machine, path, document, now),
                 .Find { tab, path, document } => {
                     let there = try { std.sys.Fs.exists(path)? } catch { _ => false }
@@ -270,6 +281,8 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
         }
     }
 }
+
+fn page_folder(folder: str, wire: u64) -> str needs { std.sys.Process } { "${folder}/pages/${std.sys.Process.pid()}-${wire}" }
 
 fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { std.os.Libc, std.sys.Process, std.sys.Env } {
     let best = 0u64
@@ -678,6 +691,8 @@ pub fn main() -> u8 {
         if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
+        if command == "look" { return look_at_page(words) }
+        if command == "browse" { return browse(words) }
         if command == "open" { return open_address(words) }
         if command == "ls" { return list_sessions(own) }
         if command == "stop" { return stop_server(own) }

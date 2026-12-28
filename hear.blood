@@ -31,8 +31,10 @@ fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
     let said = news(body)
     app.changed = true
     if base && is_only(body, "{\"beside\":null}") {
-        if app.tabs[t].side is .Some(side) { app.drop_screen(side.wire) }
-        app.tabs[t].side = .None
+        if app.tabs[t].side is .Some(side) && side.session != 0u64 {
+            app.drop_screen(side.wire)
+            app.tabs[t].side = .None
+        }
         return
     }
     if said.opened is .Some(opened) && base {
@@ -43,6 +45,13 @@ fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
         app.screens[app.screen_at(wire)].asked = vt.GridSize { rows: 0u64, cols: 0u64 }
         if t == app.at { app.todo.push(.Say { wire, text: "\"looking\"" }) }
     }
+    if said.opened is .Some(opened) && !base && app.tabs[t].side is .Some(side) && side.wire == wire {
+        app.tabs[t].side = .Some(Beside { drawn: opened.session, ..side.clone() })
+    }
+    if said.keep is .Some(url) && base && app.tabs[t].side is .None && app.tabs[t].machine.len() == 0u64 && is_web(url) {
+        app.show_page(app.tabs[t].id, url, false, now)
+    }
+    if said.page is .Some(glance) && base && is_glance(glance.words) { app.tabs[t].glances.push(glance.clone()) }
     if said.resized is .Some(size) { app.take_size(wire, size) }
     if said.foreground is .Some(running) && base { app.now_running(wire, running) }
     if said.ask is .Some(ask) && base { app.take_ask(t, ask, now) }
@@ -59,7 +68,11 @@ fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
         if base {
             app.remove(t, now)
         } else if app.tabs[t].side is .Some(side) && side.wire == wire {
-            app.tabs[t].side = .Some(Beside { code: .Some(code), ..side.clone() })
+            if side.page != "" && code == 0u32 {
+                app.close_side(t, now)
+            } else {
+                app.tabs[t].side = .Some(Beside { code: .Some(code), ..side.clone() })
+            }
         }
     }
 }
@@ -127,6 +140,7 @@ fn App.take_over(mut app: App, t: u64, over: Over, now: u64) {
 fn App.take_beside(mut app: App, t: u64, side: Companion) {
     if app.tabs[t].side is .Some(before) {
         if before.session == side.session { return }
+        if before.page != "" { app.todo.push(.Say { wire: app.tabs[t].base, text: "{\"keep\":\"\"}" }) }
         app.drop_screen(before.wire)
     }
     let wire = app.add_screen()
@@ -141,7 +155,12 @@ fn is_web(address: str) -> bool {
         if c <= 32u8 || c >= 127u8 || c == '\\' { return false }
     }
     let host = address.split("/")[2u64].clone()
-    host != "" && !host.contains("@")
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !letter && c != '.' && c != '-' && c != '_' && c != ':' && c != '[' && c != ']' { return false }
+    }
+    host != "" && host_of(address) != ""
 }
 
 fn App.take_visit(mut app: App, t: u64, argv: Vec<str>, now: u64) {
@@ -151,7 +170,12 @@ fn App.take_visit(mut app: App, t: u64, argv: Vec<str>, now: u64) {
         if !is_web(argv[1u64]) {
             app.tell("that address can't be opened", now)
         } else {
-            app.tabs[t].visits.push(argv[1u64].clone())
+            let shown = app.tabs[t].side is .Some(side) && side.page == argv[1u64]
+            if what == "browse" && (app.tabs[t].machine.len() == 0u64 || shown) {
+                app.visit_from(app.tabs[t].id, argv[1u64], true, now)
+            } else {
+                app.tabs[t].visits.push(Visit { address: argv[1u64].clone(), beside: what == "browse" })
+            }
         }
         return
     }

@@ -78,6 +78,7 @@ struct Held {
     unseen: bool,
     wants: bool,
     note: Noted,
+    page: str,
 }
 
 fn needs_you(before: bool, doing: Doing) -> bool {

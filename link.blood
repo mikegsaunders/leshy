@@ -90,6 +90,14 @@ struct News {
     said: Option<str> = .None,
     refused: Option<str> = .None,
     sessions: Option<Vec<About>> = .None,
+    page: Option<Glanced> = .None,
+    keep: Option<str> = .None,
+}
+
+@derive(std.Json, std.Eq)
+struct Glanced {
+    ask: u64,
+    words: Vec<str> = [],
 }
 
 @derive(std.Json, std.Eq)

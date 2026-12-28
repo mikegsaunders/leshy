@@ -29,6 +29,7 @@ struct Carried {
     wants: bool,
     note: Noted,
     screen: str,
+    page: str = "",
 }
 
 @derive(std.Json)
@@ -71,7 +72,7 @@ fn Server.packed(mut server: Server, now: u64) -> Estate {
             id: held.id, launch: held.launch.clone(), size: held.size, side: held.side.clone(), parent: held.parent,
             terminal: held.shell.terminal, pid: held.shell.pid, code: held.code, offer: held.offer.clone(), answers,
             running: held.running.clone(), front: held.front, closed_for, working: held.doing.working, unseen: held.unseen,
-            wants: held.wants, note: held.note.clone(), screen,
+            wants: held.wants, note: held.note.clone(), screen, page: held.page.clone(),
         })
     }
     Estate { next: server.next, lock: server.lock, sessions }
@@ -158,7 +159,7 @@ fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) ne
             id: one.id, launch: one.launch.clone(), size: one.size, parent: one.parent, prepared: 0u64, side: one.side.clone(), shell: move shell, term: move term,
             code: one.code, ended_at, silent: one.code is .Some(_), told_parent: one.code is .Some(_), over: false,
             heard: now, packed: 0u64, looked: now, typed: 0u64, offer: one.offer.clone(), delivery: .None, asks: [], answers: move answers, running: one.running.clone(), front: one.front,
-            closing, doing: Doing { working: one.working, ended: false, rang: false }, unseen: one.unseen, wants: one.wants, note: one.note.clone(),
+            closing, doing: Doing { working: one.working, ended: false, rang: false }, unseen: one.unseen, wants: one.wants, note: one.note.clone(), page: one.page.clone(),
         })
     }
 }

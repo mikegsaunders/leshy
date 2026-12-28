@@ -69,7 +69,7 @@ fn serve(handed: Option<i32>) -> u8 needs {
     let server = Server {
         socket, folder, build: build_of(program), program, home: home.clone(),
         claude: std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}/.claude",
-        variables: std.sys.Env.vars(), listener, lock, poller: move poller, sessions: [], callers: [], leaving: [],
+        variables: std.sys.Env.vars(), listener, lock, poller: move poller, sessions: [], callers: [], glances: [], leaving: [],
         next: if since > 0i64 { since.to_u64() } else { 1u64 },
         notes: Notes { path: notes.clone(), written: notes_in(notes), gone: [] }, noted: now, busy: now, stopped: false,
     }

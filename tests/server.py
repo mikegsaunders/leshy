@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-LESHY = sys.argv[1]
+LESHY = os.path.abspath(sys.argv[1])
 place = tempfile.mkdtemp(prefix="leshy-server-")
 home = f"{place}/home"
 os.makedirs(f"{home}/work")

@@ -11,7 +11,8 @@ leshy show        show a picture
 leshy ls          list the sessions
 leshy stop        end every session
 leshy prepare     put a command in front of the person at the terminal
-leshy beside      run a command in a pane beside this session"
+leshy beside      run a command in a pane beside this session
+leshy browse      show a web page in a pane beside this session"
 const HOW_TO_PREPARE: str = "Shows a command to the person at the terminal, who runs it or dismisses it.
 Waits for that, prints what the command showed, and exits with its exit code.
 

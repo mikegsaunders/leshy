@@ -68,6 +68,27 @@ fn pictures_as_codes(term: vt.Terminal) -> str {
     codes
 }
 
+fn drawn_on(term: vt.Terminal) -> str {
+    let (best, largest) = (0u32, 0u64)
+    for image in term.sink.kitty.images {
+        let size = image.width.to_u64() * image.height.to_u64()
+        if is_placed(term, image.id) && size >= largest {
+            best = image.id
+            largest = size
+        }
+    }
+    for image in term.sink.kitty.images {
+        if image.id != best || largest == 0u64 { continue }
+        let (kind, data) = match image.root {
+            .Rgb(bytes) => ("rgb", base64_of(bytes.view_of())),
+            .Rgba(bytes) => ("rgba", base64_of(bytes.view_of())),
+            .Png { bytes, .. } => ("png", base64_of(bytes.view_of())),
+        }
+        return "{\"drawn\":{\"width\":${image.width},\"height\":${image.height},\"kind\":\"${kind}\",\"data\":\"${data}\"}}"
+    }
+    refused("nothing has been drawn yet")
+}
+
 fn placed_as_codes(term: vt.Terminal, covering: bool) -> str {
     let codes = ""
     let screen_rows = term.size().rows

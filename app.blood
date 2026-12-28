@@ -27,6 +27,7 @@ struct AskBox {
     request: Request,
     question: Question,
     address: str,
+    beside: bool = false,
     since: u64,
     started: bool,
     wire: u64,
@@ -39,6 +40,14 @@ struct Beside {
     command: str,
     code: Option<u32>,
     focused: bool,
+    page: str = "",
+    kept: bool = false,
+    drawn: u64 = 0u64,
+}
+
+struct Visit {
+    address: str,
+    beside: bool,
 }
 
 struct Tab {
@@ -54,9 +63,10 @@ struct Tab {
     tried: u64,
     pause: u64,
     asks: Vec<Ask>,
-    visits: Vec<str>,
+    visits: Vec<Visit>,
     box: Option<AskBox>,
     side: Option<Beside>,
+    glances: Vec<Glanced>,
 }
 
 struct Placed {
@@ -94,7 +104,9 @@ enum Todo {
     Paste,
     Open(str),
     Show(str),
-    Through { machine: Vec<str>, url: str, there: u64 },
+    Through { machine: Vec<str>, url: str, there: u64, page: u64 },
+    Look { wire: u64, ask: u64, pane: u64, drawn: u64, agreed: str, words: Vec<str> },
+    Page { wire: u64, url: str, kept: bool, grid: vt.GridSize },
     Fetch { tab: u64, machine: Vec<str>, path: str, document: bool },
     Find { tab: u64, path: str, document: bool },
     Read { wire: u64, path: str, grid: vt.GridSize },
@@ -247,7 +259,7 @@ fn App.add_tab(mut app: App, session: u64, machine: Vec<str>, called: str) -> u6
     let base = app.add_screen()
     app.tabs.push(Tab {
         id: base, base, session, machine: machine.clone(), called: called.clone(), running: Foreground {}, wanted: false,
-        seen: 0u64, away: false, tried: 0u64, pause: FIRST_PAUSE_NS, asks: [], visits: [], box: .None, side: .None,
+        seen: 0u64, away: false, tried: 0u64, pause: FIRST_PAUSE_NS, asks: [], visits: [], box: .None, side: .None, glances: [],
     })
     app.changed = true
     app.tabs.len() - 1u64
@@ -649,10 +661,7 @@ fn App.close(mut app: App, now: u64) {
     }
     if tab.side is .Some(side) && (!tab.away || side.session == 0u64) {
         if side.session != 0u64 { app.todo.push(.Say { wire: tab.base, text: asks_to_close_beside(tab.session) }) }
-        app.drop_screen(side.wire)
-        app.tabs[app.at].side = .None
-        app.tell_focus(app.focused, now)
-        app.changed = true
+        app.close_side(app.at, now)
         return
     }
     let name = app.name_of_tab(tab)
@@ -669,6 +678,49 @@ fn App.close(mut app: App, now: u64) {
         app.tell("closed ${name}", now)
     }
 }
+
+fn App.close_side(mut app: App, t: u64, now: u64) {
+    let .Some(side) = app.tabs[t].side else { return }
+    let side = side.clone()
+    if side.page != "" { app.todo.push(.Say { wire: app.tabs[t].base, text: "{\"keep\":\"\"}" }) }
+    app.drop_screen(side.wire)
+    app.tabs[t].side = .None
+    if t == app.at { app.tell_focus(app.focused, now) }
+    app.changed = true
+}
+
+fn App.look_for(mut app: App, now: u64) {
+    for t in 0..app.tabs.len() {
+        while app.tabs[t].glances.len() > 0u64 {
+            let glance = app.tabs[t].glances[0u64].clone()
+            let tab = app.tabs[t].clone()
+            let problem = "no page is open beside this session"
+            if tab.box is .Some(box) && box.beside { problem = "the person hasn't said yes to the page yet" }
+            for visit in tab.visits { if visit.beside { problem = "the person hasn't said yes to the page yet" } }
+            if tab.side is .Some(side) && side.page != "" {
+                if side.code is .Some(_) {
+                    problem = "the page could not be shown"
+                } else if side.drawn == 0u64 {
+                    break
+                } else if acts_on_page(glance.words) && t == app.at && side.focused && elapsed(app.typed, now) < AFTER_TYPING_NS {
+                    problem = "the person is using the page, so try again shortly"
+                } else if glance.words[0u64] == "--close" {
+                    app.close_side(t, now)
+                    app.todo.push(.Say { wire: tab.base, text: seen_as_text(glance.ask, Seen { text: "closed" }) })
+                    problem = ""
+                } else {
+                    let agreed = if side.kept { side.page.clone() } else { "" }
+                    app.todo.push(.Look { wire: tab.base, ask: glance.ask, pane: side.wire, drawn: side.drawn, agreed, words: glance.words.clone() })
+                    problem = ""
+                }
+            }
+            if problem != "" { app.todo.push(.Say { wire: tab.base, text: seen_as_text(glance.ask, Seen { problem }) }) }
+            forget(mut app.tabs[t].glances, 0u64)
+        }
+    }
+}
+
+fn seen_as_text(ask: u64, seen: Seen) -> str { "{\"seen\":{\"ask\":${ask},\"seen\":${std.json.encode(seen)}}}" }
 
 fn App.new_tab(mut app: App, same_machine: bool, now: u64) {
     let tab = app.tabs[app.at].clone()
@@ -702,7 +754,8 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
     match action {
         .Palette => app.todo.push(.OpenPalette),
         .WebPage => {
-            app.tell("leshy can't show web pages yet", now)
+            app.palette = .Some(open_page_palette(now))
+            app.picker = .None
         }
         .Copy => {
             let at = app.screen_at(app.front())
@@ -864,8 +917,9 @@ fn App.press_box(mut app: App, pressed: Chord, held: bool, now: u64) -> bool {
         app.close_box(now)
     } else if pressed.is("enter") && ready {
         if box.address != "" {
-            app.todo.push(.Open(box.address))
+            let tab = app.tabs[app.at].id
             app.close_box(now)
+            app.visit_from(tab, box.address, box.beside, now)
         } else {
             let inside = box.question.program_area(app.whole.cols, app.whole.rows)
             app.todo.push(.Say { wire: base, text: asks_to_run(box.ask, wire_size(grid_of(inside), app.metrics)) })
@@ -964,6 +1018,10 @@ fn App.finish_palette(mut app: App, move outcome: Outcome, now: u64) {
                 .Act(action) => {
                     if !app.perform(action, now) { app.tell("nowhere to go", now) }
                 }
+                .Browse(url) => {
+                    let id = app.tabs[app.at].id
+                    app.show_page(id, url, false, now)
+                }
                 .Go(id) => {
                     let at = NOTHING
                     for i in 0..app.tabs.len() {
@@ -1049,6 +1107,7 @@ fn App.tick(mut app: App, now: u64) {
         app.note = .None
         app.changed = true
     }
+    app.look_for(now)
     for i in 0..app.tabs.len() {
         let tab = app.tabs[i]
         if !tab.away || elapsed(tab.tried, now) < tab.pause { continue }
@@ -1068,10 +1127,10 @@ fn App.tick(mut app: App, now: u64) {
         forget(mut app.tabs[app.at].asks, 0u64)
         app.tabs[app.at].box = .Some(box_for(ask, app.home, now))
     } else {
-        let address = app.tabs[app.at].visits[0u64].clone()
+        let visit = app.tabs[app.at].visits[0u64].clone()
         forget(mut app.tabs[app.at].visits, 0u64)
         let from = app.name_of_tab(app.tabs[app.at])
-        app.tabs[app.at].box = .Some(AskBox { ask: 0u64, request: Request { command: "" }, question: link_question(address, from, false), address, since: now, started: false, wire: 0u64, used: 1u64 })
+        app.tabs[app.at].box = .Some(AskBox { ask: 0u64, request: Request { command: "" }, question: link_question(visit.address, from, visit.beside), address: visit.address, beside: visit.beside, since: now, started: false, wire: 0u64, used: 1u64 })
     }
     app.changed = true
 }
@@ -1094,7 +1153,7 @@ fn forget<T>(mut items: Vec<T>, at: u64) {
 
 fn App.link_under(app: App, wire: u64, x: u64, y: u64, ctrl: bool) -> Option<Address> {
     let at = app.screen_at(wire)
-    if at == NOTHING { return .None }
+    if at == NOTHING || app.is_page(wire) { return .None }
     let for_program = !(app.screens[at].pane.term.modes().mouse_tracking is .None) && !ctrl
     let agent = app.at < app.tabs.len() && agent_in(app.tabs[app.at].running.argv) is .Some(_)
     if for_program && !agent { return .None }
@@ -1112,7 +1171,7 @@ fn App.follow_link(mut app: App, url: str, now: u64) {
         let there: Option<u64> = if remote { port_there(url) } else { .None }
         if there is .Some(port) {
             if reached {
-                app.todo.push(.Through { machine: tab.machine.clone(), url: url.clone(), there: port })
+                app.todo.push(.Through { machine: tab.machine.clone(), url: url.clone(), there: port, page: 0u64 })
             } else {
                 app.tell("that address only works on ${place}", now)
             }
@@ -1135,18 +1194,53 @@ fn App.follow_link(mut app: App, url: str, now: u64) {
     }
 }
 
+fn App.visit_from(mut app: App, tab: u64, url: str, beside: bool, now: u64) {
+    for each in app.tabs {
+        if each.id != tab { continue }
+        if each.machine.len() > 0u64 && port_there(url) is .Some(port) {
+            app.todo.push(.Through { machine: each.machine.clone(), url: url.clone(), there: port, page: if beside { tab } else { 0u64 } })
+        } else if beside {
+            app.show_page(tab, url, each.machine.len() > 0u64, now)
+        } else {
+            app.todo.push(.Open(url.clone()))
+        }
+        return
+    }
+}
+
+fn App.show_page(mut app: App, tab: u64, url: str, kept: bool, now: u64) {
+    app.put_beside(tab, Beside { session: 0u64, wire: 0u64, command: page_title(url), code: .None, focused: false, page: url.clone(), kept }, now)
+    for each in app.tabs {
+        if each.id != tab { continue }
+        if each.machine.len() == 0u64 { app.todo.push(.Say { wire: each.base, text: "{\"keep\":${std.json.encode(url)}}" }) }
+        if each.side is .Some(side) { app.todo.push(.Page { wire: side.wire, url: url.clone(), kept, grid: grid_of(split(app.whole.cols, app.whole.rows).side) }) }
+    }
+}
+
+fn App.put_beside(mut app: App, tab: u64, side: Beside, now: u64) {
+    for t in 0..app.tabs.len() {
+        if app.tabs[t].id != tab { continue }
+        let focused = false
+        if app.tabs[t].side is .Some(before) {
+            focused = before.focused
+            if before.page != "" { app.todo.push(.Say { wire: app.tabs[t].base, text: "{\"keep\":\"\"}" }) }
+            if before.session != 0u64 { app.todo.push(.Say { wire: app.tabs[t].base, text: asks_to_close_beside(app.tabs[t].session) }) }
+            app.drop_screen(before.wire)
+        }
+        let wire = app.add_screen()
+        app.tabs[t].side = .Some(Beside { wire, focused, ..side.clone() })
+        app.changed = true
+        if t == app.at && focused { app.tell_focus(app.focused, now) }
+    }
+}
+
 fn App.read_beside(mut app: App, tab: u64, path: str, name: str, now: u64) {
     for t in 0..app.tabs.len() {
         if app.tabs[t].id != tab { continue }
-        if app.tabs[t].side is .Some(side) {
-            if side.session != 0u64 { app.todo.push(.Say { wire: app.tabs[t].base, text: asks_to_close_beside(app.tabs[t].session) }) }
-            app.drop_screen(side.wire)
-        }
-        let wire = app.add_screen()
+        app.put_beside(tab, Beside { session: 0u64, wire: 0u64, command: name.clone(), code: .None, focused: false }, now)
         app.screens[app.screens.len() - 1u64].from_top = true
-        app.tabs[t].side = .Some(Beside { session: 0u64, wire, command: name.clone(), code: .None, focused: false })
+        let wire = app.screens[app.screens.len() - 1u64].wire
         app.todo.push(.Read { wire, path: path.clone(), grid: grid_of(split(app.whole.cols, app.whole.rows).side) })
-        app.changed = true
         if t == app.at { let _ = app.focus_side(true, now) }
     }
 }
@@ -1154,7 +1248,11 @@ fn App.read_beside(mut app: App, tab: u64, path: str, name: str, now: u64) {
 fn App.reading(app: App) -> bool {
     if app.at >= app.tabs.len() { return false }
     let tab = app.tabs[app.at]
-    tab.box is .None && tab.side is .Some(side) && side.session == 0u64 && side.focused
+    tab.box is .None && tab.side is .Some(side) && side.session == 0u64 && side.focused && side.page == ""
+}
+
+fn App.is_page(app: App, wire: u64) -> bool {
+    app.at < app.tabs.len() && app.tabs[app.at].side is .Some(side) && side.wire == wire && side.page != ""
 }
 
 fn App.read_on(mut app: App, key: str) {

@@ -44,6 +44,7 @@ struct Server {
     poller: std.sys.Poller,
     sessions: Vec<Held>,
     callers: Vec<Caller>,
+    glances: Vec<Glancing>,
     leaving: Vec<i32>,
     next: u64,
     notes: Notes,
@@ -75,6 +76,18 @@ struct AskWhich {
 }
 
 @derive(std.Json)
+struct SeenBy {
+    ask: u64,
+    seen: Seen,
+}
+
+struct Glancing {
+    ask: u64,
+    asker: u64,
+    window: u64,
+}
+
+@derive(std.Json)
 struct Program {
     path: str,
     version: u64,
@@ -101,6 +114,11 @@ struct Wanted {
     glance: Option<Glance> = .None,
     shell: Option<Size> = .None,
     begin: Option<Wording> = .None,
+    page: Option<Which> = .None,
+    seen: Option<SeenBy> = .None,
+    feed: Option<Wording> = .None,
+    drawn: Option<Which> = .None,
+    keep: Option<str> = .None,
 }
 
 enum Wish {
@@ -235,7 +253,7 @@ fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent:
         id, launch: launch.clone(), size, parent, prepared, side: .None, shell: move shell,
         term: dressed_terminal(size, launch.scrollback), code: .None, ended_at: .None, silent: false, told_parent: false, over: false,
         heard: 0u64, packed: 0u64, looked: now, typed: 0u64, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
-        doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note,
+        doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note, page: "",
     })
     .Ok(())
 }
@@ -388,6 +406,16 @@ fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { Kernel } 
 
 fn Server.leave(mut server: Server, c: u64) needs { Kernel } {
     let id = server.callers[c].session
+    let window = server.callers[c].id
+    let waiting: Vec<Glancing> = []
+    for one in std.mem.replace(mut server.glances, Vec.new<Glancing>()) {
+        if one.window == window {
+            server.answer_to(one.asker, refused("the window has closed"))
+        } else if one.asker != window {
+            waiting.push(Glancing { ask: one.ask, asker: one.asker, window: one.window })
+        }
+    }
+    server.glances = move waiting
     server.callers[c].gone = true
     server.callers[c].session = 0u64
     let s = server.at(id)
@@ -576,6 +604,22 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
             server.callers[first].say("{\"visit\":${std.json.encode(which.argv)}}")
             server.callers[c].answer("\"done\"")
         }
+    } else if wanted.page is .Some(which) {
+        let first = server.first_watcher(which.session)
+        if first == NOTHING || !is_glance(which.argv) {
+            server.callers[c].answer(refused(if first == NOTHING { "no window is showing this session" } else { "that isn't something to do with a page" }))
+        } else {
+            let ask = server.number()
+            server.glances.push(Glancing { ask, asker: server.callers[c].id, window: server.callers[first].id })
+            server.callers[first].say("{\"page\":${std.json.encode(Glanced { ask, words: which.argv.clone() })}}")
+        }
+    } else if wanted.feed is .Some(feed) {
+        let s = server.at(feed.session)
+        if s != NOTHING { server.type_into(s, std.bytes.of_str(feed.text).view_of()) }
+        server.callers[c].answer(if s == NOTHING { refused("It has ended.") } else { "\"done\"" })
+    } else if wanted.drawn is .Some(which) {
+        let s = server.at(which.session)
+        server.callers[c].answer(if s == NOTHING { refused("It has ended.") } else { drawn_on(server.sessions[s].term) })
     } else if wanted.beside is .Some(which) {
         let s = server.at(which.session)
         let answer = if s == NOTHING { refused("the session that asked has ended") } else { server.grant(s, wish_in(body), now) }
@@ -651,6 +695,15 @@ fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) need
                 server.settle_ask(s, which.ask, .Dismissed)
                 break
             }
+        }
+    }
+    if wanted.keep is .Some(url) { server.sessions[s].page = url.clone() }
+    if wanted.seen is .Some(told) {
+        for i in 0..server.glances.len() {
+            if server.glances[i].ask != told.ask || server.glances[i].window != server.callers[c].id { continue }
+            server.answer_to(server.glances[i].asker, "{\"seen\":${std.json.encode(told.seen)}}")
+            forget(mut server.glances, i)
+            break
         }
     }
     if wanted.beside is .Some(_) { let _ = server.grant(s, wish_in(frame.body), now) }
@@ -750,6 +803,7 @@ fn Server.catch_up(mut server: Server, s: u64) {
         server.callers[i].say("{\"foreground\":${std.json.encode(server.sessions[s].running)}}")
         for each in server.sessions[s].asks { server.callers[i].say("{\"ask\":${std.json.encode(each.ask)}}") }
         server.callers[i].say(side_as_text(server.sessions[s].side))
+        if server.sessions[s].page != "" { server.callers[i].say("{\"keep\":${std.json.encode(server.sessions[s].page)}}") }
         if server.sessions[s].parent != 0u64 && server.sessions[s].prepared == 0u64 && server.sessions[s].code is .Some(code) {
             server.callers[i].say("{\"exited\":${code}}")
         }
