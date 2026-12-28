@@ -99,7 +99,7 @@ enum Todo {
     Type { wire: u64, bytes: std.bytes.Bytes },
     Drop { wire: u64 },
     Follow { wire: u64, machine: Vec<str>, session: u64 },
-    Create { wire: u64, machine: Vec<str>, folder: str, run: Option<str>, grid: vt.GridSize, passing: bool },
+    Create { wire: u64, machine: Vec<str>, folder: str, run: Option<str>, grid: vt.GridSize, passing: bool, words: Vec<str> },
     Reopen { wire: u64, machine: Vec<str> },
     Copy(str),
     Paste,
@@ -282,7 +282,13 @@ fn App.join(mut app: App, session: u64, machine: Vec<str>, called: str) -> u64 {
 fn App.open(mut app: App, machine: Vec<str>, folder: str, run: Option<str>) -> u64 {
     let at = app.add_tab(0u64, machine, if machine.len() > 0u64 { "shell" } else { folder_name(folder, app.home) })
     let (wire, grid) = (app.tabs[at].base, grid_of(app.whole))
-    app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid, passing: false })
+    app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid, passing: false, words: [] })
+    at
+}
+
+fn App.open_program(mut app: App, words: Vec<str>, folder: str) -> u64 {
+    let at = app.add_tab(0u64, [], last_part(words[0u64]))
+    app.todo.push(.Create { wire: app.tabs[at].base, machine: [], folder: folder.clone(), run: .None, grid: grid_of(app.whole), passing: false, words: words.clone() })
     at
 }
 
@@ -795,10 +801,6 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
             app.picker = .None
         }
         .Send | .Fetch => {
-            if std.os.target() is .Windows {
-                app.tell("leshy can't copy files between machines on Windows yet", now)
-                return true
-            }
             let (machine, folder) = app.far_side()
             if action == .Send {
                 app.todo.push(.LookIn { machine: "", folder: app.near_folder() })

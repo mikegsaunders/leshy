@@ -31,7 +31,7 @@ fn program(argv: Vec<str>) -> Option<str> {
     let first = argv[0u64].clone()
     while first.starts_with("-") { first = first[1u64..first.len()].clone() }
     let name = last_part(first)
-    if name == "leshy" && argv.len() > 1u64 && one_of(["send", "fetch"], argv[1u64]) { return .Some(argv[1u64].clone()) }
+    if (name == "leshy" || name == "leshy.exe") && argv.len() > 1u64 && one_of(["send", "fetch"], argv[1u64]) { return .Some(argv[1u64].clone()) }
     if !one_of(SHELLS, name) { return .Some(name) }
     if argv.len() < 2u64 || argv[1u64].starts_with("-") { return .None }
     .Some(last_part(argv[1u64]))

@@ -26,13 +26,43 @@ struct Haul {
     wait: bool = false,
 }
 
-fn split_place(word: str) -> (str, str) {
+fn has_drive(path: str) -> bool {
+    path.len() > 1u64 && path.byte(1u64) == ':' && ((path.byte(0u64) | 32u8) >= 'a' && (path.byte(0u64) | 32u8) <= 'z')
+}
+
+fn split_place(word: str, drives: bool) -> (str, str) {
+    if drives && has_drive(word) { return (word.clone(), "") }
     for i in 0..word.len() {
         if word.byte(i) == '/' { break }
         if word.byte(i) == ':' { return (word[0u64..i].clone(), word[i + 1u64..word.len()].clone()) }
     }
     (word.clone(), "")
 }
+
+fn whole_path(path: str, folder: str) -> str {
+    if !(std.os.target() is .Windows) { return if path.starts_with("/") { path.clone() } else { joined(folder, path) } }
+    let path = forward(path)
+    if path.starts_with("//") || (has_drive(path) && path.len() > 2u64 && path.byte(2u64) == '/') { path } else { joined(folder, path) }
+}
+
+fn is_root(folder: str) -> bool { folder == "/" || (folder.len() == 3u64 && has_drive(folder) && folder.ends_with("/")) }
+
+fn kept_name(name: str, on_windows: bool) -> str {
+    if !on_windows { return name.clone() }
+    let safe = ""
+    for letter in name.chars() {
+        let one = std.text.from_scalar(letter)
+        safe.push(if letter < 32u32 || "<>:\"/\\|?*".contains(one) { "_" } else { one })
+    }
+    let end = safe.len()
+    while end > 0u64 && (safe.byte(end - 1u64) == '.' || safe.byte(end - 1u64) == ' ') { end -= 1u64 }
+    if end < safe.len() { safe = "${safe[0u64..end]}_" }
+    let stem = std.text.upper(safe.split(".")[0u64].trim())
+    let numbered = stem.len() == 4u64 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.byte(3u64) >= '0' && stem.byte(3u64) <= '9'
+    if numbered || one_of(["CON", "PRN", "AUX", "NUL", "CONIN$$", "CONOUT$$"], stem) { "_${safe}" } else { safe }
+}
+
+fn same_place(a: str, b: str) -> bool { if std.os.target() is .Windows { lowercase(a) == lowercase(b) } else { a == b } }
 
 fn is_machine(name: str) -> bool {
     if name == "" || name.starts_with("-") || visible(name) != name { return false }
@@ -62,7 +92,7 @@ fn read_send(words: Vec<str>) -> Result<Haul, str> {
         .Err(why) => return .Err("${why}\n\n${HOW_TO_SEND}"),
     }
     if kept.len() < 2u64 { return .Err("which file, and which machine?\n\n${HOW_TO_SEND}") }
-    let (machine, folder) = split_place(kept[kept.len() - 1u64])
+    let (machine, folder) = split_place(kept[kept.len() - 1u64], false)
     if !is_machine(machine) { return .Err("${visible(machine)} is not a machine\n\n${HOW_TO_SEND}") }
     let paths: Vec<str> = []
     for i in 0..kept.len() - 1u64 { paths.push(kept[i].clone()) }
@@ -76,7 +106,7 @@ fn read_fetch(words: Vec<str>) -> Result<Haul, str> {
     }
     let found = Haul { wait }
     for i in 0..kept.len() {
-        let (machine, path) = split_place(kept[i])
+        let (machine, path) = split_place(kept[i], std.os.target() is .Windows)
         if path == "" {
             if i + 1u64 < kept.len() || i == 0u64 { return .Err("which file, on which machine?\n\n${HOW_TO_FETCH}") }
             found.folder = kept[i].clone()
@@ -93,7 +123,7 @@ fn read_fetch(words: Vec<str>) -> Result<Haul, str> {
 
 fn without_slash(path: str) -> str {
     let end = path.len()
-    while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+    while end > 1u64 && path.byte(end - 1u64) == '/' && !is_root(path[0u64..end].clone()) { end -= 1u64 }
     path[0u64..end].clone()
 }
 
@@ -159,7 +189,7 @@ fn may_land(kind: str, name: str, place: str) -> Result<bool, str> needs { std.s
 
 fn run_scp(watcher: std.sys.SignalWatcher, options: Vec<str>, places: Vec<str>) -> bool needs { std.sys.Process, std.sys.Signals } {
     let command = std.sys.command("scp")
-    for word in ["-r", "-s", "-S", "ssh"] { command.args.push(word.clone()) }
+    for word in ["-r", "-s", "-S", if std.os.target() is .Windows { "ssh.exe" } else { "ssh" }] { command.args.push(word.clone()) }
     for word in options { command.args.push(word.clone()) }
     command.args.push("--")
     for word in places { command.args.push(word.clone()) }
@@ -182,10 +212,10 @@ fn run_scp(watcher: std.sys.SignalWatcher, options: Vec<str>, places: Vec<str>) 
 fn send_there(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Signals } {
     let (names, from): (Vec<str>, Vec<str>) = ([], [])
     for path in haul.paths {
-        let whole = without_slash(if path.starts_with("/") { path.clone() } else { joined(here(), path) })
+        let whole = without_slash(whole_path(path, here()))
         let there = try { std.sys.Fs.exists(whole)? } catch { _ => false }
         let name = last_part(whole)
-        if !there || name == "" || name == "." || name == ".." { return .Err("could not find ${visible(path)}") }
+        if !there || is_root(whole) || name == "" || name == "." || name == ".." { return .Err("could not find ${visible(path)}") }
         for other in names { if other == name { return .Err("two of those are called ${visible(name)}") } }
         names.push(name.clone())
         from.push(whole)
@@ -223,17 +253,20 @@ fn kind_here(path: str) -> str needs { std.sys.Fs } {
 }
 
 fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
-    let folder = if haul.folder == "" { here() } else if haul.folder.starts_with("/") { haul.folder.clone() } else { joined(here(), haul.folder) }
+    let folder = if haul.folder == "" { here() } else { whole_path(haul.folder, here()) }
     if (try { std.sys.Fs.stat(folder)?.kind != .Dir } catch { _ => true }) { return .Err("there is no folder ${visible(folder)}") }
     let (names, places): (Vec<str>, Vec<str>) = ([], [])
+    let renamed: Vec<(str, str)> = []
     for path in haul.paths {
-        let name = last_part(without_slash(path))
-        if safe_name(name) != name || visible(name) != name || name == "~" { return .Err("${visible(path)} is not a name to keep a file under") }
-        for other in names { if other == name { return .Err("two of those are called ${name}") } }
+        let called = last_part(without_slash(path))
+        let name = kept_name(called, std.os.target() is .Windows)
+        if called == "" || called == "." || called == ".." || called == "~" || visible(called) != called { return .Err("${visible(path)} is not a name to keep a file under") }
+        for other in names { if same_place(other, name) { return .Err("two of those are called ${name}") } }
         match may_land(kind_here(joined(folder, name)), name, "in ${folder}") {
             .Ok(yes) => if yes {
-                names.push(name)
-                places.push("${haul.machine}:${taken_literally(without_slash(path))}")
+                names.push(name.clone())
+                let source = "${haul.machine}:${taken_literally(without_slash(path))}"
+                if name == called { places.push(source) } else { renamed.push((source, name)) }
             },
             .Err(why) => return .Err(why.clone()),
         }
@@ -241,8 +274,12 @@ fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result
     if names.len() == 0u64 { return .Ok("nothing fetched") }
     let landing = joined(folder, ".leshy-fetch-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
     try { std.sys.Fs.create_dir_mode(landing, 0o700u32)? } catch { _ => return .Err("could not write in ${folder}") }
-    places.push("${landing}/")
-    let worked = run_scp(watcher, sharing_one_way(shared), places)
+    let worked = true
+    if places.len() > 0u64 {
+        places.push("${landing}/")
+        worked = run_scp(watcher, sharing_one_way(shared), places)
+    }
+    for (source, name) in renamed { worked = worked && run_scp(watcher, sharing_one_way(shared), [source.clone(), joined(landing, name)]) }
     let missed = ""
     if worked {
         for name in names {
@@ -270,7 +307,7 @@ fn haul(words: Vec<str>, sending: bool, shared: str) -> u8 needs { Windows, std.
         .Err(why) => return complain(why),
     }
     let done = try {
-        let watcher = std.sys.Signals.open([.Int, .Hup, .Term])?
+        let watcher = std.sys.Signals.open(if std.os.target() is .Windows { [.Int, .Hup] } else { [.Int, .Hup, .Term] })?
         let done = if sending { send_there(watcher, asked, shared) } else { fetch_here(watcher, asked, shared) }
         watcher.close()?
         done
@@ -288,6 +325,18 @@ fn haul(words: Vec<str>, sending: bool, shared: str) -> u8 needs { Windows, std.
         let _ = try { std.sys.Stdio.read_in_max(mut typed, 256u64)? } catch { _ => 0u64 }
     }
     code
+}
+
+fn haul_line(machine: str, path: str, folder: str, landing: str, sending: bool) -> Vec<str> {
+    let words: Vec<str> = [if sending { "send" } else { "fetch" }, "--wait", "--"]
+    for word in if sending { [path.clone(), "${machine}:${folder}"] } else { ["${machine}:${path}", landing.clone()] } { words.push(word.clone()) }
+    words
+}
+
+fn is_errand(launch: Launch) -> bool {
+    if launch.run is .Some(_) { return true }
+    let words = launch.shell
+    words.len() > 2u64 && one_of(["send", "fetch"], words[1u64]) && words[2u64] == "--wait"
 }
 
 fn asks_what_is_in(folder: str) -> str {
@@ -343,7 +392,7 @@ fn open_folder(machine: str, folder: str, names: Vec<str>, hint: str, since: u64
             entries.push(entry(name, "", .Take { machine: machine.clone(), path }))
         }
     }
-    if folder != "/" {
+    if !is_root(folder) {
         entries.push(entry("all of ${last_part(folder)}", "this whole folder", .Take { machine: machine.clone(), path: folder.clone() }))
         let end = folder.len() - last_part(folder).len()
         entries.push(entry("..", "up a folder", .LookIn { machine: machine.clone(), folder: without_slash(folder[0u64..end].clone()) }))
@@ -377,6 +426,14 @@ test "what to fetch is read from the words" {
     assert read_fetch(["far:a", "near:b"]) is .Err(_)
     assert read_fetch(["far"]) is .Err(_)
     assert read_fetch(["--", "-oProxyCommand=x:a"]) is .Err(_)
+}
+
+test "Windows paths and names it refuses are handled" {
+    assert split_place("C:/Users", true) == ("C:/Users", "") && split_place("far:C", true) == ("far", "C") && split_place("c:/x", false) == ("c", "/x")
+    assert is_root("C:/") && is_root("/") && !is_root("C:/a") && without_slash("C:/") == "C:/" && without_slash("C:/a/") == "C:/a"
+    assert kept_name("12:30?.log", true) == "12_30_.log" && kept_name("12:30?.log", false) == "12:30?.log"
+    assert kept_name("nul.txt", true) == "_nul.txt" && kept_name("com1", true) == "_com1" && kept_name("end. ", true) == "end_"
+    assert kept_name("..\\x", true) == ".._x" && kept_name("console", true) == "console"
 }
 
 test "names reach the other machine as they are" {

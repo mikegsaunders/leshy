@@ -229,10 +229,10 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 .Type { wire, bytes } => wires.send(wire, bytes.view_of()),
                 .Drop { wire } => wires.drop(wire),
                 .Follow { wire, machine, session } => wires.start(mut app, wire, machine, asks_to_follow(session), false, now),
-                .Create { wire, machine, folder, run, grid, passing } => {
+                .Create { wire, machine, folder, run, grid, passing, words } => {
                     let far = machine.len() > 0u64
                     let launch = Launch {
-                        shell: if far { [] } else { app.settings.shell.clone() },
+                        shell: if far { [] } else if words.len() > 0u64 { words } else { app.settings.shell.clone() },
                         scrollback: app.settings.scrollback,
                         cwd: if folder == "" && !far { app.home.clone() } else { folder },
                         env: if far { [] } else { environment() },
@@ -243,7 +243,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 .Reopen { wire, machine } => wires.start(mut app, wire, machine, "\"reopen\"", true, now),
                 .Read { wire, path, grid } => {
                     let reading = command_line([this_program(), "read", "--stay", path])
-                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true })
+                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true, words: [] })
                 }
                 .Show(path) => {
                     if std.os.target() is .Windows && !opens_safely(path) { app.tell("that kind of file could run, so open it yourself", now) } else { wires.show(mut app, path, "opened", now) }
@@ -266,7 +266,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     }
                     let folder = page_folder(wires.folder, wire)
                     let run = page_command(folder, url, app.metrics.scale_factor, kept)
-                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(run), grid, passing: true })
+                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(run), grid, passing: true, words: [] })
                 }
                 .Through { machine, url, there, page } => wires.open_through(mut app, machine, url, there, page, now),
                 .Fetch { tab, machine, path, document } => wires.fetch(mut app, tab, machine, path, document, now),
@@ -311,15 +311,10 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     app.palette = .Some(open_file_palette(move entries, hint, now))
                 }
                 .Haul { machine, path, folder, sending } => {
-                    let words: Vec<str> = [this_program(), if sending { "send" } else { "fetch" }, "--wait", "--"]
-                    if sending {
-                        words.push(path.clone())
-                        words.push("${machine}:${folder}")
-                    } else {
-                        words.push("${machine}:${path}")
-                        words.push(landing_folder(app))
-                    }
-                    let at = app.open([], app.near_folder(), .Some(command_line(words)))
+                    let words = haul_line(machine, path, folder, landing_folder(app), sending)
+                    let line: Vec<str> = [this_program()]
+                    for word in words { line.push(word.clone()) }
+                    let at = if std.os.target() is .Windows { app.open_program(line, app.near_folder()) } else { app.open([], app.near_folder(), .Some(command_line(line))) }
                     app.go_to(at, now)
                 }
                 .Remember => remember(app, choices),
@@ -779,6 +774,7 @@ fn on_windows(words: Vec<str>) -> u8 needs {
         "server" => serve(.None),
         "prepare" => prepare(rest),
         "beside" => beside(rest),
+        "send" | "fetch" => { provide { std.sys.Signals.Live } { haul(rest, words[0u64] == "send", "") } }
         "ls" => list_sessions(own),
         "stop" => stop_server(own),
         "ssh" => if ssh_alias(words) is .None { complain("which machine?") } else { run(true, ssh_again(words)) },
