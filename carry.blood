@@ -87,8 +87,13 @@ fn Server.can_move(server: Server, program: Program) -> bool {
 }
 
 fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs {
-    Kernel, std.os.Libc, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Env, std.sys.Poll, std.sys.ProcSys,
 } {
+    let finished: Vec<u64> = []
+    for held in server.sessions {
+        if held.prepared != 0u64 && held.told_parent && server.watchers(held.id) == 0u64 { finished.push(held.id) }
+    }
+    for id in finished { server.release(server.at(id)) }
     if !server.can_move(program) { return }
     let estate = server.packed(now)
     let memory = Kernel.memory(c"leshy", 0u32)

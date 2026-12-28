@@ -6,6 +6,9 @@ const REGULAR: u8 = ui.FACE_USER
 const BOLD: u8 = ui.FACE_USER + 1u8
 const WIDTH: f32 = 1200.0
 const HEIGHT: f32 = 760.0
+const WIDE: f32 = 0.85
+const TALL: f32 = 0.8
+const SMALLEST: f32 = 240.0
 const EVENTS: u64 = 64u64
 const COMPOSED: u64 = 4096u64
 const ARRIVING_NS: u64 = 300_000_000u64
@@ -499,6 +502,15 @@ fn run(afresh: bool) -> u8 needs {
     app.recent = chosen.recent.clone()
     app.width = WIDTH
     app.height = HEIGHT
+    if window.window_display() is .Some(screen) {
+        let across = std.f32.round(std.simd.f32x4.lane(screen.frame, 2u64) * WIDE)
+        let down = std.f32.round(std.simd.f32x4.lane(screen.frame, 3u64) * TALL)
+        if across >= SMALLEST && down >= SMALLEST {
+            window.set_logical_size(across.to_u32(), down.to_u32())
+            app.width = across
+            app.height = down
+        }
+    }
     if mistake != "" { app.tell(mistake, began) }
     first_tab(mut app, wires, afresh)
     app.look_here(began)
@@ -506,7 +518,7 @@ fn run(afresh: bool) -> u8 needs {
     carry_out(mut app, mut wires, mut window, choices, began)
     window.set_visible(true)
 
-    let scene = ui.Scene.open<u8>(512u64, WIDTH, HEIGHT)
+    let scene = ui.Scene.open<u8>(512u64, app.width, app.height)
     scene.prefer(.Instant)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
         EVENTS,

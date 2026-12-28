@@ -6,7 +6,7 @@ const HOW_TO_SHOW: str = "Shows a picture in the terminal: PNG, JPEG, GIF or Web
   leshy show shot.png --beside  show it in a pane beside this session,
                                 kept up to date when the file changes
 
-Making a picture smaller, or reading anything but PNG, needs ImageMagick."
+WebP needs ImageMagick to be installed. The others need nothing."
 const CHUNK: u64 = 3072u64
 const LARGEST_PICTURE: u64 = 20_971_520u64
 const MOST_PICTURES: u64 = 33_554_432u64
@@ -128,15 +128,33 @@ fn kind_of_picture(bytes: std.bytes.Bytes) -> str {
     ""
 }
 
-fn made_ready(path: str, kind: str, room: Room) -> Option<std.bytes.Bytes> needs { std.sys.Process } {
+fn from_webp(path: str, room: Room) -> Option<std.bytes.Bytes> needs { std.sys.Process } {
     let command = std.sys.command("magick")
-    let first = if kind == "gif" { "[0]" } else { "" }
-    for word in ["${kind}:${path}${first}", "-auto-orient", "-resize", "${room.width}x${room.height}>", "png:-"] { command.args.push(word.clone()) }
+    for word in ["webp:${path}", "-resize", "${room.width}x${room.height}>", "png:-"] { command.args.push(word.clone()) }
     try {
         let output = std.sys.run_bytes(command, LARGEST_PICTURE)?
         if output.truncated || output.stdout.len() == 0u64 { return .None }
         .Some(std.bytes.Bytes.from_vec(output.stdout.clone()))
     } catch { _ => .None }
+}
+
+fn made_to_fit(kind: str, bytes: std.bytes.Bytes, room: Room) -> Option<std.bytes.Bytes> {
+    let read = match kind {
+        "png" => read_png(bytes.view_of()),
+        "jpeg" => read_jpeg(bytes.view_of()),
+        _ => read_gif(bytes.view_of()),
+    }
+    let .Some(pixels) = move read else { return .None }
+    let (width, height) = (pixels.width, pixels.height)
+    if width * room.height > height * room.width {
+        height = height * std.num.min(room.width, width) / width
+        width = std.num.min(room.width, width)
+    } else {
+        width = width * std.num.min(room.height, height) / height
+        height = std.num.min(room.height, height)
+    }
+    if width == pixels.width && height == pixels.height { return .Some(as_png(pixels)) }
+    .Some(as_png(shrunk(pixels, std.num.max(width, 1u64), std.num.max(height, 1u64))))
 }
 
 fn picture_codes(path: str, room: Room, still: bool) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
@@ -152,14 +170,11 @@ fn picture_codes(path: str, room: Room, still: bool) -> Result<str, str> needs {
     let control = "a=T,f=100"
     if still { control.push(",C=1") }
     if !fits {
-        if made_ready(path, kind, room) is .Some(smaller) {
-            bytes = smaller.clone()
-        } else if size is .Some((width, height)) {
-            let wide = width.to_u64() * room.height > height.to_u64() * room.width
-            control.push(if wide { ",c=${room.cols}" } else { ",r=${room.rows}" })
-        } else {
-            return .Err("showing this picture needs ImageMagick, and it did not work here")
+        let made = if kind == "webp" { from_webp(path, room) } else { made_to_fit(kind, bytes, room) }
+        let .Some(ready) = move made else {
+            return .Err(if kind == "webp" { "showing WebP needs ImageMagick, and it did not work here" } else { "${path} is not a picture I can read" })
         }
+        bytes = move ready
     }
     if bytes.len() > LARGEST_PICTURE { return .Err("${path} is too big to show") }
     let codes = ""

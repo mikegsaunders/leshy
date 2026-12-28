@@ -17,6 +17,7 @@ keep details there, not here.
   shell, on one thread, and outlives the window. The window only ever talks to a server, here or through
   `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
   settings in `~/.config/leshy/init.lua` (keep `docs/using.md` up to date). Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
+- `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).

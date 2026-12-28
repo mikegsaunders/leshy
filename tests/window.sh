@@ -12,6 +12,7 @@ if [ $# = 0 ]; then
   exit $failed
 fi
 name=$1
+case $name in slow | wayland) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
 
 if [ -z "${PLACE:-}" ]; then
   rm -rf "target/window/$name${TRY:-}"
@@ -31,8 +32,8 @@ if [ -z "${PLACE:-}" ]; then
   }
   trap tidy EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
-    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" \
-    timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \
+    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" ACROSS="${ACROSS:-}" DOWN="${DOWN:-}" \
+    timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width "${ACROSS:-1412}" --height "${DOWN:-950}" \
     --exit-with-session "bash $PWD/tests/window.sh $name" > "target/window/$name${TRY:-}/log" 2>&1 < /dev/null
   grep -E '^(ok|not ok)' "target/window/$name${TRY:-}/log" | sed "s/^/$name: /"
   [ -f "$place/passed" ]
@@ -44,7 +45,7 @@ leshy=${LESHY:-$PWD/target/leshy}
 here=$PWD/tests
 cd "$PLACE/home" || exit 1
 exec 7> "$PLACE/display"
-Xwayland -displayfd 7 -geometry 1412x950 -noreset 2> "$pictures/xwayland.log" &
+Xwayland -displayfd 7 -geometry "${ACROSS:-1412}x${DOWN:-950}" -noreset 2> "$pictures/xwayland.log" &
 screen=$!
 for _ in $(seq 100); do [ -s "$PLACE/display" ] && break; sleep 0.05; done
 DISPLAY=:$(tr -d '\n' < "$PLACE/display")

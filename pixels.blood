@@ -1,0 +1,777 @@
+namespace leshy
+
+const MOST_PIXELS: u64 = 50_000_000u64
+const BASIS: [f32; 32] = [
+    0.35355339, 0.35355339, 0.35355339, 0.35355339, 0.49039264, 0.41573481, 0.27778512, 0.09754516,
+    0.46193977, 0.19134172, -0.19134172, -0.46193977, 0.41573481, -0.09754516, -0.49039264, -0.27778512,
+    0.35355339, -0.35355339, -0.35355339, 0.35355339, 0.27778512, -0.49039264, 0.09754516, 0.41573481,
+    0.19134172, -0.46193977, 0.46193977, -0.19134172, 0.09754516, -0.27778512, 0.41573481, -0.49039264,
+]
+const ZIGZAG: [u8; 64] = [
+    0u8, 1u8, 8u8, 16u8, 9u8, 2u8, 3u8, 10u8, 17u8, 24u8, 32u8, 25u8, 18u8, 11u8, 4u8, 5u8,
+    12u8, 19u8, 26u8, 33u8, 40u8, 48u8, 41u8, 34u8, 27u8, 20u8, 13u8, 6u8, 7u8, 14u8, 21u8, 28u8,
+    35u8, 42u8, 49u8, 56u8, 57u8, 50u8, 43u8, 36u8, 29u8, 22u8, 15u8, 23u8, 30u8, 37u8, 44u8, 51u8,
+    58u8, 59u8, 52u8, 45u8, 38u8, 31u8, 39u8, 46u8, 53u8, 60u8, 61u8, 54u8, 47u8, 55u8, 62u8, 63u8,
+]
+
+struct Pixels {
+    width: u64,
+    height: u64,
+    rgba: Vec<u8>,
+}
+
+struct Component {
+    id: u8,
+    across: u64,
+    down: u64,
+    quant: u64,
+    wide: u64,
+    high: u64,
+    cols: u64,
+    rows: u64,
+    dc: u64,
+    ac: u64,
+    before: i32,
+    values: Vec<i16>,
+}
+
+struct Scan {
+    at: u64,
+    held: u32,
+    count: u32,
+    first: u64,
+    last: u64,
+    high: u32,
+    low: u32,
+    blank: u32,
+}
+
+struct Jpeg {
+    width: u64,
+    height: u64,
+    progressive: bool,
+    parts: Vec<Component>,
+    quants: Vec<Vec<u16>>,
+    codes: Vec<Vec<u16>>,
+    restart: u64,
+    turned: u64,
+    colours: u8,
+}
+
+fn blank_pixels(width: u64, height: u64) -> Pixels {
+    Pixels { width, height, rgba: Vec.filled<u8>(width * height * 4u64, 0u8) }
+}
+
+fn number_at(data: [u8], at: u64) -> u64 {
+    if at + 1u64 >= data.len { 0u64 } else { data[at].to_u64() * 256u64 + data[at + 1u64].to_u64() }
+}
+
+fn byte_at(data: [u8], at: u64) -> u8 { if at < data.len { data[at] } else { 0u8 } }
+
+fn code_table(data: [u8], at: u64) -> Vec<u16> {
+    let table = Vec.filled<u16>(65_536u64, 0u16)
+    let (code, symbol) = (0u64, at + 16u64)
+    for length in 1u64..17u64 {
+        let span = 1u64 << (16u64 - length)
+        for _ in 0..byte_at(data, at + length - 1u64).to_u64() {
+            let entry = (length.to_u16() << 8u16) | byte_at(data, symbol).to_u16()
+            for i in code..std.num.min(code + span, 65_536u64) { table[i] = entry }
+            code += span
+            symbol += 1u64
+        }
+    }
+    table
+}
+
+fn Scan.fill(mut scan: Scan, data: [u8]) {
+    while scan.count <= 16u32 {
+        let next = 0u32
+        if scan.at < data.len {
+            next = data[scan.at].to_u32()
+            if next != 255u32 {
+                scan.at += 1u64
+            } else if byte_at(data, scan.at + 1u64) == 0u8 {
+                scan.at += 2u64
+            } else {
+                next = 0u32
+            }
+        }
+        scan.held = scan.held | (next << (24u32 - scan.count))
+        scan.count += 8u32
+    }
+}
+
+fn Scan.drop(mut scan: Scan, count: u32) {
+    scan.held = if count >= 32u32 { 0u32 } else { scan.held << count }
+    scan.count -= count
+}
+
+fn Scan.bits(mut scan: Scan, data: [u8], count: u32) -> u32 {
+    if count == 0u32 { return 0u32 }
+    scan.fill(data)
+    let value = scan.held >> (32u32 - count)
+    scan.drop(count)
+    value
+}
+
+fn Scan.symbol(mut scan: Scan, data: [u8], codes: Vec<u16>) -> u32 {
+    scan.fill(data)
+    let entry = codes[(scan.held >> 16u32).to_u64()].to_u32()
+    scan.drop(std.num.max(entry >> 8u32, 1u32))
+    entry & 255u32
+}
+
+fn Scan.signed(mut scan: Scan, data: [u8], count: u32) -> i32 {
+    if count == 0u32 { return 0i32 }
+    let count = std.num.min(count, 16u32)
+    let value = scan.bits(data, count).to_i32()
+    if value < (1i32 << (count - 1u32).to_i32()) { value - (1i32 << count.to_i32()) + 1i32 } else { value }
+}
+
+fn small(value: i32) -> i16 { std.num.clamp(value, -32_768i32, 32_767i32).to_i16() }
+
+fn Scan.refine(mut scan: Scan, data: [u8], mut values: Vec<i16>, at: u64) {
+    if scan.bits(data, 1u32) == 0u32 { return }
+    let (value, step) = (values[at].to_i32(), 1i32 << scan.low.to_i32())
+    if value % (step * 2i32) != 0i32 { return }
+    values[at] = small(if value > 0i32 { value + step } else { value - step })
+}
+
+fn Scan.block(mut scan: Scan, data: [u8], jpeg: Jpeg, mut part: Component, base: u64) {
+    let k = scan.first
+    let scale = scan.low.to_i32()
+    if k == 0u64 {
+        if scan.high == 0u32 {
+            let length = scan.symbol(data, jpeg.codes[part.dc])
+            part.before = small(part.before + scan.signed(data, length)).to_i32()
+            part.values[base] = small(part.before * (1i32 << scale))
+        } else if scan.bits(data, 1u32) == 1u32 {
+            part.values[base] = small(part.values[base].to_i32() | (1i32 << scale))
+        }
+        k = 1u64
+    }
+    if k > scan.last { return }
+    if scan.high == 0u32 {
+        if scan.blank > 0u32 {
+            scan.blank -= 1u32
+            return
+        }
+        while k <= scan.last {
+            let symbol = scan.symbol(data, jpeg.codes[4u64 + part.ac])
+            let (run, length) = (symbol >> 4u32, symbol & 15u32)
+            if length == 0u32 {
+                if run == 15u32 { k += 16u64; continue }
+                if jpeg.progressive && run > 0u32 { scan.blank = (1u32 << run) + scan.bits(data, run) - 1u32 }
+                return
+            }
+            k += run.to_u64()
+            let value = scan.signed(data, length)
+            if k > 63u64 { return }
+            part.values[base + ZIGZAG[k].to_u64()] = small(value * (1i32 << scale))
+            k += 1u64
+        }
+        return
+    }
+    if scan.blank == 0u32 {
+        while k <= scan.last {
+            let symbol = scan.symbol(data, jpeg.codes[4u64 + part.ac])
+            let (run, length) = (symbol >> 4u32, symbol & 15u32)
+            let fresh = 0i32
+            if length == 0u32 {
+                if run < 15u32 {
+                    scan.blank = (1u32 << run) + scan.bits(data, run)
+                    break
+                }
+            } else {
+                fresh = if scan.bits(data, 1u32) == 1u32 { 1i32 << scale } else { -(1i32 << scale) }
+            }
+            while k <= scan.last {
+                let at = base + ZIGZAG[k].to_u64()
+                k += 1u64
+                if part.values[at] != 0i16 {
+                    scan.refine(data, mut part.values, at)
+                } else if run == 0u32 {
+                    if fresh != 0i32 { part.values[at] = small(fresh) }
+                    break
+                } else {
+                    run -= 1u32
+                }
+            }
+        }
+    }
+    if scan.blank > 0u32 {
+        while k <= scan.last {
+            let at = base + ZIGZAG[k].to_u64()
+            if part.values[at] != 0i16 { scan.refine(data, mut part.values, at) }
+            k += 1u64
+        }
+        scan.blank -= 1u32
+    }
+}
+
+fn Jpeg.read_scan(mut jpeg: Jpeg, data: [u8], at: u64, length: u64) -> Option<u64> {
+    let count = byte_at(data, at).to_u64()
+    if count == 0u64 || count > jpeg.parts.len() { return .None }
+    let chosen: Vec<u64> = []
+    for i in 0..count {
+        let id = byte_at(data, at + 1u64 + i * 2u64)
+        let tables = byte_at(data, at + 2u64 + i * 2u64).to_u64()
+        for p in 0..jpeg.parts.len() {
+            if jpeg.parts[p].id != id || chosen.contains(p) { continue }
+            jpeg.parts[p].dc = (tables >> 4u64) & 3u64
+            jpeg.parts[p].ac = tables & 3u64
+            jpeg.parts[p].before = 0i32
+            chosen.push(p)
+            break
+        }
+    }
+    if chosen.len() != count { return .None }
+    let rest = at + 1u64 + count * 2u64
+    let scan = Scan {
+        at: at + length, held: 0u32, count: 0u32, blank: 0u32,
+        first: if jpeg.progressive { std.num.min(byte_at(data, rest).to_u64(), 63u64) } else { 0u64 },
+        last: if jpeg.progressive { std.num.min(byte_at(data, rest + 1u64).to_u64(), 63u64) } else { 63u64 },
+        high: if jpeg.progressive { (byte_at(data, rest + 2u64) >> 4u8).to_u32() } else { 0u32 },
+        low: if jpeg.progressive { std.num.min((byte_at(data, rest + 2u64) & 15u8).to_u32(), 13u32) } else { 0u32 },
+    }
+    if jpeg.progressive && scan.first == 0u64 { scan.last = 0u64 }
+    let single = count == 1u64
+    let lead = chosen[0u64]
+    let (across, down) = if single {
+        (jpeg.parts[lead].cols, jpeg.parts[lead].rows)
+    } else {
+        (jpeg.parts[lead].wide / jpeg.parts[lead].across, jpeg.parts[lead].high / jpeg.parts[lead].down)
+    }
+    let parts = std.mem.replace(mut jpeg.parts, Vec.new<Component>())
+    let left = jpeg.restart
+    for unit in 0..across * down {
+        if jpeg.restart > 0u64 && left == 0u64 {
+            scan.held = 0u32
+            scan.count = 0u32
+            scan.blank = 0u32
+            while scan.at + 1u64 < data.len && !(data[scan.at] == 255u8 && data[scan.at + 1u64] >= 0xd0u8 && data[scan.at + 1u64] <= 0xd9u8) { scan.at += 1u64 }
+            if byte_at(data, scan.at + 1u64) != 0xd9u8 { scan.at += 2u64 }
+            for p in chosen { parts[p].before = 0i32 }
+            left = jpeg.restart
+        }
+        left = less(left, 1u64)
+        let (x, y) = (unit % across, unit / across)
+        if single {
+            scan.block(data, jpeg, mut parts[lead], (y * parts[lead].wide + x) * 64u64)
+            continue
+        }
+        for p in chosen {
+            let (h, v, wide) = (parts[p].across, parts[p].down, parts[p].wide)
+            for down in 0..v {
+                for right in 0..h { scan.block(data, jpeg, mut parts[p], ((y * v + down) * wide + x * h + right) * 64u64) }
+            }
+        }
+    }
+    jpeg.parts = move parts
+    .Some(scan.at)
+}
+
+fn Jpeg.begin(mut jpeg: Jpeg, data: [u8], at: u64) -> bool {
+    jpeg.height = number_at(data, at + 1u64)
+    jpeg.width = number_at(data, at + 3u64)
+    let count = byte_at(data, at + 5u64).to_u64()
+    if byte_at(data, at) != 8u8 || jpeg.parts.len() > 0u64 || (count != 1u64 && count != 3u64 && count != 4u64) { return false }
+    if jpeg.width == 0u64 || jpeg.height == 0u64 || jpeg.width * jpeg.height > MOST_PIXELS { return false }
+    let (widest, tallest) = (1u64, 1u64)
+    for i in 0..count {
+        let from = at + 6u64 + i * 3u64
+        let shape = byte_at(data, from + 1u64).to_u64()
+        let (across, down) = (shape >> 4u64, shape & 15u64)
+        if across == 0u64 || down == 0u64 || across > 4u64 || down > 4u64 { return false }
+        if count == 1u64 {
+            across = 1u64
+            down = 1u64
+        }
+        widest = std.num.max(widest, across)
+        tallest = std.num.max(tallest, down)
+        jpeg.parts.push(Component {
+            id: byte_at(data, from), across, down, quant: byte_at(data, from + 2u64).to_u64() & 3u64, wide: 0u64, high: 0u64,
+            cols: 0u64, rows: 0u64, dc: 0u64, ac: 0u64, before: 0i32, values: [],
+        })
+    }
+    let units = ((jpeg.width + 8u64 * widest - 1u64) / (8u64 * widest), (jpeg.height + 8u64 * tallest - 1u64) / (8u64 * tallest))
+    for i in 0..jpeg.parts.len() {
+        let (across, down) = (jpeg.parts[i].across, jpeg.parts[i].down)
+        jpeg.parts[i].wide = units.0 * across
+        jpeg.parts[i].high = units.1 * down
+        jpeg.parts[i].cols = ((jpeg.width * across + widest - 1u64) / widest + 7u64) / 8u64
+        jpeg.parts[i].rows = ((jpeg.height * down + tallest - 1u64) / tallest + 7u64) / 8u64
+        jpeg.parts[i].values = Vec.filled<i16>(units.0 * across * units.1 * down * 64u64, 0i16)
+    }
+    true
+}
+
+fn turned_in(data: [u8], at: u64, length: u64) -> u64 {
+    if length < 16u64 || number_at(data, at) != 0x4578u64 || number_at(data, at + 2u64) != 0x6966u64 { return 1u64 }
+    let start = at + 6u64
+    let small_first = byte_at(data, start) == 'I'
+    let read = 0u64
+    let entries_at = start + (if small_first { byte_at(data, start + 4u64).to_u64() + byte_at(data, start + 5u64).to_u64() * 256u64 } else { number_at(data, start + 6u64) })
+    let count = if small_first { byte_at(data, entries_at).to_u64() } else { byte_at(data, entries_at + 1u64).to_u64() }
+    while read < count {
+        let entry = entries_at + 2u64 + read * 12u64
+        read += 1u64
+        if entry + 12u64 > at + length { break }
+        let tag = if small_first { byte_at(data, entry).to_u64() + byte_at(data, entry + 1u64).to_u64() * 256u64 } else { number_at(data, entry) }
+        if tag != 0x112u64 { continue }
+        let way = byte_at(data, entry + (if small_first { 8u64 } else { 9u64 })).to_u64()
+        return if way >= 1u64 && way <= 8u64 { way } else { 1u64 }
+    }
+    1u64
+}
+
+fn plane_of(part: Component, quant: Vec<u16>) -> Vec<u8> {
+    let stride = part.wide * 8u64
+    let plane = Vec.filled<u8>(stride * part.high * 8u64, 0u8)
+    let half: [f32; 64] = [0.0; 64]
+    for block in 0..part.wide * part.high {
+        let base = block * 64u64
+        let origin = (block / part.wide) * 8u64 * stride + (block % part.wide) * 8u64
+        let flat = true
+        for i in 1u64..64u64 { if part.values[base + i] != 0i16 { flat = false; break } }
+        if flat {
+            let shade = shade_of(part.values[base].to_f32() * quant[0u64].to_f32() / 8.0)
+            for y in 0..8u64 { for x in 0..8u64 { plane[origin + y * stride + x] = shade } }
+            continue
+        }
+        for row in 0..8u64 {
+            for x in 0..4u64 {
+                let (even, odd): (f32, f32) = (0.0, 0.0)
+                for pair in 0..4u64 {
+                    let at = row * 8u64 + pair * 2u64
+                    even += part.values[base + at].to_f32() * quant[at].to_f32() * BASIS[pair * 8u64 + x]
+                    odd += part.values[base + at + 1u64].to_f32() * quant[at + 1u64].to_f32() * BASIS[pair * 8u64 + 4u64 + x]
+                }
+                half[row * 8u64 + x] = even + odd
+                half[row * 8u64 + 7u64 - x] = even - odd
+            }
+        }
+        for x in 0..8u64 {
+            for y in 0..4u64 {
+                let (even, odd): (f32, f32) = (0.0, 0.0)
+                for pair in 0..4u64 {
+                    even += half[pair * 16u64 + x] * BASIS[pair * 8u64 + y]
+                    odd += half[pair * 16u64 + 8u64 + x] * BASIS[pair * 8u64 + 4u64 + y]
+                }
+                plane[origin + y * stride + x] = shade_of(even + odd)
+                plane[origin + (7u64 - y) * stride + x] = shade_of(even - odd)
+            }
+        }
+    }
+    plane
+}
+
+fn shade_of(value: f32) -> u8 { std.num.clamp(value + 128.5, 0.0, 255.0).to_u8() }
+
+fn mixed(value: i32) -> u8 { std.num.clamp(value >> 16i32, 0i32, 255i32).to_u8() }
+
+fn Jpeg.finish(jpeg: Jpeg) -> Option<Pixels> {
+    if jpeg.parts.len() == 0u64 { return .None }
+    let planes: Vec<Vec<u8>> = []
+    let (widest, tallest) = (1u64, 1u64)
+    for part in jpeg.parts {
+        if jpeg.quants[part.quant].len() < 64u64 { return .None }
+        planes.push(plane_of(part, jpeg.quants[part.quant]))
+        widest = std.num.max(widest, part.across)
+        tallest = std.num.max(tallest, part.down)
+    }
+    let out = blank_pixels(jpeg.width, jpeg.height)
+    let count = planes.len()
+    let named = count == 3u64 && jpeg.parts[0u64].id == 'R' && jpeg.parts[1u64].id == 'G' && jpeg.parts[2u64].id == 'B'
+    let mixes = if count == 4u64 { jpeg.colours == 2u8 } else { count == 3u64 && !named && jpeg.colours != 0u8 }
+    let shades: [i32; 4] = [0i32; 4]
+    for y in 0..jpeg.height {
+        for x in 0..jpeg.width {
+            for i in 0..count {
+                let across = x * jpeg.parts[i].across / widest
+                let down = y * jpeg.parts[i].down / tallest
+                shades[i] = planes[i][down * jpeg.parts[i].wide * 8u64 + across].to_i32()
+            }
+            let (red, green, blue) = (shades[0u64], shades[1u64], shades[2u64])
+            if count == 1u64 {
+                green = red
+                blue = red
+            }
+            if mixes {
+                let (light, cb, cr) = (red * 65_536i32 + 32_768i32, green - 128i32, blue - 128i32)
+                red = mixed(light + 91_881i32 * cr).to_i32()
+                green = mixed(light - 22_554i32 * cb - 46_802i32 * cr).to_i32()
+                blue = mixed(light + 116_130i32 * cb).to_i32()
+            }
+            if count == 4u64 {
+                let black = shades[3u64]
+                if mixes {
+                    red = 255i32 - red
+                    green = 255i32 - green
+                    blue = 255i32 - blue
+                }
+                red = red * black / 255i32
+                green = green * black / 255i32
+                blue = blue * black / 255i32
+            }
+            let at = (y * jpeg.width + x) * 4u64
+            out.rgba[at] = red.to_u8()
+            out.rgba[at + 1u64] = green.to_u8()
+            out.rgba[at + 2u64] = blue.to_u8()
+            out.rgba[at + 3u64] = 255u8
+        }
+    }
+    .Some(turned(move out, jpeg.turned))
+}
+
+fn turned(move from: Pixels, way: u64) -> Pixels {
+    if way < 2u64 || way > 8u64 { return from }
+    let on_side = way > 4u64
+    let (w, h) = (from.width, from.height)
+    let out = if on_side { blank_pixels(h, w) } else { blank_pixels(w, h) }
+    for y in 0..h {
+        for x in 0..w {
+            let (right, bottom) = (w - 1u64 - x, h - 1u64 - y)
+            let (to_x, to_y) = match way {
+                2u64 => (right, y),
+                3u64 => (right, bottom),
+                4u64 => (x, bottom),
+                5u64 => (y, x),
+                6u64 => (bottom, x),
+                7u64 => (bottom, right),
+                _ => (y, right),
+            }
+            let (a, b) = ((y * w + x) * 4u64, (to_y * out.width + to_x) * 4u64)
+            for i in 0..4u64 { out.rgba[b + i] = from.rgba[a + i] }
+        }
+    }
+    out
+}
+
+fn read_jpeg(data: [u8]) -> Option<Pixels> {
+    let jpeg = Jpeg {
+        width: 0u64, height: 0u64, progressive: false, parts: [], quants: [[], [], [], []],
+        codes: [], restart: 0u64, turned: 1u64, colours: 1u8,
+    }
+    for _ in 0..8u64 { jpeg.codes.push(Vec.filled<u16>(65_536u64, 0u16)) }
+    let at = 2u64
+    let seen = false
+    while at + 3u64 < data.len {
+        if data[at] != 255u8 || data[at + 1u64] == 255u8 || data[at + 1u64] == 0u8 { at += 1u64; continue }
+        let kind = data[at + 1u64]
+        if kind == 0xd9u8 { break }
+        if kind >= 0xd0u8 && kind <= 0xd8u8 { at += 2u64; continue }
+        let length = number_at(data, at + 2u64)
+        if length < 2u64 || at + 2u64 + length > data.len { break }
+        let (body, size) = (at + 4u64, length - 2u64)
+        at += 2u64 + length
+        match kind {
+            0xc0u8 | 0xc1u8 | 0xc2u8 => {
+                jpeg.progressive = kind == 0xc2u8
+                if !jpeg.begin(data, body) { return .None }
+            }
+            0xc4u8 => {
+                let from = body
+                while from + 17u64 <= body + size {
+                    let which = data[from].to_u64()
+                    let total = 0u64
+                    for i in 1u64..17u64 { total += data[from + i].to_u64() }
+                    jpeg.codes[((which >> 4u64) & 1u64) * 4u64 + (which & 3u64)] = code_table(data, from + 1u64)
+                    from += 17u64 + total
+                }
+            }
+            0xdbu8 => {
+                let from = body
+                while from < body + size {
+                    let (wide, which) = (data[from] > 15u8, data[from].to_u64() & 3u64)
+                    let table = Vec.filled<u16>(64u64, 0u16)
+                    for i in 0..64u64 {
+                        table[ZIGZAG[i].to_u64()] = if wide { number_at(data, from + 1u64 + i * 2u64).to_u16() } else { byte_at(data, from + 1u64 + i).to_u16() }
+                    }
+                    jpeg.quants[which] = move table
+                    from += if wide { 129u64 } else { 65u64 }
+                }
+            }
+            0xddu8 => { jpeg.restart = number_at(data, body) }
+            0xe1u8 => { if jpeg.turned == 1u64 { jpeg.turned = turned_in(data, body, size) } }
+            0xeeu8 => { if size >= 12u64 && data[body] == 'A' && data[body + 1u64] == 'd' { jpeg.colours = data[body + 11u64] } }
+            0xdau8 => {
+                let .Some(end) = jpeg.read_scan(data, body, size) else { return .None }
+                seen = true
+                at = end
+            }
+            0xc3u8 | 0xc5u8 | 0xc6u8 | 0xc7u8 | 0xc9u8 | 0xcau8 | 0xcbu8 | 0xcdu8 | 0xceu8 | 0xcfu8 => return .None,
+            _ => {}
+        }
+    }
+    if seen { jpeg.finish() } else { .None }
+}
+
+fn little(data: [u8], at: u64) -> u64 { byte_at(data, at).to_u64() + byte_at(data, at + 1u64).to_u64() * 256u64 }
+
+fn read_gif(data: [u8]) -> Option<Pixels> {
+    let (width, height) = (little(data, 6u64), little(data, 8u64))
+    if width == 0u64 || height == 0u64 || width * height > MOST_PIXELS { return .None }
+    let out = blank_pixels(width, height)
+    let flags = byte_at(data, 10u64).to_u64()
+    let (colours, clear) = (13u64, 256u64)
+    let at = 13u64 + (if flags >= 128u64 { 3u64 << ((flags & 7u64) + 1u64) } else { 0u64 })
+    while at < data.len {
+        let kind = data[at]
+        if kind == '!' {
+            if byte_at(data, at + 1u64) == 0xf9u8 && byte_at(data, at + 3u64) & 1u8 == 1u8 { clear = byte_at(data, at + 6u64).to_u64() }
+            at += 2u64
+            while byte_at(data, at) != 0u8 { at += byte_at(data, at).to_u64() + 1u64 }
+            at += 1u64
+            continue
+        }
+        if kind != ',' { return .None }
+        let (left, top, wide, high) = (little(data, at + 1u64), little(data, at + 3u64), little(data, at + 5u64), little(data, at + 7u64))
+        let own = byte_at(data, at + 9u64).to_u64()
+        at += 10u64
+        if own >= 128u64 {
+            colours = at
+            at += 3u64 << ((own & 7u64) + 1u64)
+        }
+        let packed: Vec<u8> = []
+        let start = byte_at(data, at).to_u64()
+        at += 1u64
+        while byte_at(data, at) != 0u8 {
+            let length = byte_at(data, at).to_u64()
+            for i in at + 1u64..std.num.min(at + 1u64 + length, data.len) { packed.push(data[i]) }
+            at += length + 1u64
+        }
+        if start > 11u64 || wide == 0u64 || wide * high > MOST_PIXELS { return .None }
+        let dots = unpacked(packed, start, wide * high)
+        let rows: Vec<u64> = []
+        if own & 64u64 == 0u64 {
+            for y in 0..high { rows.push(y) }
+        } else {
+            for (from, step) in [(0u64, 8u64), (4u64, 8u64), (2u64, 4u64), (1u64, 2u64)] {
+                let y = from
+                while y < high { rows.push(y); y += step }
+            }
+        }
+        for i in 0..dots.len() {
+            let (x, y) = (left + i % wide, top + rows[i / wide])
+            let dot = dots[i].to_u64()
+            if x >= width || y >= height || dot == clear { continue }
+            let to = (y * width + x) * 4u64
+            for c in 0..3u64 { out.rgba[to + c] = byte_at(data, colours + dot * 3u64 + c) }
+            out.rgba[to + 3u64] = 255u8
+        }
+        return .Some(move out)
+    }
+    .None
+}
+
+fn unpacked(packed: Vec<u8>, start: u64, most: u64) -> Vec<u8> {
+    let dots: Vec<u8> = []
+    let (earlier, last, held) = (Vec.filled<u16>(4096u64, 0u16), Vec.filled<u8>(4096u64, 0u8), Vec.filled<u8>(4097u64, 0u8))
+    let reset = 1u64 << start
+    let (next, size, before, first) = (reset + 2u64, start + 1u64, NOTHING, 0u8)
+    let (bits, count) = (0u64, 0u64)
+    for i in 0..std.num.min(reset, 256u64) { last[i] = i.to_u8() }
+    for byte in packed {
+        bits = bits | (byte.to_u64() << count)
+        count += 8u64
+        while count >= size {
+            let code = bits & ((1u64 << size) - 1u64)
+            bits = bits >> size
+            count -= size
+            if code == reset {
+                next = reset + 2u64
+                size = start + 1u64
+                before = NOTHING
+                continue
+            }
+            if code == reset + 1u64 || dots.len() >= most || code > next || (before == NOTHING && code >= reset) { return dots }
+            let (at, depth) = (code, 0u64)
+            if code >= next {
+                held[0u64] = first
+                depth = 1u64
+                at = before
+            }
+            while at >= reset && depth < 4096u64 {
+                held[depth] = last[at]
+                depth += 1u64
+                at = earlier[at].to_u64()
+            }
+            first = last[at]
+            held[depth] = first
+            for i in 0..depth + 1u64 { if dots.len() < most { dots.push(held[depth - i]) } }
+            if before != NOTHING && next < 4096u64 {
+                earlier[next] = before.to_u16()
+                last[next] = first
+                next += 1u64
+                if next == (1u64 << size) && size < 12u64 { size += 1u64 }
+            }
+            before = code
+        }
+    }
+    dots
+}
+
+fn read_png(data: [u8]) -> Option<Pixels> {
+    let term = vt.Terminal.new(2u64, 2u64)
+    let codes = ""
+    push_picture(mut codes, "a=t,i=1,f=100", data)
+    term.feed_str(codes)
+    let .Some((width, height, rgba)) = ui.terminal.decode_kitty_frame_rgba(term, 1u32, 1u32) else { return .None }
+    .Some(Pixels { width: width.to_u64(), height: height.to_u64(), rgba: rgba.clone() })
+}
+
+fn shrunk(from: Pixels, width: u64, height: u64) -> Pixels {
+    let out = blank_pixels(width, height)
+    let sums = Vec.filled<u64>(width * 4u64, 0u64)
+    let (row, room) = (0u64, from.height)
+    for y in 0..from.height {
+        let left = height
+        while left > 0u64 {
+            let deep = std.num.min(left, room)
+            let (x, wide) = (0u64, from.width)
+            for along in 0..from.width {
+                let at = (y * from.width + along) * 4u64
+                let solid = from.rgba[at + 3u64].to_u64()
+                let part = width
+                while part > 0u64 {
+                    let take = std.num.min(part, wide)
+                    let weight = take * deep * solid
+                    for c in 0..3u64 { sums[x * 4u64 + c] += from.rgba[at + c].to_u64() * weight }
+                    sums[x * 4u64 + 3u64] += weight
+                    part -= take
+                    wide -= take
+                    if wide == 0u64 {
+                        x += 1u64
+                        wide = from.width
+                    }
+                }
+            }
+            left -= deep
+            room -= deep
+            if room == 0u64 {
+                for x in 0..width {
+                    let solid = sums[x * 4u64 + 3u64]
+                    let to = (row * width + x) * 4u64
+                    if solid > 0u64 {
+                        for c in 0..3u64 { out.rgba[to + c] = ((sums[x * 4u64 + c] + solid / 2u64) / solid).to_u8() }
+                    }
+                    let whole = from.width * from.height
+                    out.rgba[to + 3u64] = ((solid + whole / 2u64) / whole).to_u8()
+                }
+                for i in 0..sums.len() { sums[i] = 0u64 }
+                row += 1u64
+                room = from.height
+            }
+        }
+    }
+    out
+}
+
+fn checksum(bytes: [u8]) -> u32 {
+    let table: Vec<u32> = []
+    for i in 0u32..256u32 {
+        let value = i
+        for _ in 0..8u64 { value = if value & 1u32 == 1u32 { (value >> 1u32) ^ 0xedb88320u32 } else { value >> 1u32 } }
+        table.push(value)
+    }
+    let sum = 0xffffffffu32
+    for i in 0..bytes.len { sum = table[((sum ^ bytes[i].to_u32()) & 255u32).to_u64()] ^ (sum >> 8u32) }
+    sum ^ 0xffffffffu32
+}
+
+fn push_chunk(mut out: std.bytes.Bytes, name: str, body: [u8]) {
+    out.push_u32_be(body.len.to_u32())
+    let at = out.len()
+    out.push_str(name)
+    out.push_bytes(body)
+    let sum = checksum(out.view_range(at, out.len()))
+    out.push_u32_be(sum)
+}
+
+fn as_png(pixels: Pixels) -> std.bytes.Bytes {
+    let stride = pixels.width * 4u64
+    let lines = Vec.with_capacity<u8>((stride + 1u64) * pixels.height)
+    for y in 0..pixels.height {
+        lines.push(1u8)
+        for x in 0..stride {
+            let at = y * stride + x
+            let before = if x < 4u64 { 0u8 } else { pixels.rgba[at - 4u64] }
+            lines.push(pixels.rgba[at].wrapping_sub(before))
+        }
+    }
+    let packed = std.compress.deflate.deflate_zlib_level(lines.view_of(), 1u8)
+    let out = std.bytes.Bytes.with_capacity(packed.len() + 100u64)
+    for byte in [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 13u8, 10u8, 26u8, 10u8] { out.push_byte(byte) }
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(pixels.width.to_u32())
+    head.push_u32_be(pixels.height.to_u32())
+    for byte in [8u8, 6u8, 0u8, 0u8, 0u8] { head.push_byte(byte) }
+    push_chunk(mut out, "IHDR", head.view_of())
+    push_chunk(mut out, "IDAT", packed.view_of())
+    push_chunk(mut out, "IEND", std.bytes.Bytes.new().view_of())
+    out
+}
+
+fn striped(width: u64, height: u64) -> Pixels {
+    let pixels = blank_pixels(width, height)
+    for i in 0..width * height {
+        pixels.rgba[i * 4u64] = (i * 7u64 % 256u64).to_u8()
+        pixels.rgba[i * 4u64 + 1u64] = (i / width).to_u8()
+        pixels.rgba[i * 4u64 + 3u64] = 255u8
+    }
+    pixels
+}
+
+test "a picture is the same after being written as a png" {
+    let pixels = striped(31u64, 17u64)
+    let png = as_png(pixels)
+    assert read_png(png.view_of()) is .Some(again) && again.width == 31u64 && again.height == 17u64 && again.rgba == pixels.rgba
+    assert checksum(std.bytes.of_str("123456789").view_of()) == 0xcbf43926u32
+}
+
+test "shrinking averages, and what can't be seen adds no colour" {
+    let pixels = blank_pixels(2u64, 2u64)
+    pixels.rgba = [200u8, 0u8, 0u8, 255u8, 100u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8]
+    let one = shrunk(pixels, 1u64, 1u64)
+    assert one.rgba == [150u8, 0u8, 0u8, 128u8]
+    let same = shrunk(striped(9u64, 5u64), 9u64, 5u64)
+    assert same.rgba == striped(9u64, 5u64).rgba
+}
+
+test "a photo taken on its side is stood up" {
+    let up = turned(striped(3u64, 2u64), 6u64)
+    assert up.width == 2u64 && up.height == 3u64
+    assert up.rgba[0u64] == striped(3u64, 2u64).rgba[12u64]
+}
+
+const SMALL_JPEG: str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAMABQDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAYH/8QAGRAAAQUAAAAAAAAAAAAAAAAAAAITFVFh/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAYH/8QAFxEAAwEAAAAAAAAAAAAAAAAAAAQWYf/aAAwDAQACEQMRAD8AyaQ0SGkw8uw8uzRoBXCqt2NKeQ0Ew8uwIBXBbsaf/9k="
+const SMALL_PROGRESSIVE: str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wgARCAAMABQDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAUG/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/9oADAMBAAIQAxAAAAHJJrQ1qSaP/8QAFhABAQEAAAAAAAAAAAAAAAAAABET/9oACAEBAAEFAtGjRVV//8QAFhEAAwAAAAAAAAAAAAAAAAAAAAMV/9oACAEDAQE/AbLCyw//xAAWEQADAAAAAAAAAAAAAAAAAAAAAxX/2gAIAQIBAT8BhKISj//EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEABj8CX//EABYQAQEBAAAAAAAAAAAAAAAAAAAREP/aAAgBAQABPyHRSlP/2gAMAwEAAgADAAAAEMsv/8QAFREBAQAAAAAAAAAAAAAAAAAAAHH/2gAIAQMBAT8Quu//xAAVEQEBAAAAAAAAAAAAAAAAAAAAcf/aAAgBAgEBPxCCD//EABYQAQEBAAAAAAAAAAAAAAAAAABhcf/aAAgBAQABPxDTTS667//Z"
+const SMALL_GIF: str = "R0lGODlhFAAMAPIAAOgAF6IAXUYAuV0AonQAixcA6AAAAAAAACH5BAAAAAAALAAAAAAUAAwAQAMmCLrcLTDKOYO9OGfHOflgKIpFaZ4o2q2L5r5wPMx0bdsllO58nyYAOw=="
+
+fn from_base64(text: str) -> Vec<u8> {
+    try { std.enc.base64_decode_vec(std.bytes.of_str(text).view_of(), .Standard)? } catch { _ => [] }
+}
+
+fn red_to_blue(read: Option<Pixels>) -> bool {
+    let .Some(pixels) = read else { return false }
+    let end = 11u64 * 20u64 * 4u64
+    pixels.width == 20u64 && pixels.height == 12u64 && pixels.rgba[0u64] > 215u8 && pixels.rgba[2u64] < 40u8
+        && pixels.rgba[end] < 40u8 && pixels.rgba[end + 2u64] > 215u8
+}
+
+test "jpegs and gifs are read" {
+    assert red_to_blue(read_jpeg(from_base64(SMALL_JPEG).view_of()))
+    assert red_to_blue(read_jpeg(from_base64(SMALL_PROGRESSIVE).view_of()))
+    assert red_to_blue(read_gif(from_base64(SMALL_GIF).view_of()))
+}
+
+test "half a picture is no reason to stop" {
+    for text in [SMALL_JPEG, SMALL_PROGRESSIVE, SMALL_GIF] {
+        let bytes = from_base64(text)
+        for length in 0..bytes.len() {
+            let _ = read_jpeg(bytes[0u64..length])
+            let _ = read_gif(bytes[0u64..length])
+        }
+    }
+}

@@ -432,6 +432,10 @@ def a_new_version_takes_the_shells_over():
     window.type("Z=carried; echo before-$Z; seq 100\r")
     window.sees("before-carried")
     window.sees("100")
+    asked = asking(session, "prepare", "echo quick", "--why", "to see")
+    offer = window.until("ask")
+    window.tell({"run": {"ask": offer["id"], "size": SIZE}})
+    asked.wait(timeout=5)
     before = pid()
     other = f"{place}/leshy-next"
     subprocess.run(["cp", LESHY, other], check=True)
