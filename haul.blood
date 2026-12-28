@@ -187,9 +187,9 @@ fn may_land(kind: str, name: str, place: str) -> Result<bool, str> needs { std.s
     .Ok(agreed("${visible(name)} is already ${place}. Replace it?"))
 }
 
-fn run_scp(watcher: std.sys.SignalWatcher, options: Vec<str>, places: Vec<str>) -> bool needs { std.sys.Process, std.sys.Signals } {
+fn run_scp(watcher: std.sys.SignalWatcher, options: Vec<str>, places: Vec<str>) -> bool needs { std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs } {
     let command = std.sys.command("scp")
-    for word in ["-r", "-s", "-S", if std.os.target() is .Windows { "ssh.exe" } else { "ssh" }] { command.args.push(word.clone()) }
+    for word in ["-r", "-s", "-S", ssh_program()] { command.args.push(word.clone()) }
     for word in options { command.args.push(word.clone()) }
     command.args.push("--")
     for word in places { command.args.push(word.clone()) }
@@ -209,7 +209,7 @@ fn run_scp(watcher: std.sys.SignalWatcher, options: Vec<str>, places: Vec<str>) 
     } catch { _ => false }
 }
 
-fn send_there(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Signals } {
+fn send_there(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Env } {
     let (names, from): (Vec<str>, Vec<str>) = ([], [])
     for path in haul.paths {
         let whole = without_slash(whole_path(path, here()))
@@ -252,7 +252,7 @@ fn kind_here(path: str) -> str needs { std.sys.Fs } {
     try { if std.sys.Fs.lstat(path)?.kind == .Dir { "folder" } else { "file" } } catch { _ => "" }
 }
 
-fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result<str, str> needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Env } {
     let folder = if haul.folder == "" { here() } else { whole_path(haul.folder, here()) }
     if (try { std.sys.Fs.stat(folder)?.kind != .Dir } catch { _ => true }) { return .Err("there is no folder ${visible(folder)}") }
     let (names, places): (Vec<str>, Vec<str>) = ([], [])
@@ -296,7 +296,7 @@ fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result
     .Ok("fetched into ${folder}")
 }
 
-fn haul(words: Vec<str>, sending: bool, shared: str) -> u8 needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+fn haul(words: Vec<str>, sending: bool, shared: str) -> u8 needs { Windows, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Env } {
     if asks_for_help(words) {
         show(if sending { HOW_TO_SEND } else { HOW_TO_FETCH })
         return 0u8

@@ -28,11 +28,22 @@ fn computer_name() -> str needs { std.sys.Env, std.sys.Fs } {
 
 fn usual_shell(variables: Vec<(str, str)>) -> str needs { std.sys.Fs } {
     if !(std.os.target() is .Windows) { return value_in(variables, "SHELL") }
-    for folder in value_in(variables, "PATH").split(";") {
-        let path = "${forward(folder)}/pwsh.exe"
+    let newer = on_windows_path(value_in(variables, "PATH"), "pwsh.exe")
+    if newer != "" { newer } else { "powershell.exe" }
+}
+
+fn on_windows_path(folders: str, name: str) -> str needs { std.sys.Fs } {
+    for folder in folders.split(";") {
+        let path = "${forward(folder)}/${name}"
         if folder != "" && (try { std.sys.Fs.exists(path)? } catch { _ => false }) { return path }
     }
-    "powershell.exe"
+    ""
+}
+
+fn ssh_program() -> str needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Windows) { return "ssh" }
+    let found = on_windows_path(std.sys.Env.var("PATH") ?? "", "ssh.exe")
+    if found == "" { "ssh.exe" } else { found.replace("/", "\\") }
 }
 
 fn forward(path: str) -> str { path.replace("\\", "/") }

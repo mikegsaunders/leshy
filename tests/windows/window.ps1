@@ -112,7 +112,7 @@ Check 'a new tab opens in the folder of the last' { (Test-Path "$far/folder") -a
 Press 'exit~'
 Start-Sleep 2
 if ($ours) {
-    Remove-Item "$far/home/the plan.txt"
+    Remove-Item "$far/home/the plan.txt" -ErrorAction SilentlyContinue
     Press 'Set-Location $env:TEMP/leshy-far~'
     Start-Sleep 1
     Press '^ '
