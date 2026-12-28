@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
 val Background = Color(0xff0a1e24)
 val Foreground = Color(0xffecf0c1)
 val Dim = Color(0xff8ba3ad)
-val Alert = Color(0xffff5c63)
+val Alert = Color(0xffff8a3a)
 val Line = Color(0xff5f7a84)
 val Bright = Color.White
 val Claude = Color(0xffd97757)

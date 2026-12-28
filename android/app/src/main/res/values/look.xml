@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#0a1e24</color>
-    <color name="alert">#ff5c63</color>
+    <color name="alert">#ff8a3a</color>
     <style name="Window" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>

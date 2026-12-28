@@ -25,7 +25,7 @@ fn light_of(ink: u32) -> u32 {
         .Rgb { r, g, b } => (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32(),
         .Indexed(which) => {
             let hue = which % 8u8
-            if hue == 1u8 { 0xe5303fu32 } else if hue == 2u8 { 0x5cab96u32 } else if hue == 3u8 { 0xe3cd7bu32 } else { QUIET }
+            if hue == 1u8 { 0xe35b00u32 } else if hue == 2u8 { 0x5cab96u32 } else if hue == 3u8 { 0xe3cd7bu32 } else { QUIET }
         }
         .Default => QUIET,
     }

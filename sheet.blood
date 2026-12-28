@@ -4,7 +4,7 @@ const NO_COLOUR: u32 = 0xffffffffu32
 const INK: u32 = 0xecf0c1u32
 const PAPER: u32 = 0x0a1e24u32
 const QUIET: u32 = 0x8ba3adu32
-const ALERT: u32 = 0xff5c63u32
+const ALERT: u32 = 0xff8a3au32
 const ON_ALERT: u32 = 0x002831u32
 
 @derive(Copy, std.Eq)

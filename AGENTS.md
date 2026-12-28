@@ -5,7 +5,7 @@ A terminal written in Blood: a window, and a server that keeps the shells. How t
 Rules for changing it:
 
 - No code comments. Agents copy what they find, so one excusing a workaround spreads. Names and tests say what the code is for.
-- Red means something wants the person, so nothing else that stays on screen is red.
+- Orange means something wants the person, so nothing else that stays on screen is orange.
 - Programs may write the clipboard but never read it, since any machine reached by ssh could ask.
 - Another machine is never trusted. It can't choose a command, an ssh option, a file name or an address used
   on the computer with the window without the person agreeing to exactly that.
