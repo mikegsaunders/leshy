@@ -49,24 +49,28 @@ fn Letter.blank(letter: Letter) -> bool { letter.text == " " || letter.text == "
 
 fn Letter.one_of(letter: Letter, set: str) -> bool { !letter.blank() && set.contains(letter.text) }
 
+fn row_letters(snap: vt.Snapshot, y: u64) -> Vec<Letter> requires y < snap.rows.len() {
+    let row: Vec<Letter> = []
+    for x in 0..snap.size.cols { row.push(Letter { text: " ", ink: 0u32, x, y }) }
+    for run in snap.rows[y].runs {
+        let at = run.start_col
+        let ink = run.style.fg.raw()
+        for letter in run.text.chars() {
+            let width = ui.tokens.scalar_width(letter)
+            if width == 0u64 || at >= row.len() { continue }
+            row[at] = Letter { text: std.text.from_scalar(letter), ink, x: at, y }
+            if width == 2u64 && at + 1u64 < row.len() { row[at + 1u64] = Letter { text: "", ink, x: at + 1u64, y } }
+            at += width
+        }
+    }
+    row
+}
+
 fn letters_of(snap: vt.Snapshot) -> (Vec<Vec<Letter>>, Vec<bool>) {
     let rows: Vec<Vec<Letter>> = []
     let wrapped: Vec<bool> = []
     for y in 0..snap.rows.len() {
-        let row: Vec<Letter> = []
-        for x in 0..snap.size.cols { row.push(Letter { text: " ", ink: 0u32, x, y }) }
-        for run in snap.rows[y].runs {
-            let at = run.start_col
-            let ink = run.style.fg.raw()
-            for letter in run.text.chars() {
-                let width = ui.tokens.scalar_width(letter)
-                if width == 0u64 || at >= row.len() { continue }
-                row[at] = Letter { text: std.text.from_scalar(letter), ink, x: at, y }
-                if width == 2u64 && at + 1u64 < row.len() { row[at + 1u64] = Letter { text: "", ink, x: at + 1u64, y } }
-                at += width
-            }
-        }
-        rows.push(row)
+        rows.push(row_letters(snap, y))
         wrapped.push(snap.rows[y].wrapped)
     }
     (rows, wrapped)

@@ -24,12 +24,22 @@ run 'echo here > after'
 soon "the keyboard stays with the shell" says after here
 sleep 1.5
 shot page
+shape() { xdotool mousemove --window "$W" "$1" "$2"; sleep 0.5; python3 "$here/pointer.py"; }
+arrow=$(shape 900 400) hand=$(shape 725 116) typing=$(shape 860 38) shell=$(shape 200 300)
+echo "$arrow $hand $typing $shell"
+soon "the pointer becomes a hand over a link" test "$arrow" != "$hand"
+soon "and a text pointer over a field, as over the shell" eval '[ "$typing" = "$shell" ] && [ "$typing" != "$arrow" ] && [ "$typing" != "$hand" ]'
 xdotool key ctrl+alt+period
 sleep 0.3
 xdotool key Tab Tab Tab Return
 soon "the keyboard works the page once it has it" visited /next 1
 sleep 0.8
 shot next
+xdotool key ctrl+l
+sleep 0.5
+shot going
+xdotool key Escape
+sleep 0.3
 xdotool key ctrl+space
 sleep 0.4
 xdotool type "localhost:$port/typed"

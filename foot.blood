@@ -1,0 +1,122 @@
+namespace leshy
+
+const FOOT_LINES: u64 = 3u64
+const FOOT_TALL: u64 = 10u64
+const FOOT_INDENT: u64 = 2u64
+const FOOT_PROMPT: str = "Go to: "
+const FOOT_SHORTCUTS: str = "ctrl+l address · ctrl+r reload · alt+←/→ history"
+
+struct Foot {
+    title: str = "",
+    url: str = "",
+    own_line: str = "",
+    prompt: Option<str> = .None,
+    light: u32 = 0u32,
+}
+
+fn foot_rows(rows: u64) -> u64 ensures { foot => foot < rows || foot == 0u64 } {
+    if rows >= FOOT_TALL { FOOT_LINES } else if rows >= 4u64 { 1u64 } else { 0u64 }
+}
+
+fn page_grid(side: Area) -> Area { Area { rows: side.rows - foot_rows(side.rows) + 1u64, ..side } }
+
+fn light_of(ink: u32) -> u32 {
+    match vt.PackedColor.from_raw(ink).to_color() {
+        .Rgb { r, g, b } => (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32(),
+        .Indexed(which) => {
+            let hue = which % 8u8
+            if hue == 1u8 { 0xe5303fu32 } else if hue == 2u8 { 0x5cab96u32 } else if hue == 3u8 { 0xe3cd7bu32 } else { QUIET }
+        }
+        .Default => QUIET,
+    }
+}
+
+fn Foot.read(mut foot: Foot, row: Vec<Letter>) -> bool {
+    let line = ""
+    for letter in row { line.push(letter.text) }
+    foot.light = if row.len() > 0u64 && row[0u64].text == "●" { light_of(row[0u64].ink) } else { 0u32 }
+    let said = line.trim().clone()
+    if said.starts_with(FOOT_PROMPT) {
+        foot.prompt = .Some(said[FOOT_PROMPT.len()..said.len()].clone())
+        return false
+    }
+    foot.prompt = .None
+    if said == foot.own_line || said == "" { return false }
+    foot.own_line = said
+    true
+}
+
+fn fitted_lines(text: str, room: u64, most: u64, look: Look) -> Vec<(str, Look)> {
+    let lines = wrap(text, room)
+    let fitted: Vec<(str, Look)> = []
+    for i in 0..lines.len() {
+        if i >= most { break }
+        if i + 1u64 == most && lines.len() > most {
+            let rest = ""
+            for j in i..lines.len() { rest.push(lines[j]) }
+            fitted.push((cut_short(rest, room), look))
+        } else {
+            fitted.push((lines[i].trim().clone(), look))
+        }
+    }
+    fitted
+}
+
+fn Foot.lines(foot: Foot, cols: u64, rows: u64) -> Vec<(str, Look)> {
+    let room = std.num.max(less(cols, FOOT_INDENT), 1u64)
+    if foot.prompt is .Some(prompt) { return fitted_lines("go to ${prompt}", room, rows, plain(INK)) }
+    let title = visible(foot.title).trim().clone()
+    let place = if title == "" { visible(foot.url) } else { "${title} · ${visible(foot.url)}" }
+    if rows < 2u64 { return fitted_lines(place, room, rows, plain(QUIET)) }
+    let below = fitted_lines(FOOT_SHORTCUTS, room, rows - 1u64, plain(QUIET))
+    let lines = fitted_lines(place, room, rows - below.len(), plain(QUIET))
+    for line in below { lines.push(line.clone()) }
+    lines
+}
+
+fn Foot.draw(foot: Foot, mut sheet: Sheet, area: Area) {
+    if area.rows == 0u64 { return }
+    let end = area.x + area.cols
+    if foot.light != 0u32 { let _ = sheet.write(area.x, area.y, end, "●", plain(foot.light)) }
+    let lines = foot.lines(area.cols, area.rows)
+    for i in 0..lines.len() { let _ = sheet.write(area.x + FOOT_INDENT, area.y + i, end, lines[i].0, lines[i].1) }
+}
+
+fn a_foot() -> Foot { Foot { title: "Dev", url: "http://localhost:3000/" } }
+
+fn foot_text(foot: Foot, cols: u64, rows: u64) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in foot.lines(cols, rows) { all.push(line.0.clone()) }
+    all
+}
+
+fn a_row(text: str) -> Vec<Letter> {
+    let row: Vec<Letter> = []
+    for letter in text.chars() { row.push(Letter { text: std.text.from_scalar(letter), ink: vt.PackedColor.indexed(2u8).raw(), x: row.len(), y: 0u64 }) }
+    row
+}
+
+test "everything under a page shows when there is room" {
+    assert foot_text(a_foot(), 60u64, 3u64) == ["Dev · http://localhost:3000/", FOOT_SHORTCUTS]
+    assert foot_text(a_foot(), 34u64, 3u64).len() == 3u64
+}
+
+test "typing an address takes over, and a new page is noticed once" {
+    let foot = a_foot()
+    assert !foot.read(a_row(" Go to: http://a b"))
+    assert foot_text(foot, 40u64, 3u64) == ["go to http://a b"]
+    assert foot.read(a_row("● Next — http://a")) && !foot.read(a_row("● Next — http://a"))
+    assert foot.light == 0x5cab96u32 && foot.prompt is .None
+}
+
+test "text under a page never overflows" (seed: u64) {
+    let dice = Dice { at: seed }
+    let foot = a_foot()
+    for _ in 0..dice.pick(60u64) { foot.url.push(["long/", "é", "漢", " ", "a"][dice.pick(5u64)]) }
+    let (cols, rows) = (1u64 + dice.pick(60u64), 1u64 + dice.pick(40u64))
+    let side = Area { x: 0u64, y: 0u64, cols, rows }
+    assert page_grid(side).rows > 1u64 || rows == 1u64
+    let lines = foot_text(foot, cols, foot_rows(rows))
+    assert lines.len() <= foot_rows(rows)
+    for line in lines { assert width_of(line) <= std.num.max(less(cols, FOOT_INDENT), 2u64) }
+}

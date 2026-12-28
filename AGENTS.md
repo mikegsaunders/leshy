@@ -30,7 +30,9 @@ keep details there, not here.
   with the window. One from another machine is asked about first and kept to its site by Ladybird's own blocker
   (`kept_to`). What an agent asks of a page goes server, window, then a short-lived `leshy look` (`hands.blood`), which
   reaches Ladybird's DevTools on 127.0.0.1 through a small `bash` process, as leshy has no network. Clicks and typing are
-  sent as the terminal would send them. The scripts run in the page are in `scripts.blood`.
+  sent as the terminal would send them. Ladybird takes one connection at a time, so the page's own helper
+  (`leshy follow`, for the pointer's shape and where the page has got to) steps aside while an agent looks.
+  Ladybird's own bottom line is hidden: `foot.blood` writes three lines in its place. The scripts run in the page are in `scripts.blood`.
 - `leshy phone` (`phone.blood`) is for a phone app over ssh, in lines of JSON the felicitty app also reads: add
   fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
   Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so

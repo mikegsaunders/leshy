@@ -43,6 +43,7 @@ struct Beside {
     page: str = "",
     kept: bool = false,
     drawn: u64 = 0u64,
+    foot: Foot = Foot {},
 }
 
 struct Visit {
@@ -106,6 +107,7 @@ enum Todo {
     Show(str),
     Through { machine: Vec<str>, url: str, there: u64, page: u64 },
     Look { wire: u64, ask: u64, pane: u64, drawn: u64, agreed: str, words: Vec<str> },
+    Trail { wire: u64, asks: str },
     Page { wire: u64, url: str, kept: bool, grid: vt.GridSize },
     Fetch { tab: u64, machine: Vec<str>, path: str, document: bool },
     Find { tab: u64, path: str, document: bool },
@@ -145,6 +147,8 @@ struct App {
     focused: bool,
     typed: u64,
     arrived: u64,
+    glide: Glide,
+    page_shape: str,
     pressed: Option<Address>,
     hovered: Option<Hovered>,
     box_closed: u64,
@@ -210,7 +214,7 @@ fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, 
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
         note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true,
-        typed: 0u64, arrived: 0u64, pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
+        typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
     }
 }
 
@@ -455,8 +459,11 @@ fn App.arrange(mut app: App, now: u64) {
         split.draw(mut sheet, whole.x, whole.y, side.command, side.code, side.focused)
         app.want_size(tab.base, base, now)
         if side.wire != 0u64 {
-            app.want_size(side.wire, area, now)
-            app.places.push(Placed { wire: side.wire, area, dim: covered })
+            let foot = if side.page == "" { 0u64 } else { foot_rows(area.rows) }
+            let shown = Area { rows: area.rows - foot, ..area }
+            app.want_size(side.wire, if side.page == "" { area } else { page_grid(area) }, now)
+            if foot > 0u64 { side.foot.draw(mut sheet, Area { y: area.y + shown.rows, rows: foot, ..area }) }
+            app.places.push(Placed { wire: side.wire, area: shown, dim: covered })
         }
     } else {
         app.want_size(tab.base, base, now)
@@ -1151,6 +1158,38 @@ fn forget<T>(mut items: Vec<T>, at: u64) {
     try { let _ = items.remove(at)? } catch { _ => {} }
 }
 
+fn App.read_foot(mut app: App, wire: u64) {
+    let (t, at) = (app.tab_with(wire), app.screen_at(wire))
+    if t == NOTHING || at == NOTHING { return }
+    let .Some(side) = app.tabs[t].side else { return }
+    if side.wire != wire || side.page == "" || side.code is .Some(_) { return }
+    let rows = app.screens[at].pane.snap.rows.len()
+    if rows == 0u64 { return }
+    let foot = side.foot.clone()
+    let moved = foot.read(row_letters(app.screens[at].pane.snap, rows - 1u64))
+    if moved { app.todo.push(.Trail { wire, asks: "where" }) }
+    if !moved && foot.light == side.foot.light && foot.prompt == side.foot.prompt { return }
+    app.tabs[t].side = .Some(Beside { foot, ..side.clone() })
+    app.changed = true
+}
+
+fn App.take_trail(mut app: App, wire: u64, said: Followed) {
+    if said.shape is .Some(shape) {
+        app.page_shape = shape.clone()
+        return
+    }
+    let t = app.tab_with(wire)
+    if t == NOTHING { return }
+    let .Some(side) = app.tabs[t].side else { return }
+    if side.wire != wire || side.page == "" { return }
+    let foot = Foot { url: said.url.clone(), title: said.title.clone(), ..side.foot.clone() }
+    if app.tabs[t].machine.len() == 0u64 && is_web(said.url) && said.url != side.foot.url {
+        app.todo.push(.Say { wire: app.tabs[t].base, text: "{\"keep\":${std.json.encode(said.url)}}" })
+    }
+    app.tabs[t].side = .Some(Beside { foot, ..side.clone() })
+    app.changed = true
+}
+
 fn App.link_under(app: App, wire: u64, x: u64, y: u64, ctrl: bool) -> Option<Address> {
     let at = app.screen_at(wire)
     if at == NOTHING || app.is_page(wire) { return .None }
@@ -1209,11 +1248,11 @@ fn App.visit_from(mut app: App, tab: u64, url: str, beside: bool, now: u64) {
 }
 
 fn App.show_page(mut app: App, tab: u64, url: str, kept: bool, now: u64) {
-    app.put_beside(tab, Beside { session: 0u64, wire: 0u64, command: page_title(url), code: .None, focused: false, page: url.clone(), kept }, now)
+    app.put_beside(tab, Beside { session: 0u64, wire: 0u64, command: page_title(url), code: .None, focused: false, page: url.clone(), kept, foot: Foot { url: url.clone() } }, now)
     for each in app.tabs {
         if each.id != tab { continue }
         if each.machine.len() == 0u64 { app.todo.push(.Say { wire: each.base, text: "{\"keep\":${std.json.encode(url)}}" }) }
-        if each.side is .Some(side) { app.todo.push(.Page { wire: side.wire, url: url.clone(), kept, grid: grid_of(split(app.whole.cols, app.whole.rows).side) }) }
+        if each.side is .Some(side) { app.todo.push(.Page { wire: side.wire, url: url.clone(), kept, grid: grid_of(page_grid(split(app.whole.cols, app.whole.rows).side)) }) }
     }
 }
 

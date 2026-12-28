@@ -12,7 +12,16 @@ struct Wire {
     machine: Vec<str>,
 }
 
+struct Trail {
+    wire: u64,
+    child: std.sys.IoChild,
+    heard: std.bytes.Bytes,
+    asking: bool,
+    next: str,
+}
+
 struct Wires {
+    trails: Vec<Trail>,
     links: Vec<Wire>,
     jobs: Vec<Job>,
     shared: Vec<Shared>,
@@ -27,7 +36,80 @@ fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.L
     reach_own(wires.path)
 }
 
+fn Wires.end_trail(mut wires: Wires, id: u64) needs { std.sys.Process } {
+    for i in 0..wires.trails.len() {
+        if wires.trails[i].wire != id { continue }
+        let removed: Option<Trail> = try { .Some(wires.trails.remove(i)?) } catch { _ => .None }
+        if move removed is .Some(trail) {
+            let Trail { child, .. } = move trail
+            child.abort()
+        }
+        return
+    }
+}
+
+fn Trail.ask(mut trail: Trail, asks: str) {
+    let at = asks != "where"
+    if at && trail.asking {
+        trail.next = asks.clone()
+        return
+    }
+    if at { trail.asking = true }
+    let _ = try { trail.child.write_all(std.bytes.of_str("${asks}\n").view_of())? } catch { _ => {} }
+}
+
+fn Wires.follow_page(mut wires: Wires, id: u64, asks: str) needs { std.sys.Process, std.sys.Fs } {
+    for i in 0..wires.trails.len() {
+        if wires.trails[i].wire != id { continue }
+        wires.trails[i].ask(asks)
+        return
+    }
+    let command = std.sys.command(this_program())
+    for word in ["follow", page_folder(wires.folder, id)] { command.args.push(word.clone()) }
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        let trail = Trail { wire: id, child: move child, heard: std.bytes.Bytes.new(), asking: false, next: "" }
+        trail.ask(asks)
+        wires.trails.push(move trail)
+    } catch { _ => {} }
+}
+
+fn Wires.read_trails(mut wires: Wires, mut app: App) needs { std.sys.Process } {
+    let gone: Vec<u64> = []
+    for i in 0..wires.trails.len() {
+        let length = try { wires.trails[i].child.read_stdout_within(mut wires.trails[i].heard, 0u64)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { continue }
+                0u64
+            }
+        }
+        if length == 0u64 {
+            gone.push(wires.trails[i].wire)
+            continue
+        }
+        let text = wires.trails[i].heard.view_of().to_vec()
+        let from = 0u64
+        for at in 0..text.len() {
+            if text[at] != '\n' { continue }
+            let said = try { std.json.decode_bytes<Followed>(text[from..at])? } catch { _ => Followed { shape: .Some("default") } }
+            from = at + 1u64
+            app.take_trail(wires.trails[i].wire, said)
+            if said.shape is .Some(_) {
+                wires.trails[i].asking = false
+                if wires.trails[i].next != "" {
+                    let next = wires.trails[i].next.clone()
+                    wires.trails[i].next = ""
+                    wires.trails[i].ask(next)
+                }
+            }
+        }
+        drop_front(mut wires.trails[i].heard, from)
+    }
+    for id in gone { wires.end_trail(id) }
+}
+
 fn Wires.drop(mut wires: Wires, id: u64) needs { std.os.Libc, std.sys.Process } {
+    wires.end_trail(id)
     for i in 0..wires.links.len() {
         if wires.links[i].id != id { continue }
         let removed: Option<Wire> = try { .Some(wires.links.remove(i)?) } catch { _ => .None }
@@ -139,7 +221,11 @@ fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Ker
 }
 
 fn Wires.leave(move wires: Wires) needs { std.os.Libc, std.sys.Process } {
-    let Wires { links, jobs, .. } = move wires
+    let Wires { links, jobs, trails, .. } = move wires
+    for one in move trails {
+        let Trail { child, .. } = move one
+        child.abort()
+    }
     for one in move jobs {
         let Job { child, .. } = move one
         child.abort()

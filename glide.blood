@@ -1,0 +1,96 @@
+namespace leshy
+
+const LIFTED_NS: u64 = 45_000_000u64
+const GLIDE_STEP_NS: u64 = 15_000_000u64
+const REMEMBERED_NS: u64 = 100_000_000u64
+const SLOWING: f32 = 0.35
+const SLOWEST_THROW: f32 = 12.0
+const STILL: f32 = 2.0
+const FASTEST: f32 = 250.0
+
+struct Glide {
+    wire: u64,
+    felt: Vec<(u64, f32)>,
+    speed: f32,
+    last: u64,
+}
+
+fn new_glide() -> Glide { Glide { wire: 0u64, felt: [], speed: 0.0, last: 0u64 } }
+
+fn Glide.stop(mut glide: Glide) {
+    glide.felt.clear()
+    glide.speed = 0.0
+}
+
+fn Glide.touch(mut glide: Glide, wire: u64, lines: f32, now: u64) {
+    glide.speed = 0.0
+    if glide.wire != wire { glide.felt.clear() }
+    glide.wire = wire
+    while glide.felt.len() > 0u64 && elapsed(glide.felt[0u64].0, now) >= REMEMBERED_NS { forget(mut glide.felt, 0u64) }
+    glide.felt.push((now, lines))
+    glide.last = now
+}
+
+fn Glide.throw(mut glide: Glide, now: u64) {
+    let felt = std.mem.replace(mut glide.felt, Vec.new<(u64, f32)>())
+    glide.last = now
+    if felt.len() < 3u64 { return }
+    let time = elapsed(felt[0u64].0, felt[felt.len() - 1u64].0).to_f32() / 1_000_000_000.0
+    if time <= 0.0 { return }
+    let lines: f32 = 0.0
+    for i in 1u64..felt.len() { lines += felt[i].1 }
+    let speed = std.num.clamp(lines / time, 0.0 - FASTEST, FASTEST)
+    if speed >= SLOWEST_THROW || speed <= 0.0 - SLOWEST_THROW { glide.speed = speed }
+}
+
+fn Glide.step(mut glide: Glide, now: u64) -> f32 {
+    if glide.felt.len() > 0u64 {
+        if elapsed(glide.last, now) >= LIFTED_NS { glide.throw(now) }
+        return 0.0
+    }
+    if glide.speed == 0.0 || elapsed(glide.last, now) < GLIDE_STEP_NS { return 0.0 }
+    let time = elapsed(glide.last, now).to_f32() / 1_000_000_000.0
+    glide.last = now
+    let left = 1.0 / (1.0 + time / SLOWING + time * time / (2.0 * SLOWING * SLOWING))
+    let lines = glide.speed * SLOWING * (1.0 - left)
+    glide.speed *= left
+    if glide.speed < STILL && glide.speed > 0.0 - STILL { glide.speed = 0.0 }
+    lines
+}
+
+fn swiped(lines: Vec<f32>) -> Glide {
+    let glide = new_glide()
+    for i in 0..lines.len() { glide.touch(1u64, lines[i], 1_000_000_000u64 + i * 10_000_000u64) }
+    glide
+}
+
+fn carried_on(mut glide: Glide) -> (f32, u64) {
+    let (total, steps): (f32, u64) = (0.0, 0u64)
+    let now = 1_100_000_000u64
+    let _ = glide.step(now)
+    while glide.speed != 0.0 && steps < 1000u64 {
+        now += 16_000_000u64
+        total += glide.step(now)
+        steps += 1u64
+    }
+    (total, steps)
+}
+
+test "a quick swipe carries on and comes to rest" {
+    let glide = swiped([-0.4, -0.6, -0.6, -0.6])
+    let (total, steps) = carried_on(mut glide)
+    assert total < -15.0 && total > -22.0
+    assert steps > 40u64 && steps < 100u64
+}
+
+test "a slow or single movement just stops, and so does touching again" {
+    let slow = swiped([0.05, 0.05, 0.05, 0.05])
+    assert carried_on(mut slow) == (0.0, 0u64)
+    let single = swiped([0.7])
+    assert carried_on(mut single) == (0.0, 0u64)
+    let again = swiped([0.6, 0.6, 0.6])
+    let _ = again.step(1_100_000_000u64)
+    assert again.speed != 0.0
+    again.touch(1u64, 0.1, 1_110_000_000u64)
+    assert again.speed == 0.0
+}

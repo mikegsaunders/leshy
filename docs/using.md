@@ -22,10 +22,11 @@
 - `leshy prepare "COMMAND" --why "REASON"` puts a command in front of you to run or dismiss.
 - `leshy beside "COMMAND"` runs one in a pane beside the session.
 - `leshy show shot.png` shows a picture, or `--beside` keeps it in the pane.
-- `leshy browse 3000` shows a web page beside the session, drawn by Ladybird. You can also type an address
+- `leshy browse 3000` shows a web page beside the session, drawn by Ladybird, which has to be installed on the
+  computer with the window, even when the session is on another machine. You can also type an address
   in the palette. Ctrl+Alt+. moves to it, then Ctrl+L goes to an address, Ctrl+R reloads and Alt+Left goes back.
   Agents can read, click and type in it. A page asked for from another machine needs your yes, and is kept to
-  its own site.
+  its own site. It comes back where you left it when the window is opened again.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
 

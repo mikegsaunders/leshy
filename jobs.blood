@@ -6,7 +6,7 @@ enum Errand {
     Fetch { tab: u64, place: str, name: str, document: bool },
     Forward { url: str, machine: Vec<str>, there: u64, here: u64, page: u64, tried: bool },
     Show { said: str },
-    Look { wire: u64, ask: u64, acts: bool },
+    Look { wire: u64, pane: u64, ask: u64, acts: bool },
 }
 
 struct Job {
@@ -57,6 +57,11 @@ fn Wires.show(mut wires: Wires, mut app: App, path: str, said: str, now: u64) ne
     wires.begin(mut app, command, .Show { said: said.clone() }, now)
 }
 
+fn Wires.is_looking(wires: Wires, id: u64) -> bool {
+    for job in wires.jobs { if job.errand is .Look { pane, .. } && pane == id { return true } }
+    false
+}
+
 fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
     let at = 0u64
     while at < wires.jobs.len() {
@@ -88,10 +93,15 @@ fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.P
 
 fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs } {
     match move errand {
-        .Look { wire, ask, acts } => {
+        .Look { wire, pane, ask, acts } => {
             let seen = try { std.json.decode_bytes<Seen>(out.view_of())? } catch { _ => Seen { problem: "the page did not answer" } }
             if acts && seen.problem == "" { app.tell(seen.text.split("\n")[0u64], now) }
-            wires.say(wire, seen_as_text(ask, seen))
+            if seen.url == "" {
+                app.todo.push(.Trail { wire: pane, asks: "where" })
+            } else {
+                app.take_trail(pane, Followed { url: seen.url.clone(), title: seen.title.clone() })
+            }
+            wires.say(wire, seen_as_text(ask, Seen { url: "", title: "", ..seen }))
         }
         .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
         .Fetch { tab, place, name, document } => {

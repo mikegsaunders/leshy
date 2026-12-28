@@ -37,8 +37,8 @@ kill "$window"
 sleep 1
 open
 run "leshy browse --read > back 2>&1"
-soon "the page comes back with the window" has back 'nothing sent'
-shot back
+soon "the page comes back where it was" has back 'The next page'
+shot back; cp back "$pictures/back.txt"
 run "leshy browse --close > closed 2>&1; leshy browse --read > after 2>&1"
 soon "the agent closes it" has closed closed
 soon "and it is gone" has after 'no page is open'

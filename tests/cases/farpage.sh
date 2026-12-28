@@ -47,6 +47,7 @@ soon "nothing private is asked for" test ! -e "$PLACE/port.private"
 run "leshy browse --read > read 2>&1; leshy browse --shot --wide > wide 2>&1"
 soon "the agent there reads it" has read 'The page itself'
 soon "but can't load it wide" has wide 'only works on the computer'
+cp "$far/read" "$pictures/read.txt"; cp "$far/wide" "$pictures/wide.txt"
 xdotool key ctrl+alt+period ctrl+l
 sleep 0.3
 xdotool key --repeat 60 --delay 8 BackSpace

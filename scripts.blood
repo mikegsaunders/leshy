@@ -131,3 +131,22 @@ printf %s "$1" > "$folder/config/Settings.json"
 PATH=$PATH:$HOME/.local/bin timeout 25 ladybird --headless=screenshot --screenshot-delay 2 --window-width 1280 --window-height 800 \
     --profile-path "$folder" --screenshot-path "$folder/page.png" "$2" > /dev/null 2>&1 < /dev/null
 cat "$folder/page.png" 2> /dev/null"#
+const SHAPE_ON_PAGE: str = r#"(() => {
+    const x = AT_X, y = AT_Y;
+    let over = document.elementFromPoint(x, y);
+    for (let inner; (inner = over?.shadowRoot?.elementFromPoint(x, y)) && inner !== over; ) over = inner;
+    if (!over) return "default";
+    const wanted = getComputedStyle(over).cursor.split(",").pop().trim();
+    if (wanted !== "auto") return wanted;
+    if (over.closest("a[href]")) return "pointer";
+    if (over.closest("button, select, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])")) return "default";
+    if (over.closest("input, textarea") || over.isContentEditable) return "text";
+    const range = document.createRange();
+    for (const node of over.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        range.selectNodeContents(node);
+        for (const box of range.getClientRects())
+            if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return "text";
+    }
+    return "default";
+})()"#

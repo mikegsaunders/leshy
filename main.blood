@@ -246,10 +246,14 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 }
                 .Show(path) => wires.show(mut app, path, "opened", now),
                 .Look { wire, ask, pane, drawn, agreed, words } => {
+                    wires.end_trail(pane)
                     let command = std.sys.command(this_program())
                     for word in ["look", page_folder(wires.folder, pane), wires.path.clone(), "${drawn}", "${app.metrics.scale_factor}", agreed] { command.args.push(word.clone()) }
                     for word in words { command.args.push(word.clone()) }
-                    wires.begin(mut app, command, .Look { wire, ask, acts: acts_on_page(words) }, now)
+                    wires.begin(mut app, command, .Look { wire, pane, ask, acts: acts_on_page(words) }, now)
+                }
+                .Trail { wire, asks } => {
+                    if app.screen_at(wire) != NOTHING && !wires.is_looking(wire) { wires.follow_page(wire, asks) }
                 }
                 .Page { wire, url, kept, grid } => {
                     let folder = page_folder(wires.folder, wire)
@@ -363,6 +367,45 @@ fn App.forward(
     }
 }
 
+fn App.feel_page(mut app: App, place: Placed, event: ui.engine.HostEvent, pointer: Pointer, now: u64) {
+    let across = pointer.x - EDGE - place.area.x.to_f32() * app.metrics.cell_w
+    let down = pointer.y - place.area.y.to_f32() * app.metrics.cell_h
+    app.todo.push(.Trail { wire: place.wire, asks: "at ${across} ${down}" })
+    if event.kind != ui.engine.EV_SCROLL || event.b == 0i32 { return }
+    if app.settings.motion && ui.engine.wheel_precise(event.mods) {
+        app.glide.touch(place.wire, event.b.to_f32() / 16.0 / app.metrics.cell_h, now)
+    } else {
+        app.glide.stop()
+    }
+}
+
+fn App.glide_on(mut app: App, pointer: Pointer, mut tracker: ui.terminal.InputTracker, now: u64) {
+    if app.glide.felt.len() == 0u64 && app.glide.speed == 0.0 { return }
+    let at = app.place_with(app.glide.wire)
+    if at == NOTHING || app.places[at].dim || !app.is_page(app.glide.wire) {
+        app.glide.stop()
+        return
+    }
+    let lines = app.glide.step(now)
+    if lines == 0.0 { return }
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0i32, b: (lines * app.metrics.cell_h * 16.0).to_i32(), t_ns: now }
+    app.forward(event, app.places[at].clone(), pointer, "", mut tracker, now)
+}
+
+fn App.pointer_shape(app: App, pointer: Pointer) -> ui.PointerCursor {
+    let at = app.under(pointer.x, pointer.y)
+    if at == NOTHING { return .Default }
+    if app.hovered is .Some(_) { return .Pointer }
+    if !app.is_page(app.places[at].wire) { return .Text }
+    match app.page_shape {
+        "pointer" => .Pointer,
+        "text" | "vertical-text" => .Text,
+        "ew-resize" | "col-resize" | "e-resize" | "w-resize" => .ResizeEW,
+        "ns-resize" | "row-resize" | "n-resize" | "s-resize" => .ResizeNS,
+        _ => .Default,
+    }
+}
+
 fn App.hover(mut app: App, place: Placed, col: u64, row: u64, ctrl: bool) {
     let found = app.link_under(place.wire, less(col, place.area.x), less(row, place.area.y), ctrl)
     let same = match app.hovered {
@@ -392,6 +435,7 @@ fn App.take_event(
         pointer.x = event.a.to_f32() / 16.0
         pointer.y = event.b.to_f32() / 16.0
     }
+    if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT { app.glide.stop() }
     if kind == ui.engine.EV_DOWN {
         let (col, row) = app.pointed(pointer.x, pointer.y)
         if app.click(col, row, now) { return }
@@ -431,6 +475,7 @@ fn App.take_event(
             }
         }
         if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
+        if at != NOTHING && kind != ui.engine.EV_UP && app.is_page(app.places[at].wire) { app.feel_page(app.places[at].clone(), event, pointer, now) } else { app.glide.stop() }
         return
     }
     if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT {
@@ -495,7 +540,7 @@ fn run(afresh: bool) -> u8 needs {
         .None => return complain("could not start the server"),
     }
     let wires = Wires {
-        links: [], jobs: [], shared: [], path, folder,
+        trails: [], links: [], jobs: [], shared: [], path, folder,
         limits: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")),
         flooded: false,
     }
@@ -544,6 +589,7 @@ fn run(afresh: bool) -> u8 needs {
     let pointer = Pointer { x: 0.0, y: 0.0, held: 0u64, mods: 0u32, swallowed: 0i32 }
     let (drawn, heard, moved, looked) = (0u64, 0u64, 0u64, began)
     let title = ""
+    let shape = ui.PointerCursor.Default
     let first = true
 
     while !app.quit {
@@ -551,6 +597,8 @@ fn run(afresh: bool) -> u8 needs {
         let reads = wires.read_links(mut app, now)
         if reads > 0u64 { heard = now }
         wires.finish_jobs(mut app, now)
+        wires.read_trails(mut app)
+        app.glide_on(pointer, mut tracker, now)
         app.attend()
         app.tick(now)
         carry_out(mut app, mut wires, mut window, choices, now)
@@ -603,6 +651,11 @@ fn run(afresh: bool) -> u8 needs {
             carry_out(mut app, mut wires, mut window, choices, std.sys.Clock.now())
         }
         if app.quit || app.at >= app.tabs.len() { break }
+        let wanted = app.pointer_shape(pointer)
+        if wanted.raw() != shape.raw() {
+            shape = wanted
+            let _ = window.set_cursor(shape)
+        }
 
         let when = std.sys.Clock.now()
         if !first && count == 0u64 && elapsed(drawn, when) < FRAME_NS { continue }
@@ -624,6 +677,7 @@ fn run(afresh: bool) -> u8 needs {
             if at == NOTHING { continue }
             let fresh = app.screens[at].pane.has_pending_snapshot()
             refresh(mut app.screens[at].pane)
+            if fresh && app.is_page(place.wire) { app.read_foot(place.wire) }
             if fresh && app.hovered is .Some(hovered) && hovered.wire == place.wire {
                 let (col, row) = (hovered.col, hovered.row)
                 app.hover(place, col, row, ui.terminal.mods_from_host(pointer.mods).ctrl)
@@ -691,6 +745,7 @@ pub fn main() -> u8 {
         if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
+        if command == "follow" { return follow_page(first) }
         if command == "look" { return look_at_page(words) }
         if command == "browse" { return browse(words) }
         if command == "open" { return open_address(words) }
