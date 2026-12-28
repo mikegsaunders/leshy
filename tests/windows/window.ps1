@@ -4,7 +4,8 @@ $out = Join-Path (Resolve-Path "$here/../..") 'target/window'
 $far = Join-Path $env:TEMP 'leshy-far'
 New-Item -ItemType Directory -Force $out, $far | Out-Null
 Remove-Item "$far/*" -ErrorAction SilentlyContinue
-Add-Type -Path "$here/ssh.cs" -OutputAssembly "$far/ssh.exe" -OutputType ConsoleApplication
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo "/out:$far/ssh.exe" "$here/ssh.cs"
+if ($LASTEXITCODE -ne 0) { throw "the stand-in for ssh did not build" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $env:PATH = "$far;$env:PATH"
 $env:STAND_IN_LOG = "$far/typed"
