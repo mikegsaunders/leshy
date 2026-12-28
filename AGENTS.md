@@ -2,8 +2,8 @@
 
 felicitty tried again in Blood, to learn the language. felicitty (`~/dev/felicitty`) is the daily
 terminal and the reference for how things look and behave: read its `AGENTS.md` for the design rules,
-which apply here too, including no code comments. The task is TTY-32 on the helical board, project
-`felicitty`.
+which apply here too, including no code comments. What is done and what is next is on the helical
+board, project `leshy` (LSH): read a task before starting it, and keep details there, not here.
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens: `shell` is leshy alone and
