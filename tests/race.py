@@ -313,6 +313,7 @@ def race(program, out):
             results[f"printing {words} (ms)"] = statistics.median(times)
             results[f"until {words} is on screen (ms)"] = statistics.median(seen)
             results[f"processor for {words} (ms)"] = (busy() - before) / 3
+        time.sleep(3)
         results["memory after printing: window (MB)"] = memory().get("window")
         results["memory after printing: server (MB)"] = memory().get("server")
 

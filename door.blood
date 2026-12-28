@@ -38,7 +38,7 @@ fn take_lock(path: str) -> i32 needs { std.os.Libc } {
 }
 
 fn serve(handed: Option<i32>) -> u8 needs {
-    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     let home = std.sys.Env.var("HOME") ?? "/"
     let folder = own_folder(home)

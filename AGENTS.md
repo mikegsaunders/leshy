@@ -13,8 +13,13 @@ keep details there, not here.
   lint share a cache, so run them one at a time. `./install.sh` puts leshy, its short name `lsy` and its
   Claude skill where they are used.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
+- `tests/race.sh target/leshy [another terminal]` measures typing, printing, memory and pictures, and `blood bench`
+  the terminal alone (`bench.blood`). Measure before and after anything meant to be faster. Rules that must hold
+  for any input get a seeded test (`blood test --release --seeds 200 history.blood`).
+- Quiet sessions pack their history, in the server and the window (`history.blood`).
 - leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
-  shell, on one thread, and outlives the window. The window only ever talks to a server, here or through
+  shell and outlives the window. It works on one thread, except that during a flood a helper reads the next
+  batch while this one is taken in (`Server.read_shell`), and always ends before anything else happens. The window only ever talks to a server, here or through
   `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
   settings in `~/.config/leshy/init.lua` (keep `docs/using.md` up to date). Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
 - `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.

@@ -1,6 +1,8 @@
 namespace leshy
 
-const READING_NS: u64 = 16_000_000u64
+const READING_NS: u64 = 12_000_000u64
+const FLOODED_NS: u64 = 40_000_000u64
+const MUCH: u64 = 1_048_576u64
 
 struct Wire {
     id: u64,
@@ -17,6 +19,7 @@ struct Wires {
     path: str,
     folder: str,
     limits: ui.terminal.KittyTransferLimits,
+    flooded: bool,
 }
 
 fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
@@ -90,15 +93,22 @@ fn Wires.follow_created(mut wires: Wires, at: u64, session: u64) needs { std.os.
     wires.links[at].earlier.push(move before)
 }
 
-fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { std.os.Libc, std.sys.Process, std.sys.Clock, ui.terminal.KittyTransferSys, std.sys.Fs } {
+fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Kernel, std.os.Libc, std.sys.Process, std.sys.Clock, ui.terminal.KittyTransferSys, std.sys.Fs } {
     let heard = 0u64
+    let read = 0u64
+    let patience = if wires.flooded { FLOODED_NS } else { READING_NS }
     let gone: Vec<(u64, str)> = []
     for i in 0..wires.links.len() {
         let id = wires.links[i].id
-        while elapsed(now, std.sys.Clock.now()) < READING_NS {
-            let more = wires.links[i].link.hear() > 0u64
+        while elapsed(now, std.sys.Clock.now()) < patience {
+            let length = wires.links[i].link.hear()
+            let more = length > 0u64
+            read += length
             let frames = wires.links[i].link.frames(if wires.links[i].creating { 1u64 } else { EVERY })
-            if !more && frames.len() == 0u64 { break }
+            if !more && frames.len() == 0u64 {
+                if wires.flooded && read > 0u64 && !wires.links[i].link.ended && wires.links[i].link.wait(1i32) { continue }
+                break
+            }
             for frame in frames {
                 heard += 1u64
                 if wires.links[i].creating && frame.kind == MESSAGE && news(frame.body).opened is .Some(opened) {
@@ -114,6 +124,12 @@ fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { std
             }
         }
         if wires.links[i].link.ended { gone.push((id, wires.links[i].link.trouble.clone())) }
+    }
+    wires.flooded = read >= MUCH
+    if !wires.flooded {
+        for i in 0..app.screens.len() {
+            if app.screens[i].packing.step(mut app.screens[i].pane.term, now) { let _ = Kernel.give_back(0u64) }
+        }
     }
     for (id, trouble) in gone {
         wires.drop(id)

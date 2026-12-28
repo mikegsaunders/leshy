@@ -1,0 +1,30 @@
+namespace leshy
+
+const PLENTY: u64 = 32_768u64
+const MOST_AT_ONCE: u64 = 4_194_304u64
+
+struct Heard {
+    bytes: std.bytes.Bytes,
+    silent: bool,
+}
+
+fn hear_shell(terminal: i32) -> Heard needs { std.os.Libc } {
+    let bytes = std.bytes.Bytes.with_capacity(65_536u64)
+    while bytes.len() < MOST_READ {
+        let before = bytes.len()
+        if read_raw(terminal, mut bytes) is .None { return Heard { bytes: move bytes, silent: true } }
+        if bytes.len() == before { break }
+    }
+    Heard { bytes: move bytes, silent: false }
+}
+
+fn hear_meanwhile(terminal: i32, busy: std.sync.Atomic<bool>) -> Heard needs { std.os.Libc } {
+    let bytes = std.bytes.Bytes.with_capacity(MOST_READ * 2u64)
+    while bytes.len() < MOST_READ {
+        let before = bytes.len()
+        if read_raw(terminal, mut bytes) is .None { return Heard { bytes: move bytes, silent: true } }
+        if !busy.load(.Acquire) { break }
+        if bytes.len() == before && !has_more(terminal, 1_000_000u64) && !busy.load(.Acquire) { break }
+    }
+    Heard { bytes: move bytes, silent: false }
+}

@@ -9,6 +9,7 @@ const KEPT_NS: u64 = 600_000_000_000u64
 const STILL_THERE_NS: u64 = 120_000_000_000u64
 const IDLE_NS: u64 = 5_000_000_000u64
 const NOTING_NS: u64 = 1_000_000_000u64
+const SENT_KEPT: u64 = 1_048_576u64
 const MOST_BEHIND: u64 = 16_777_216u64
 const START_OF_2026: i64 = 1_767_225_600i64
 const NO_TITLE: str = "\x1b]2;\x07"
@@ -233,7 +234,7 @@ fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent:
     server.sessions.push(Held {
         id, launch: launch.clone(), size, parent, prepared, side: .None, shell: move shell,
         term: dressed_terminal(size, launch.scrollback), code: .None, ended_at: .None, silent: false, told_parent: false, over: false,
-        heard: 0u64, looked: now, typed: 0u64, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
+        heard: 0u64, packed: 0u64, looked: now, typed: 0u64, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
         doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note,
     })
     .Ok(())
@@ -306,19 +307,27 @@ fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u
     }
 }
 
-fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Poll } {
-    let output = std.bytes.Bytes.with_capacity(65_536u64)
+fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
     let terminal = server.sessions[s].shell.terminal
-    while output.len() < MOST_READ {
-        let before = output.len()
-        if read_raw(terminal, mut output) is .None {
-            server.sessions[s].silent = true
-            server.stop_listening(terminal)
-            break
+    let heard = hear_shell(terminal)
+    let taken = 0u64
+    while !heard.silent && heard.bytes.len() >= PLENTY && taken < MOST_AT_ONCE {
+        taken += heard.bytes.len()
+        let busy = std.sync.Atomic.new(true)
+        let next = scope {
+            let ahead = fork { hear_meanwhile(terminal, busy) }
+            server.take_output(s, heard.bytes, now)
+            server.flush()
+            busy.store(false, .Release)
+            std.tasks.Task.join_ok(move ahead)
         }
-        if output.len() == before { break }
+        heard = move next
     }
-    if output.len() > 0u64 { server.take_output(s, output, now) }
+    if heard.bytes.len() > 0u64 { server.take_output(s, heard.bytes, now) }
+    if heard.silent {
+        server.sessions[s].silent = true
+        server.stop_listening(terminal)
+    }
 }
 
 fn Server.see_exit(mut server: Server, s: u64, now: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
@@ -526,7 +535,7 @@ fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs
 }
 
 fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
-    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if is_only(body, "\"list\"") {
         server.callers[c].answer(server.everyone(now))
@@ -648,7 +657,7 @@ fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) need
 }
 
 fn Server.hear(mut server: Server, c: u64, now: u64) needs {
-    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if read_raw(server.callers[c].socket, mut server.callers[c].arrived) is .None { server.callers[c].gone = true }
     let at = 0u64
@@ -770,6 +779,11 @@ fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sy
         }
         server.catch_up(s)
         server.deliver(s, now)
+        let packing = Packing { heard: server.sessions[s].heard, packed: server.sessions[s].packed }
+        if packing.step(mut server.sessions[s].term, now) {
+            server.sessions[s].packed = packing.packed
+            let _ = Kernel.give_back(0u64)
+        }
         if server.sessions[s].silent { server.see_exit(s, now) }
         if server.sessions[s].ended_at is .Some(at) && server.sessions[s].code is .Some(code) {
             if server.sessions[s].silent || elapsed(at, now) >= LAST_WORDS_NS { server.finish(s, code, now) }
@@ -820,10 +834,13 @@ fn Server.flush(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
             .Some(count) => {
                 server.callers[i].sent += count
                 if server.callers[i].sent == end {
-                    server.callers[i].unsent = std.bytes.Bytes.new()
+                    if end > SENT_KEPT { server.callers[i].unsent = std.bytes.Bytes.new() } else { server.callers[i].unsent.clear() }
                     server.callers[i].sent = 0u64
                     server.callers[i].screenful = 0u64
                     server.callers[i].bulk = 0u64
+                } else if server.callers[i].sent >= SENT_KEPT && server.callers[i].sent >= server.callers[i].behind() {
+                    drop_front(mut server.callers[i].unsent, server.callers[i].sent)
+                    server.callers[i].sent = 0u64
                 }
             }
         }
@@ -874,7 +891,7 @@ fn Server.welcome(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
 }
 
 fn Server.take(mut server: Server, raw: i32, now: u64) needs {
-    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if raw == server.listener {
         server.welcome()
@@ -903,6 +920,8 @@ fn Server.patience(server: Server, now: u64) -> u64 {
     for held in server.sessions {
         let watched = server.watchers(held.id) > 0u64
         if watched || held.ended_at is .Some(_) || held.offer is .Some(_) || held.silent { least = std.num.min(least, LOOK_NS) }
+        let packing = Packing { heard: held.heard, packed: held.packed }
+        if packing.due(now) is .Some(wait) { least = std.num.min(least, std.num.max(wait, PACK_AGAIN_NS)) }
         if held.delivery is .Some(_) { least = std.num.min(least, KEEP_LOOKING_NS) }
         if held.shell.unsent.len() > 0u64 { least = std.num.min(least, 10_000_000u64) }
     }
@@ -913,7 +932,7 @@ fn Server.patience(server: Server, now: u64) -> u64 {
 }
 
 fn Server.run(mut server: Server) needs {
-    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     let events: Vec<std.sys.PollEvent> = []
     server.busy = std.sys.Clock.now()

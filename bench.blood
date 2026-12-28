@@ -1,0 +1,32 @@
+namespace leshy
+
+fn plain_lines(count: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for n in 0..count {
+        out.push_u64(1_000_000u64 + n)
+        out.push_str(" the quick brown fox jumps over the lazy dog and carries on to the end of it\r\n")
+    }
+    out
+}
+
+fn coloured_lines(count: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for n in 0..count {
+        out.push_str("\x1b[1;38;5;${n % 200u64 + 20u64}m${n}\x1b[0m \x1b[3;38;2;${n % 255u64};90;120msrc/thing.rs\x1b[0m │ é 漢字 → \x1b[7mfound\x1b[27m it ✓ and \x1b[4mmore\x1b[24m\r\n")
+    }
+    out
+}
+
+fn bench_printing(mut b: std.perf.Bencher, bytes: std.bytes.Bytes) -> u64 {
+    let term = dressed_terminal(Size { cols: 150u16, rows: 42u16 }, 50_000u64)
+    let fed = 0u64
+    while b.step() {
+        term.feed(bytes.view_of())
+        fed += bytes.len()
+    }
+    fed + term.scrollback_len()
+}
+
+pub fn bench_plain(mut b: std.perf.Bencher) -> u64 { bench_printing(mut b, plain_lines(12_000u64)) }
+
+pub fn bench_colour(mut b: std.perf.Bencher) -> u64 { bench_printing(mut b, coloured_lines(8_000u64)) }

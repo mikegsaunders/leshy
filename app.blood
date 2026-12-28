@@ -19,6 +19,7 @@ struct Screen {
     ended: bool,
     rang: bool,
     from_top: bool,
+    packing: Packing,
 }
 
 struct AskBox {
@@ -231,7 +232,7 @@ fn App.add_screen(mut app: App) -> u64 {
     let wire = app.next
     app.next += 1u64
     let pane = dressed_pane(vt.GridSize { rows: 24u64, cols: 80u64 }, app.settings.scrollback, app.metrics, app.font_size, app.faces)
-    app.screens.push(Screen { wire, pane, asked: vt.GridSize { rows: 0u64, cols: 0u64 }, working: false, ended: false, rang: false, from_top: false })
+    app.screens.push(Screen { wire, pane, asked: vt.GridSize { rows: 0u64, cols: 0u64 }, working: false, ended: false, rang: false, from_top: false, packing: Packing { heard: 0u64, packed: 0u64 } })
     wire
 }
 

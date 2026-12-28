@@ -7,6 +7,7 @@ fn App.hear(mut app: App, wire: u64, frame: Frame, limits: Option<ui.terminal.Ki
         app.hear_news(wire, frame.body, now)
         return
     }
+    app.screens[at].packing.heard = now
     let actions: Vec<ui.terminal.PaneAction> = []
     if frame.kind == SCREEN {
         app.screens[at].pane.feed_deferred(std.bytes.of_str(START_AFRESH).view_of(), now, mut actions)

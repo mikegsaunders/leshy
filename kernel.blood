@@ -17,6 +17,7 @@ shareable extern service Kernel {
     fn resize(terminal: i32, cells: u32, pixels: u32) -> i32 = "blood_pty_resize";
     fn ended(pid: i32, mut kind: i32, mut value: u32) -> i32 = "blood_pty_try_wait";
     fn modes(terminal: i32, mut into: Termios) -> i32 = "tcgetattr";
+    fn give_back(kept: u64) -> i32 = "malloc_trim";
 }
 
 @repr(C, nopad) @derive(abi.C, Copy)

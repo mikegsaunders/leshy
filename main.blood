@@ -447,6 +447,7 @@ fn App.take_event(
 }
 
 fn run(afresh: bool) -> u8 needs {
+    Kernel,
     ui.WindowHost,
     ui.terminal.KittyTransferSys,
     std.os.Libc,
@@ -483,6 +484,7 @@ fn run(afresh: bool) -> u8 needs {
     let wires = Wires {
         links: [], jobs: [], shared: [], path, folder,
         limits: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")),
+        flooded: false,
     }
     let window = ui.Window.open(
         WIDTH, HEIGHT, "leshy", ui.tokens.Theme.Dark,
@@ -660,18 +662,18 @@ pub fn main() -> u8 {
         std.sys.Process.ignore_sigpipe()
         let words = std.os.args()
         if last_part(file_text("/proc/self/cmdline").split("\0")[0u64]).ends_with(".browser") { return open_address(words) }
-        if words.len() == 0u64 { return run(false) }
+        if words.len() == 0u64 { provide { Kernel } { return run(false) } }
         let command = words[0u64].clone()
         forget(mut words, 0u64)
         let first = if words.len() > 0u64 { words[0u64].clone() } else { "" }
         let own = "${own_folder(std.sys.Env.var("HOME") ?? "/")}/${VERSION}.sock"
         provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys } {
-            if command == "server" { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }) }
+            if command == "server" { provide { std.tasks.PoolTasks } { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }) } }
             if command == "pipe" { return pass_through(own) }
             if command == "ssh" { return go_by_ssh(words) }
             if command == "phone" { return talk_to_phone(own) }
         }
-        if command == "new" { return run(true) }
+        if command == "new" { provide { Kernel } { return run(true) } }
         if command == "read" { provide { std.sys.Tty.Live } { return read_file(words) } }
         if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }

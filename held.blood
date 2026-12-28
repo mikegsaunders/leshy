@@ -64,6 +64,7 @@ struct Held {
     told_parent: bool,
     over: bool,
     heard: u64,
+    packed: u64,
     looked: u64,
     typed: u64,
     offer: Option<str>,

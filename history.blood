@@ -1,0 +1,72 @@
+namespace leshy
+
+const QUIET_NS: u64 = 2_000_000_000u64
+const PACK_AGAIN_NS: u64 = 10_000_000u64
+const PAGES_AT_ONCE: u64 = 2u64
+
+struct Packing {
+    heard: u64,
+    packed: u64,
+}
+
+fn Packing.due(packing: Packing, now: u64) -> Option<u64> {
+    if packing.heard <= packing.packed { return .None }
+    .Some(less(QUIET_NS, elapsed(packing.heard, now)))
+}
+
+fn Packing.step(mut packing: Packing, mut term: vt.Terminal, now: u64) -> bool {
+    if packing.due(now) != .Some(0u64) { return false }
+    if term.compress_cold_scrollback(PAGES_AT_ONCE).has_more { return false }
+    packing.packed = packing.heard
+    true
+}
+
+struct Dice { at: u64 }
+
+fn Dice.pick(mut dice: Dice, sides: u64) -> u64 requires sides > 0u64 ensures { face => face < sides } {
+    dice.at = dice.at.wrapping_mul(6_364_136_223_846_793_005u64).wrapping_add(1_442_695_040_888_963_407u64)
+    (dice.at >> 33u64) % sides
+}
+
+fn drawn_word(mut t: Dice) -> str {
+    match t.pick(6u64) {
+        0u64 => "\x1b[3${t.pick(8u64)}m",
+        1u64 => "漢字",
+        2u64 => "é ✓",
+        3u64 => "\x1b[0m\r\n",
+        4u64 => "\x1b]8;;https://a.org/${t.pick(9u64)}\x07link\x1b]8;;\x07",
+        _ => "word${t.pick(1000u64)} ",
+    }
+}
+
+test "packing history changes nothing that can be seen" (seed: u64) {
+    let t = Dice { at: seed }
+    let term = dressed_terminal(Size { cols: 20u16 + t.pick(100u64).to_u16(), rows: 5u16 }, 4000u64)
+    for _ in 0..40u64 {
+        let words = ""
+        for _ in 0..6u64 { words.push(drawn_word(mut t)) }
+        for _ in 0..60u64 { term.feed_str("${words}\r\n") }
+    }
+    let (said, codes) = (everything_said(term), whole_screen(mut term, 4000u64))
+    let packing = Packing { heard: 1u64, packed: 0u64 }
+    let steps = 0u64
+    while !packing.step(mut term, 1u64 + QUIET_NS) {
+        steps += 1u64
+        assert steps < 1000u64
+    }
+    assert everything_said(term) == said
+    assert whole_screen(mut term, 4000u64) == codes
+    term.feed_str("more\r\n")
+    assert everything_said(term).contains("more")
+}
+
+test "history is packed once it is quiet and only once" {
+    let term = dressed_terminal(Size { cols: 80u16, rows: 5u16 }, 50_000u64)
+    for i in 0..20_000u64 { term.feed_str("line ${i} of something long enough to be worth packing\r\n") }
+    let packing = Packing { heard: 5u64, packed: 0u64 }
+    assert !packing.step(mut term, 6u64) && packing.due(5u64 + QUIET_NS / 2u64) == .Some(QUIET_NS / 2u64)
+    while !packing.step(mut term, 5u64 + QUIET_NS) {}
+    assert packing.due(std.u64.MAX) is .None
+    let stats = term.primary.scrollback_stats()
+    assert stats.cold_pages > 10u64 && stats.compressed_bytes * 4u64 < stats.live_bytes && stats.decode_failures == 0u64
+}

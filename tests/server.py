@@ -635,6 +635,51 @@ def a_project_is_started_from_the_phone():
     phone.close()
 
 
+def a_flood_arrives_whole():
+    import hashlib
+    import threading
+    flood = b"".join(b"%07d and the rest of a line\r\n" % n for n in range(400_000))
+    with open(f"{home}/flood", "wb") as f:
+        f.write(flood)
+    other, _ = create()
+    other.type("cat > /dev/null\r")
+    slowest = []
+    over = threading.Event()
+
+    def type_meanwhile():
+        while not over.is_set():
+            began = time.time()
+            other.type("x")
+            while b"x" not in other.next()[1:][0]:
+                pass
+            slowest.append(time.time() - began)
+            time.sleep(0.01)
+
+    typing = threading.Thread(target=type_meanwhile)
+    for ending in ["exit 7", "exec true", "kill -9 $$"]:
+        window, _ = create()
+        window.sees("$ ")
+        window.seen = b""
+        chunks = []
+        window.type(f"stty raw -echo; printf 'be''gin'; cat ../flood; {ending}\r")
+        if not typing.is_alive() and not over.is_set():
+            typing.start()
+        while True:
+            kind, body = window.next()
+            assert kind != 2 or not chunks, "it was sent a fresh screen"
+            if kind != 0:
+                chunks.append(body)
+            elif "exited" in body:
+                break
+        heard = b"".join(chunks).split(b"begin", 1)[1]
+        assert heard.startswith(flood), (ending, len(heard), len(flood), hashlib.md5(heard).hexdigest())
+    over.set()
+    typing.join(timeout=5)
+    slowest.sort()
+    print(f"typing elsewhere meanwhile: middle {slowest[len(slowest) // 2] * 1000:.1f} ms, slowest {slowest[-1] * 1000:.1f} ms")
+    assert slowest[-1] < 0.25, slowest[-5:]
+
+
 def nothing_is_left_when_it_stops():
     window, session = create()
     window.type("sleep 77 & sleep 78\r")
@@ -653,7 +698,7 @@ CASES = [
     a_slow_window_catches_up, a_picture_is_read_from_a_file, sessions_come_back_after_a_restart, an_agent_is_offered_again,
     it_rests, a_page_is_laid_out, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
     it_can_be_reached_over_ssh, an_agent_is_answered_from_the_phone, a_command_is_answered_from_the_phone,
-    a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, nothing_is_left_when_it_stops,
+    a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, a_flood_arrives_whole, nothing_is_left_when_it_stops,
 ]
 for case in CASES:
     if len(sys.argv) > 2 and sys.argv[2] not in case.__name__:
