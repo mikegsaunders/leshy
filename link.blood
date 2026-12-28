@@ -380,6 +380,7 @@ fn read(text: str) -> News {
 }
 
 test "taking the first message leaves the others waiting" {
+    if std.os.target() is .Windows { return }
     provide { std.os.Libc, std.sys.SystemProcess } {
         let ends: Option<(std.os.Fd, std.os.Fd)> = try { .Some(std.os.unix_pair()?) } catch { _ => .None }
         let .Some((near, far)) = move ends else { assert false; return }

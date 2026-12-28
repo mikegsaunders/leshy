@@ -45,10 +45,16 @@ jobs:
         run: |
           target/leshy.exe --help
           if ($LASTEXITCODE -ne 0) { throw "it ended with $LASTEXITCODE" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: leshy-windows
-          path: target/leshy.exe
-          retention-days: 14
       - name: Unit tests
         run: blood test
+      - name: A window opens
+        if: success() || failure()
+        run: tests/windows/window.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: leshy-windows
+          path: |
+            target/leshy.exe
+            target/window
+          retention-days: 14
