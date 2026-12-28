@@ -65,6 +65,7 @@ fn draw(app: App, mut v: ui.View<u8>) {
             underline(app, mut v, place)
         }
         if app.over.shown { layer(app, mut v, "over", app.over.pane, app.over.area) }
+        if app.antler.shown { layer(app, mut v, "antler", app.antler.pane, app.antler.area) }
         for place in app.places {
             let at = app.screen_at(place.wire)
             if at != NOTHING && app.boxed(place.wire) && app.palette is .None {
@@ -703,6 +704,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         }
         refresh(mut app.chrome.pane)
         refresh(mut app.over.pane)
+        refresh(mut app.antler.pane)
         if redraw || window.has_pending_submit() {
             first = false
             scene.invalidate()

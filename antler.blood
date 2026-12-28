@@ -1,0 +1,97 @@
+namespace leshy
+
+const TALL_ANTLER: [str; 6] = [
+    "    ╷        ╷",
+    "╷   ╰╮   ╷   │",
+    "│    │   │   │",
+    "╰─┬──╯   ╰─┬─╯",
+    "  │        │  ",
+    "  ├────────╯  ",
+]
+const SMALL_ANTLER: [str; 3] = [
+    "╷  ╷   ╷ ╷",
+    "╰─┬╯   ╰┬╯",
+    "  ├─────╯ ",
+]
+const ANTLER_ROOT: u64 = 2u64
+const FROM_THE_CORNER: u64 = 3u64
+const GROWS_FOR: u64 = 7u64
+const FADES_FROM: u64 = 14u64
+
+struct Antler {
+    area: Area,
+    sheet: Sheet,
+}
+
+fn antler_rows(room: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    if room >= TALL_ANTLER.len { for row in TALL_ANTLER { rows.push(row.clone()) } }
+    else if room >= SMALL_ANTLER.len { for row in SMALL_ANTLER { rows.push(row.clone()) } }
+    rows
+}
+
+fn sprout(mut box: Sheet, area: Area, since: u64) -> Option<Antler> {
+    let rows = antler_rows(area.y)
+    if rows.len() == 0u64 || since >= LIT_NS || box.rows == 0u64 { return .None }
+    let (wide, tall) = (width_of(rows[0u64]), rows.len())
+    if box.cols < wide + FROM_THE_CORNER * 2u64 { return .None }
+    let left = box.cols - wide - FROM_THE_CORNER
+    let root = left + ANTLER_ROOT
+    if box.glyphs[root].text != "─" { return .None }
+    let step = since / STEP_NS
+    let faded = std.num.min(less(step, FADES_FROM), FADE)
+    if step < SWEEP || faded == FADE { return .None }
+    let _ = box.write(root, 0u64, box.cols, "┴", plain(blend(INK, QUIET, faded)))
+    let sheet = blank_sheet(wide, tall)
+    let furthest = tall + wide - ANTLER_ROOT
+    for y in 0..tall {
+        let x = 0u64
+        for letter in rows[y].chars() {
+            let away = tall - y + if x > ANTLER_ROOT { x - ANTLER_ROOT } else { ANTLER_ROOT - x }
+            if letter != 32u32 && away * GROWS_FOR <= (step - SWEEP + 1u64) * furthest {
+                let _ = sheet.put(x, y, letter, plain(blend(INK, PAPER, faded)))
+            }
+            x += 1u64
+        }
+    }
+    .Some(Antler { area: Area { x: area.x + left, y: area.y - tall, cols: wide, rows: tall }, sheet })
+}
+
+fn a_box(cols: u64, title: str, since: u64) -> Sheet {
+    let sheet = blank_sheet(cols, 6u64)
+    border(mut sheet, Area { x: 0u64, y: 0u64, cols, rows: 6u64 }, title, plain(INK), "", .Some(since))
+    sheet
+}
+
+test "an antler grows on a box and then goes" {
+    let area = Area { x: 5u64, y: 8u64, cols: 60u64, rows: 6u64 }
+    let early = a_box(60u64, "", 0u64)
+    assert sprout(mut early, area, 0u64) is .None
+    let whole = FADES_FROM * STEP_NS
+    let box = a_box(60u64, "", whole)
+    let .Some(grown) = sprout(mut box, area, whole) else { return assert false }
+    assert box.line(0u64).contains("┴")
+    assert grown.area.y + grown.area.rows == area.y
+    for y in 0..TALL_ANTLER.len { assert grown.sheet.line(y) == TALL_ANTLER[y] }
+    let late = a_box(60u64, "", LIT_NS)
+    assert sprout(mut late, area, LIT_NS) is .None
+    assert !late.line(0u64).contains("┴")
+}
+
+test "an antler stays off the title and the screen's edge" (seed: u64) {
+    let dice = Dice { at: seed }
+    let (cols, since) = (dice.pick(120u64) + 1u64, dice.pick(LIT_NS * 2u64))
+    let title = ""
+    for _ in 0..dice.pick(130u64) { title.push(["a", " ", "─", "漢"][dice.pick(4u64)]) }
+    let area = Area { x: dice.pick(9u64), y: dice.pick(12u64), cols, rows: 6u64 }
+    let before = a_box(cols, title, since)
+    let box = a_box(cols, title, since)
+    let grown = sprout(mut box, area, since)
+    let changed = 0u64
+    for i in 0..box.glyphs.len() { if box.glyphs[i].text != before.glyphs[i].text { changed += 1u64 } }
+    assert changed == if grown is .Some(_) { 1u64 } else { 0u64 }
+    if grown is .Some(grown) {
+        assert grown.area.y + grown.area.rows == area.y
+        assert grown.area.x >= area.x && grown.area.x + grown.area.cols < area.x + cols
+    }
+}
