@@ -1,0 +1,149 @@
+namespace leshy
+
+const STARTING: u64 = 250u64
+const CREATE_LOCK: i32 = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC
+
+fn own_folder(home: str) -> str needs { std.sys.Env } {
+    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "${home}/.local/state"}/leshy"
+}
+
+fn this_program() -> str needs { std.sys.Fs } {
+    let path = try { std.sys.Fs.read_link("/proc/self/exe")? } catch { _ => "" }
+    path.replace(" (deleted)", "")
+}
+
+fn build_of(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let about = std.sys.Fs.stat(path)?
+        "${about.len}-${about.modified.ns}"
+    } catch { _ => "" }
+}
+
+fn make_folder(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(folder_of(path))? } catch { _ => {} }
+    try { std.sys.Fs.create_dir_mode(path, 0o700u32)? } catch { _ => {} }
+}
+
+fn take_lock(path: str) -> i32 needs { std.os.Libc } {
+    try {
+        let file = std.os.open(path, CREATE_LOCK, 0o600u32)?
+        let raw = std.os.into_raw(move file)
+        let held = std.os.from_raw(raw)
+        defer { let _ = std.os.into_raw(move held) }
+        try { std.os.flock(held, .ExclusiveNonBlocking)? } catch {
+            _ => return GONE
+        }
+        raw
+    } catch { _ => GONE }
+}
+
+fn serve(handed: Option<i32>) -> u8 needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+} {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let folder = own_folder(home)
+    let state = "${std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"}/leshy"
+    let estate: Option<Estate> = if handed is .Some(raw) { handed_over(raw) } else { .None }
+    if handed is .None {
+        let _ = Kernel.leave_terminal()
+        make_folder(folder)
+    }
+    let lock = if estate is .Some(estate) { estate.lock } else { take_lock("${folder}/${VERSION}.lock") }
+    if lock < 0i32 { return 0u8 }
+    keep_through_exec(lock, false)
+    let _ = Kernel.go_to(c"/")
+    let program = this_program()
+    let socket = "${folder}/${VERSION}.sock"
+    let browser = "${folder}/${VERSION}.browser"
+    try { std.sys.Fs.make_dir_all(state)? } catch { _ => {} }
+    try { std.sys.Fs.remove(socket)? } catch { _ => {} }
+    try { std.sys.Fs.remove(browser)? } catch { _ => {} }
+    try { std.sys.Fs.symlink(program, browser)? } catch { _ => {} }
+    let listener = try { std.os.into_raw(move std.os.unix_listen_with_mode(socket, 64i32, 0o600u32)?) } catch { _ => return 1u8 }
+    keep_through_exec(listener, false)
+    without_waiting(listener)
+    let poller = try { std.sys.Poll.open()? } catch { _ => return 1u8 }
+    let notes = "${state}/sessions.json"
+    let now = std.sys.Clock.now()
+    let since = std.sys.Clock.wall().ns / 1_000_000_000i64 - START_OF_2026
+    let server = Server {
+        socket, folder, build: build_of(program), program, home: home.clone(),
+        claude: std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}/.claude",
+        variables: std.sys.Env.vars(), listener, lock, poller: move poller, sessions: [], callers: [], leaving: [],
+        next: if since > 0i64 { since.to_u64() } else { 1u64 },
+        notes: Notes { path: notes.clone(), written: notes_in(notes), gone: [] }, noted: now, busy: now, stopped: false,
+    }
+    server.listen_for(listener, false, false)
+    if move estate is .Some(estate) {
+        server.next = std.num.max(estate.next, 1u64)
+        server.carry_on(estate.sessions, now)
+    } else {
+        server.bring_back(now)
+    }
+    server.run()
+    if server.stopped {
+        for s in 0..server.sessions.len() { server.sessions[s].shell.hang_up() }
+        write_privately(notes, "[]")
+    }
+    try { std.sys.Fs.remove(server.socket)? } catch { _ => {} }
+    try { std.sys.Fs.remove("${server.folder}/${VERSION}.browser")? } catch { _ => {} }
+    0u8
+}
+
+fn reach_own(path: str) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    match move dial(path) {
+        .Some(link) => return .Some(move link),
+        .None => {}
+    }
+    let command = std.sys.command(this_program())
+    command.args.push("server")
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        match move child.detach() {
+            .Ok(_) => {}
+            .Err(kept) => {
+                let std.sys.IoDetachError { child, .. } = move kept
+                child.abort()
+            }
+        }
+    } catch { _ => return .None }
+    for _ in 0..STARTING {
+        std.sys.Clock.sleep(std.time.millis(20i64))
+        match move dial(path) {
+            .Some(link) => return .Some(move link),
+            .None => {}
+        }
+    }
+    .None
+}
+
+fn renew(path: str) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let .Some(link) = dial(path) else { return }
+    let program = this_program()
+    link.say("{\"renew\":${std.json.encode(Program { path: program, version: 6u64, build: build_of(program) })}}")
+    let moving = link.next_message(3000i32) is .Some(body) && is_only(body, "\"moving\"")
+    while moving && !link.ended && link.wait(3000i32) { let _ = link.hear() }
+    hang_up(move link)
+    if !moving { return }
+    for _ in 0..STARTING {
+        std.sys.Clock.sleep(std.time.millis(20i64))
+        match move dial(path) {
+            .Some(link) => {
+                hang_up(move link)
+                return
+            }
+            .None => {}
+        }
+    }
+}
+
+fn Link.next_message(mut link: Link, patience: i32) -> Option<std.bytes.Bytes> needs { std.os.Libc } {
+    loop {
+        for frame in move link.frames(1u64) {
+            let Frame { kind, body } = move frame
+            if kind == MESSAGE { return .Some(move body) }
+        }
+        if link.ended || !link.wait(patience) { return .None }
+        let _ = link.hear()
+    }
+}

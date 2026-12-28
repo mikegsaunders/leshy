@@ -1,0 +1,120 @@
+namespace leshy
+
+const SETTLED_NS: u64 = 3_000_000_000u64
+
+@derive(std.Json, std.Eq)
+struct Kept {
+    session: u64,
+    note: Noted,
+}
+
+struct Notes {
+    path: str,
+    written: Vec<Kept>,
+    gone: Vec<(u64, u64)>,
+}
+
+fn has_note(notes: Vec<Kept>, session: u64) -> bool {
+    for each in notes {
+        if each.session == session { return true }
+    }
+    false
+}
+
+fn Notes.with_the_just_gone(mut notes: Notes, move open: Vec<Kept>, now: u64) -> Vec<Kept> {
+    let still: Vec<(u64, u64)> = []
+    for (session, since) in notes.gone {
+        if !has_note(open, session) { still.push((session, since)) }
+    }
+    notes.gone = still
+    let together = move open
+    for each in notes.written {
+        if has_note(together, each.session) { continue }
+        let since = now
+        let known = false
+        for (session, gone) in notes.gone {
+            if session == each.session {
+                since = gone
+                known = true
+            }
+        }
+        if !known { notes.gone.push((each.session, now)) }
+        if elapsed(since, now) < SETTLED_NS { together.push(each.clone()) }
+    }
+    together
+}
+
+fn write_privately(path: str, text: str) needs { std.os.Libc, std.sys.Fs } {
+    let fresh = "${path}.new"
+    try { std.sys.Fs.remove(fresh)? } catch { _ => {} }
+    try {
+        let file = std.os.open(fresh, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600u32)?
+        let raw = std.os.into_raw(move file)
+        defer { close_raw(mut raw) }
+        std.os.write_raw_all(raw, std.bytes.of_str(text).view_of())?
+        std.sys.Fs.rename(fresh, path)?
+    } catch { _ => {} }
+}
+
+fn Notes.keep(mut notes: Notes, move open: Vec<Kept>, now: u64) needs { std.os.Libc, std.sys.Fs } {
+    let together = notes.with_the_just_gone(move open, now)
+    if together == notes.written { return }
+    write_privately(notes.path, std.json.encode(together))
+    notes.written = move together
+}
+
+fn notes_in(path: str) -> Vec<Kept> needs { std.sys.Fs } {
+    try { std.json.decode<Vec<Kept>>(file_text(path))? } catch { _ => [] }
+}
+
+@derive(std.Json)
+struct Conversation {
+    sessionId: str = "",
+}
+
+fn conversation_of(folder: str, pid: i32) -> Option<str> needs { std.sys.Fs } {
+    let about = try { std.json.decode<Conversation>(file_text("${folder}/sessions/${pid}.json"))? } catch { _ => return .None }
+    if plain_id(about.sessionId) { .Some(about.sessionId) } else { .None }
+}
+
+fn Server.write_notes(mut server: Server, now: u64) needs { std.os.Libc, std.sys.Fs } {
+    let open: Vec<Kept> = []
+    for s in 0..server.sessions.len() {
+        if server.sessions[s].note.agent is .Some(_) && !server.sessions[s].note.offered {
+            let talk = conversation_of(server.claude, server.sessions[s].front)
+            if talk is .Some(_) { server.sessions[s].note.conversation = talk }
+        }
+        let held = server.sessions[s]
+        if held.parent != 0u64 || held.launch.passing || held.over || held.closing is .Some(_) { continue }
+        open.push(Kept { session: held.id, note: held.note.clone() })
+    }
+    server.notes.keep(move open, now)
+}
+
+fn Server.bring_back(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    let left = server.notes.written.clone()
+    for each in left { server.next = std.num.max(server.next, std.num.max(each.session, each.note.seen) + 1u64) }
+    for each in left {
+        let note = each.note.clone()
+        let twins = 0u64
+        for other in left {
+            if other.note.agent == note.agent && other.note.folder == note.folder { twins += 1u64 }
+        }
+        let launch = Launch {
+            shell: note.shell.clone(), scrollback: note.scrollback, run: note.run.clone(), env: [],
+            cwd: if is_folder(note.folder) { note.folder.clone() } else { server.home.clone() },
+        }
+        let size = Size { cols: 80u16, rows: 24u16, cell_width: 8u32, cell_height: 16u32 }
+        if server.start(each.session, launch, size, 0u64, 0u64, now) is .Err(_) { continue }
+        let s = server.at(each.session)
+        server.sessions[s].offer = way_back(note, twins > 1u64)
+        server.sessions[s].note = Noted { offered: note.agent is .Some(_), ..note }
+    }
+}
+
+test "sessions that end together are still noted for a moment" {
+    let notes = Notes { path: "", written: [Kept { session: 1u64, note: Noted {} }, Kept { session: 2u64, note: Noted {} }], gone: [] }
+    assert notes.with_the_just_gone([Kept { session: 2u64, note: Noted {} }], 1_000u64).len() == 2u64
+    assert notes.with_the_just_gone([], 2_000u64).len() == 2u64
+    assert notes.with_the_just_gone([], SETTLED_NS + 1_000u64).len() == 1u64
+}

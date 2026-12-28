@@ -1,0 +1,296 @@
+namespace leshy
+
+const NOT_YET: u8 = 75u8
+const DISMISSED: u8 = 130u8
+const USAGE: str = "leshy             open a window on the tabs you left, or a new one
+leshy new         open a window on a new session
+leshy attach      show felicitty's sessions as tabs, or one of them by name
+leshy ssh x1      open a tab on another machine
+leshy open URL    open a link in the browser of whoever is at the window
+leshy ls          list the sessions
+leshy stop        end every session
+leshy prepare     put a command in front of the person at the terminal
+leshy beside      run a command in a pane beside this session"
+const HOW_TO_PREPARE: str = "Shows a command to the person at the terminal, who runs it or dismisses it.
+Waits for that, prints what the command showed, and exits with its exit code.
+
+  leshy prepare \"sudo dnf install zig\" --why \"Zig is needed to build\"
+
+  --why TEXT   why it is needed, shown under the command (required)
+  --from NAME  who is asking (default: the agent this was started by)
+
+The command is one line, in quotes, and runs in the current directory.
+Prints \"dismissed\" and exits with 130 if the person says no.
+
+If this stops waiting, the command is still in front of them:
+
+  leshy prepare --result            what came of the last one
+  leshy prepare --result \"COMMAND\"  what came of that one
+
+That answers at once, and exits with 75 if there is no answer yet. To go on
+waiting, prepare the same command again: it is not shown twice."
+const HOW_TO_BESIDE: str = "Runs a command in a pane beside this session, for the person to look at.
+Returns at once, and leaves their keyboard where it is.
+
+  leshy beside \"npm run dev\"  open it, in place of any earlier one
+  leshy beside --read         print what it shows, and whether it is running
+  leshy beside --close        end it and close the pane
+
+The command is one line, in quotes, and runs in the current directory."
+
+@derive(std.Eq)
+struct Preparing {
+    command: str = "",
+    why: str = "",
+    from: str = "",
+}
+
+@derive(std.Json)
+struct Ran {
+    code: u32 = 0u32,
+    output: str = "",
+}
+
+@derive(std.Json)
+struct Said {
+    said: Option<str> = .None,
+    refused: Option<str> = .None,
+}
+
+fn show(text: str) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out("${text}\n")? } catch { _ => {} } }
+
+fn complain(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("leshy: ${text}")
+    1u8
+}
+
+fn asks_for_help(words: Vec<str>) -> bool {
+    for word in words {
+        if word == "--" { return false }
+        if word == "--help" || word == "-h" { return true }
+    }
+    false
+}
+
+fn read_prepare(words: Vec<str>) -> Result<Preparing, str> {
+    let found = Preparing {}
+    let commands: Vec<str> = []
+    let i = 0u64
+    let plain = false
+    while i < words.len() {
+        let word = words[i].clone()
+        i += 1u64
+        if plain || !word.starts_with("-") {
+            commands.push(word)
+        } else if word == "--" {
+            plain = true
+        } else if word == "--why" || word == "--from" {
+            let value = if i < words.len() { words[i].clone() } else { "" }
+            i += 1u64
+            if word == "--why" { found.why = value } else { found.from = value }
+        } else {
+            return .Err("unknown option ${word}\n\n${HOW_TO_PREPARE}")
+        }
+    }
+    if commands.len() == 0u64 { return .Err("which command?\n\n${HOW_TO_PREPARE}") }
+    if commands.len() > 1u64 { return .Err("put the whole command in one pair of quotes\n\n${HOW_TO_PREPARE}") }
+    if found.why.trim() == "" { return .Err("say why it is needed with --why\n\n${HOW_TO_PREPARE}") }
+    found.command = commands[0u64].clone()
+    .Ok(found)
+}
+
+fn asking_agent() -> str needs { std.sys.Fs } {
+    let pid = "self"
+    for _ in 0..64u64 {
+        let argv: Vec<str> = []
+        for word in file_text("/proc/${pid}/cmdline").split("\0") { argv.push(word.clone()) }
+        if agent_in(argv) is .Some(agent) { return agent }
+        let parent = ""
+        for line in file_text("/proc/${pid}/status").lines() {
+            if line.starts_with("PPid:") { parent = line[5u64..line.len()].trim().clone() }
+        }
+        if parent == "" || parent == "0" { break }
+        pid = parent
+    }
+    "an agent"
+}
+
+fn own_session() -> Option<(str, u64)> needs { std.sys.Env } {
+    let session = try { std.num.parse_u64(std.sys.Env.var("FELICITTY_SESSION") ?? "")? } catch { _ => return .None }
+    if std.sys.Env.var("FELICITTY_SOCKET") is .Some(socket) { .Some((socket, session)) } else { .None }
+}
+
+fn ask_server(path: str, message: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Process } {
+    let .Some(link) = dial(path) else { return .None }
+    link.say(message)
+    let answer = link.next_message(-1i32)
+    hang_up(move link)
+    answer
+}
+
+fn why_refused(body: std.bytes.Bytes) -> str {
+    let said = try { std.json.decode_bytes<Said>(body.view_of())? } catch { _ => Said {} }
+    said.refused ?? "unexpected answer"
+}
+
+fn tell_outcome(reply: std.json.Cursor) -> u8 needs { std.sys.Stdio } {
+    try {
+        if reply.kind()? == .Str {
+            let word = reply.as_str()?
+            if word == "dismissed" {
+                show("dismissed")
+                return DISMISSED
+            }
+            show(if word == "running" { "still running" } else { "not answered yet: it is still in front of them" })
+            return NOT_YET
+        }
+        if reply.opt_str("refused")? is .Some(why) { return complain(why) }
+        let ran = reply.field("ran")?.decode<Ran>()?
+        if ran.output != "" { show("${ran.output}\n") }
+        show("ran, exit ${ran.code}")
+        (ran.code & 255u32).to_u8()
+    } catch {
+        _ => complain("unexpected answer"),
+    }
+}
+
+fn prepare(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if asks_for_help(words) {
+        show(HOW_TO_PREPARE)
+        return 0u8
+    }
+    let result = words.len() > 0u64 && words[0u64] == "--result"
+    if result && words.len() > 2u64 { return complain("put the whole command in one pair of quotes\n\n${HOW_TO_PREPARE}") }
+    let read: Result<Preparing, str> = if result { .Ok(Preparing {}) } else { read_prepare(words) }
+    let asked = match read {
+        .Ok(asked) => Preparing { command: asked.command.clone(), why: asked.why.clone(), from: asked.from.clone() },
+        .Err(why) => return complain(why),
+    }
+    let .Some((socket, session)) = own_session() else {
+        return complain("this shell is not inside the terminal, so there is nobody to show the command to")
+    }
+    let message = if result {
+        let command: Option<str> = if words.len() > 1u64 { .Some(words[1u64].trim().clone()) } else { .None }
+        "{\"result\":{\"session\":${session},\"command\":${std.json.encode(command)}}}"
+    } else {
+        let from = if asked.from == "" { asking_agent() } else { asked.from }
+        let request = Request { command: asked.command, why: asked.why, from, cwd: here() }
+        "{\"prepare\":{\"session\":${session},\"request\":${std.json.encode(request)}}}"
+    }
+    let .Some(body) = ask_server(socket, message) else { return complain("the terminal closed before answering") }
+    try {
+        let answer = std.json.Cursor.new(body.view_of())
+        if answer.opt_field("result")? is .Some(answered) {
+            show("${answered.field("command")?.as_str()?}\n")
+            return tell_outcome(answered.field("reply")?)
+        }
+        if answer.opt_field("answer")? is .Some(reply) { return tell_outcome(reply) }
+        complain(why_refused(body))
+    } catch {
+        _ => complain("unexpected answer"),
+    }
+}
+
+fn here() -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_link("/proc/self/cwd")? } catch { _ => "/" }
+}
+
+fn beside(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if asks_for_help(words) {
+        show(HOW_TO_BESIDE)
+        return 0u8
+    }
+    if words.len() != 1u64 { return complain("put the whole command in one pair of quotes\n\n${HOW_TO_BESIDE}") }
+    let word = words[0u64].clone()
+    let wish = if word == "--read" {
+        "\"read\""
+    } else if word == "--close" {
+        "\"close\""
+    } else if word.starts_with("-") {
+        return complain("unknown option ${word}\n\n${HOW_TO_BESIDE}")
+    } else {
+        "{\"open\":${std.json.encode(Request { command: word, cwd: here() })}}"
+    }
+    let .Some((socket, session)) = own_session() else {
+        return complain("this shell is not inside the terminal, so there is nothing to open it beside")
+    }
+    let .Some(body) = ask_server(socket, "{\"beside\":{\"session\":${session},\"wish\":${wish}}}") else {
+        return complain("the terminal is no longer there")
+    }
+    let said = try { std.json.decode_bytes<Said>(body.view_of())? } catch { _ => Said {} }
+    if said.said is .Some(text) {
+        show(text)
+        return 0u8
+    }
+    complain(why_refused(body))
+}
+
+fn visited(argv: Vec<str>) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+    let .Some((socket, session)) = own_session() else { return false }
+    let answer = ask_server(socket, "{\"visit\":{\"session\":${session},\"argv\":${std.json.encode(argv)}}}")
+    answer is .Some(body) && is_only(body, "\"done\"")
+}
+
+fn open_address(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if words.len() != 1u64 { return complain("which address?") }
+    if visited(["open", words[0u64].clone()]) { return 0u8 }
+    complain("no window is showing this session, so open it yourself:\n${words[0u64]}")
+}
+
+fn go_by_ssh(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Stdio } {
+    let argv: Vec<str> = ["ssh"]
+    for word in words { argv.push(word.clone()) }
+    if ssh_alias(argv) is .None { return complain("which machine?") }
+    if visited(argv) { return 0u8 }
+    let all: Vec<str> = ["env"]
+    for word in argv { all.push(word.clone()) }
+    try { std.sys.exec_replace("/usr/bin/env", all, std.sys.Env.snapshot())? } catch { _ => {} }
+    complain("could not start ssh")
+}
+
+fn list_sessions(path: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    for about in sessions_at(path) {
+        let state = if about.open { "open   " } else if about.closing { "closing" } else { "hidden " }
+        show("${about.session}  ${state}  ${about.doing}")
+    }
+    0u8
+}
+
+fn stop_server(path: str) -> u8 needs { std.os.Libc, std.sys.Process } {
+    let _ = ask_server(path, "\"stop\"")
+    0u8
+}
+
+fn pass_through(path: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    try { std.os.write_raw_all(1i32, std.bytes.of_str("${GREETING}${VERSION}\n").view_of())? } catch { _ => return 1u8 }
+    renew(path)
+    let .Some(link) = reach_own(path) else { return 1u8 }
+    let Link { socket, ssh, .. } = move link
+    for one in move ssh { one.abort() }
+    let raw = GONE
+    for one in move socket { raw = std.os.into_raw(move one) }
+    defer { close_raw(mut raw) }
+    let poller = try { std.sys.Poll.open()? } catch { _ => return 1u8 }
+    for one in [0i32, raw] {
+        try { std.sys.Poll.register(mut poller, one, std.sys.Token { raw: one.to_u64() }, std.sys.Interest.of(.Readable))? } catch { _ => return 1u8 }
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let bytes = std.bytes.Bytes.with_capacity(65_536u64)
+    loop {
+        let _ = try { std.sys.Poll.wait(mut poller, mut ready, .None)? } catch { _ => return 1u8 }
+        for event in ready {
+            let from = event.token.raw.to_i32()
+            bytes.clear()
+            if read_raw(from, mut bytes) is .None { return 0u8 }
+            try { std.os.write_raw_all(if from == raw { 1i32 } else { raw }, bytes.view_of())? } catch { _ => return 0u8 }
+        }
+    }
+}
+
+test "what to prepare is read from the words after it" {
+    assert read_prepare(["sudo x", "--why", "to see"]) == .Ok(Preparing { command: "sudo x", why: "to see" })
+    assert read_prepare(["--why", "y", "--from", "me", "--", "-x"]) == .Ok(Preparing { command: "-x", why: "y", from: "me" })
+    assert read_prepare(["x"]) is .Err(_)
+    assert read_prepare(["sudo", "x", "--why", "y"]) is .Err(_)
+    assert read_prepare(["x", "--how", "y"]) is .Err(_)
+}

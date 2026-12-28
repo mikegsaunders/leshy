@@ -1,0 +1,111 @@
+namespace leshy
+
+const WORKING_CODE: str = "\x1b]9;4;3;\x07"
+const STOPPED_CODE: str = "\x1b]9;4;0;\x07"
+
+fn pushed_keys(term: vt.Terminal) -> str {
+    let bits = term.kitty_flags().bits()
+    if bits == 0u8 { "" } else { "\x1b[>${bits}u" }
+}
+
+fn modes_as_codes(modes: vt.Modes) -> str {
+    let codes = ""
+    let private: Vec<(bool, str)> = [
+        (modes.app_cursor, "1"), (modes.reverse_video, "5"), (modes.bracketed_paste, "2004"), (modes.focus_events, "1004"),
+        (modes.color_scheme_reports, "2031"), (modes.in_band_resize, "2048"),
+        (modes.mouse_tracking is .X10, "9"), (modes.mouse_tracking is .Normal, "1000"),
+        (modes.mouse_tracking is .Button, "1002"), (modes.mouse_tracking is .Any, "1003"),
+        (modes.mouse_encoding is .Utf8, "1005"), (modes.mouse_encoding is .Sgr, "1006"),
+        (modes.mouse_encoding is .Urxvt, "1015"), (modes.mouse_encoding is .SgrPixel, "1016"),
+    ]
+    for (on, number) in private {
+        if on { codes.push("\x1b[?${number}h") }
+    }
+    codes.push(if modes.alt_scroll { "\x1b[?1007h" } else { "\x1b[?1007l" })
+    if modes.app_keypad { codes.push("\x1b=") }
+    if modes.insert_mode { codes.push("\x1b[4h") }
+    if modes.newline_mode { codes.push("\x1b[20h") }
+    match modes.modify_other_keys {
+        .Off => {}
+        .Other => codes.push("\x1b[>4;1m"),
+        .All => codes.push("\x1b[>4;2m"),
+    }
+    codes
+}
+
+fn whole_screen(mut term: vt.Terminal, scrollback: u64) -> str {
+    let codes = ""
+    let modes = term.modes
+    if modes.screen is .Alternate {
+        term.modes.screen = .Primary
+        term.modes.origin = false
+        term.modes.left_right_margin = false
+        codes.push(term.format_vt(scrollback))
+        codes.push(pushed_keys(term))
+        term.modes = modes
+        codes.push("\x1b[?1049h")
+    }
+    codes.push(term.format_vt(scrollback))
+    codes.push(pushed_keys(term))
+    codes.push(modes_as_codes(modes))
+    if term.title() != "" { codes.push("\x1b]2;${visible(term.title())}\x07") }
+    codes
+}
+
+fn everything_said(term: vt.Terminal) -> str { term.format_plain(std.u64.MAX) }
+
+fn dressed_terminal(size: Size, scrollback: u64) -> vt.Terminal {
+    let term = vt.Terminal.with_config(vt.Config {
+        size: vt.GridSize { rows: size.rows.to_u64(), cols: size.cols.to_u64() },
+        scrollback: .Lines(scrollback), color_scheme: .Dark,
+    })
+    let theme = spacedust()
+    let palette = vt.Palette.default_dark()
+    for i in 0..16u64 { palette.base_ansi[i] = as_rgb(theme.ansi[i]) }
+    palette.base_fg = as_rgb(theme.fg)
+    palette.base_bg = as_rgb(theme.bg)
+    palette.base_cursor = as_rgb(theme.cursor)
+    term.set_palette(move palette)
+    fit_terminal(mut term, size)
+    term
+}
+
+fn as_rgb(colour: ui.terminal.Srgb) -> vt.Rgb { vt.Rgb { r: colour.r, g: colour.g, b: colour.b } }
+
+fn fit_terminal(mut term: vt.Terminal, size: Size) {
+    let pixels: Option<vt.PixelSize> = if size.cell_width > 0u32 {
+        .Some(vt.PixelSize { width: size.cols.to_u32() * std.num.min(size.cell_width, 256u32), height: size.rows.to_u32() * std.num.min(size.cell_height, 256u32) })
+    } else {
+        .None
+    }
+    term.resize_with_pixels(vt.GridSize { rows: size.rows.to_u64(), cols: size.cols.to_u64() }, pixels)
+}
+
+test "a screen is the same again after it was sent as codes" {
+    let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    for i in 0..20u64 { term.feed_str("line ${i}\r\n") }
+    term.feed_str("\x1b]2;a title\x07\x1b[?2004h$ \x1b[31mred")
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    assert everything_said(again) == everything_said(term)
+    assert again.title() == "a title"
+    assert again.modes().bracketed_paste
+    assert again.cursor().col == term.cursor().col
+}
+
+test "what a full-screen program covers is still there when it ends" {
+    let size = Size { cols: 40u16, rows: 6u16 }
+    let term = dressed_terminal(size, 1000u64)
+    for i in 0..20u64 { term.feed_str("line ${i}\r\n") }
+    let before = everything_said(term)
+    term.feed_str("\x1b[?1049h\x1b[2J\x1b[Heditor\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[>1u")
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    assert everything_said(again).contains("editor")
+    assert again.modes().mouse_tracking is .Button && again.modes().app_cursor
+    assert pushed_keys(again) == "\x1b[>1u"
+    again.feed_str("\x1b[<u\x1b[?1049l")
+    assert everything_said(again) == before
+    assert term.modes().screen is .Alternate
+}

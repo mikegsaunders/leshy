@@ -1,0 +1,157 @@
+namespace leshy
+
+const HANG_UP: i32 = 1i32
+const MOST_READ: u64 = 262_144u64
+const GONE: i32 = -1i32
+
+shareable extern service Kernel {
+    fn leave_terminal() -> i32 = "setsid";
+    fn front_of(terminal: i32) -> i32 = "tcgetpgrp";
+    fn signal_group(group: i32, signal: i32) -> i32 = "killpg";
+    fn go_to(folder: std.ffi.CStr) -> i32 = "chdir";
+    fn memory(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create";
+    fn watch(pid: i32, flags: u32) -> i32 = "pidfd_open";
+    fn spawn(argv: [u8], cwd: [u8], env: [u8], unset: [u8], clear_env: i32, cells: u32, pixels: u32, mut terminal: i32, mut pid: i32) -> i32 = "blood_pty_spawn";
+    fn resize(terminal: i32, cells: u32, pixels: u32) -> i32 = "blood_pty_resize";
+    fn ended(pid: i32, mut kind: i32, mut value: u32) -> i32 = "blood_pty_try_wait";
+}
+
+struct Shell {
+    terminal: i32,
+    pid: i32,
+    watch: i32,
+    unsent: std.bytes.Bytes,
+}
+
+fn read_raw(raw: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.os.Libc } {
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    try {
+        let length = into.read_from_fd_upto(fd, MOST_READ)?
+        if length == 0u64 { .None } else { .Some(length) }
+    } catch {
+        std.os.Errno { code } => if code == std.os.EAGAIN { .Some(0u64) } else { .None }
+    }
+}
+
+fn write_raw(raw: i32, bytes: [u8]) -> Option<u64> needs { std.os.Libc } {
+    let sent = 0u64
+    while sent < bytes.len() {
+        let end = std.num.min(bytes.len(), sent + 65_536u64)
+        let more: Option<u64> = try {
+            let count = std.os.Libc.write(raw, bytes[sent..end])?
+            .Some(if count > 0i64 { count.to_u64() } else { 0u64 })
+        } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN || code == std.os.EINTR { .Some(0u64) } else { .None }
+        }
+        let .Some(count) = more else { return .None }
+        if count == 0u64 { break }
+        sent += count
+    }
+    .Some(sent)
+}
+
+fn close_raw(mut raw: i32) needs { std.os.Libc } {
+    if raw < 0i32 { return }
+    std.os.close_quiet(move std.os.from_raw(raw))
+    raw = GONE
+}
+
+fn keep_through_exec(raw: i32, keep: bool) needs { std.os.Libc } {
+    try {
+        let _ = std.os.Libc.fcntl(raw, std.os.F_SETFD, if keep { 0i32 } else { std.os.FD_CLOEXEC })?
+    } catch { _ => {} }
+}
+
+fn without_waiting(raw: i32) needs { std.os.Libc } {
+    try { std.os.fcntl_nonblocking(raw, true)? } catch { _ => {} }
+}
+
+fn drop_front(mut bytes: std.bytes.Bytes, count: u64) {
+    if count == 0u64 { return }
+    let rest = bytes.len() - count
+    bytes.copy_within(0u64, count, rest)
+    bytes.truncate(rest)
+}
+
+fn paired(high: u32, low: u32) -> u32 { (high << 16u32) | (low & 0xffffu32) }
+
+fn cells_of(size: Size) -> u32 { paired(size.rows.to_u32(), size.cols.to_u32()) }
+
+fn pixels_of(size: Size) -> u32 {
+    let across = std.num.min(size.cell_width, 256u32) * size.cols.to_u32()
+    let down = std.num.min(size.cell_height, 256u32) * size.rows.to_u32()
+    paired(std.num.min(down, 65_535u32), std.num.min(across, 65_535u32))
+}
+
+fn ended_by_nul(words: Vec<str>) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    for word in words {
+        all.push_str(word)
+        all.push_byte(0u8)
+    }
+    all
+}
+
+fn open_shell(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size: Size) -> Result<Shell, str> needs { Kernel, std.os.Libc } {
+    let entries: Vec<str> = []
+    for (name, value) in environment {
+        if name != "" && !name.contains("=") && !name.contains("\0") && !value.contains("\0") { entries.push("${name}=${value}") }
+    }
+    let argv = ended_by_nul(words)
+    let cwd = if folder == "" { std.bytes.Bytes.new() } else { ended_by_nul([folder.clone()]) }
+    let entries = ended_by_nul(entries)
+    let none = std.bytes.Bytes.new()
+    let (terminal, pid) = (GONE, GONE)
+    let failed = Kernel.spawn(
+        argv.view_of(), cwd.view_of(), entries.view_of(), none.view_of(), 1i32, cells_of(size), pixels_of(size), mut terminal, mut pid,
+    )
+    if failed != 0i32 || terminal < 0i32 || pid <= 0i32 {
+        return .Err(if failed == std.os.ENOENT { "nothing by that name is here" } else { "error ${failed}" })
+    }
+    .Ok(shell_at(terminal, pid))
+}
+
+fn shell_at(terminal: i32, pid: i32) -> Shell needs { Kernel, std.os.Libc } {
+    keep_through_exec(terminal, false)
+    without_waiting(terminal)
+    let watch = Kernel.watch(pid, 0u32)
+    if watch >= 0i32 { keep_through_exec(watch, false) }
+    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new() }
+}
+
+fn exit_code(pid: i32) -> Option<u32> needs { Kernel } {
+    let (kind, value) = (0i32, 0u32)
+    if Kernel.ended(pid, mut kind, mut value) == 0i32 { return .None }
+    .Some(if kind == 1i32 { value } else if kind == 2i32 { 128u32 + value } else { 1u32 })
+}
+
+fn Shell.hang_up(shell: Shell) needs { Kernel } {
+    let front = if shell.terminal >= 0i32 { Kernel.front_of(shell.terminal) } else { GONE }
+    if front > 1i32 && front != shell.pid { let _ = Kernel.signal_group(front, HANG_UP) }
+    if shell.pid > 1i32 { let _ = Kernel.signal_group(shell.pid, HANG_UP) }
+}
+
+fn Shell.flush(mut shell: Shell) needs { std.os.Libc } {
+    if shell.unsent.len() == 0u64 { return }
+    if shell.terminal < 0i32 {
+        shell.unsent.clear()
+        return
+    }
+    match write_raw(shell.terminal, shell.unsent.view_of()) {
+        .Some(sent) => drop_front(mut shell.unsent, sent),
+        .None => shell.unsent.clear(),
+    }
+}
+
+test "a size is told to the shell in cells and pixels" {
+    let size = Size { cols: 80u16, rows: 24u16, cell_width: 9u32, cell_height: 19u32 }
+    assert cells_of(size) == 24u32 * 65_536u32 + 80u32
+    assert pixels_of(size) == 456u32 * 65_536u32 + 720u32
+}
+
+test "what was sent is taken off the front" {
+    let bytes = std.bytes.Bytes.from_vec(std.bytes.of_str("hello"))
+    drop_front(mut bytes, 2u64)
+    assert (bytes.to_str() ?? "") == "llo"
+}

@@ -1,0 +1,159 @@
+namespace leshy
+
+@derive(std.Json)
+struct Settled {
+    id: u64,
+    command: str,
+    code: Option<u32>,
+    text: str,
+    dismissed: bool,
+}
+
+@derive(std.Json)
+struct Carried {
+    id: u64,
+    launch: Launch,
+    size: Size,
+    side: Option<Companion>,
+    parent: u64,
+    terminal: i32,
+    pid: i32,
+    code: Option<u32>,
+    offer: Option<str>,
+    answers: Vec<Settled>,
+    running: Foreground,
+    front: i32,
+    closed_for: Option<u64>,
+    working: bool,
+    unseen: bool,
+    wants: bool,
+    note: Noted,
+    screen: str,
+}
+
+@derive(std.Json)
+struct Estate {
+    next: u64,
+    lock: i32,
+    sessions: Vec<Carried>,
+}
+
+fn settled(answer: Answered) -> Settled {
+    let (code, text, dismissed): (Option<u32>, str, bool) = match answer.outcome {
+        .Ran { code, output } => (.Some(code), output.clone(), false),
+        .Refused(why) => (.None, why.clone(), false),
+        _ => (.None, "", true),
+    }
+    Settled { id: answer.id, command: answer.command.clone(), code, text, dismissed }
+}
+
+fn answered(settled: Settled) -> Answered {
+    let outcome: Reply = if settled.code is .Some(code) {
+        .Ran { code, output: settled.text.clone() }
+    } else if settled.dismissed {
+        .Dismissed
+    } else {
+        .Refused(settled.text.clone())
+    }
+    Answered { id: settled.id, command: settled.command.clone(), outcome }
+}
+
+fn Server.packed(mut server: Server, now: u64) -> Estate {
+    let sessions: Vec<Carried> = []
+    for s in 0..server.sessions.len() {
+        if server.sessions[s].over || server.sessions[s].launch.passing { continue }
+        let screen = whole_screen(mut server.sessions[s].term, server.sessions[s].launch.scrollback)
+        let held = server.sessions[s]
+        let answers: Vec<Settled> = []
+        for answer in held.answers { answers.push(settled(answer)) }
+        let closed_for: Option<u64> = if held.closing is .Some(at) { .Some(elapsed(at, now)) } else { .None }
+        sessions.push(Carried {
+            id: held.id, launch: held.launch.clone(), size: held.size, side: held.side.clone(), parent: held.parent,
+            terminal: held.shell.terminal, pid: held.shell.pid, code: held.code, offer: held.offer.clone(), answers,
+            running: held.running.clone(), front: held.front, closed_for, working: held.doing.working, unseen: held.unseen,
+            wants: held.wants, note: held.note.clone(), screen,
+        })
+    }
+    Estate { next: server.next, lock: server.lock, sessions }
+}
+
+fn Server.can_move(server: Server, program: Program) -> bool {
+    if "${program.version}" != VERSION || program.build == server.build { return false }
+    for held in server.sessions {
+        if server.watchers(held.id) > 0u64 || held.asks.len() > 0u64 || held.prepared != 0u64 { return false }
+        if held.ended_at is .Some(_) && held.parent == 0u64 { return false }
+    }
+    true
+}
+
+fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs {
+    Kernel, std.os.Libc, std.sys.Env, std.sys.ProcSys,
+} {
+    if !server.can_move(program) { return }
+    let estate = server.packed(now)
+    let memory = Kernel.memory(c"leshy", 0u32)
+    if memory < 0i32 { return }
+    defer { close_raw(mut memory) }
+    let text = std.json.encode(estate)
+    let written = try {
+        std.os.write_raw_all(memory, std.bytes.of_str(text).view_of())?
+        true
+    } catch { _ => false }
+    if !written { return }
+    let moving = framed(MESSAGE, std.bytes.of_str("\"moving\"").view_of())
+    if write_raw(server.callers[c].socket, moving.view_of()) is .None { return }
+    for held in server.sessions { keep_through_exec(held.shell.terminal, true) }
+    keep_through_exec(server.lock, true)
+    try {
+        std.sys.exec_replace(program.path, [program.path.clone(), "server", "${memory}"], std.sys.Env.snapshot())?
+    } catch { _ => {} }
+    for held in server.sessions { keep_through_exec(held.shell.terminal, false) }
+    keep_through_exec(server.lock, false)
+}
+
+fn handed_over(raw: i32) -> Option<Estate> needs { std.os.Libc } {
+    let all = std.bytes.Bytes.new()
+    let at = 0u64
+    try {
+        loop {
+            let count = all.read_at(raw, at, 1_048_576u64)?
+            if count == 0u64 { break }
+            at += count
+        }
+        let done = raw
+        close_raw(mut done)
+        .Some(std.json.decode_bytes<Estate>(all.view_of())?)
+    } catch {
+        _ => .None,
+    }
+}
+
+fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+    for one in sessions {
+        let shell = if one.code is .None {
+            shell_at(one.terminal, one.pid)
+        } else {
+            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new() }
+        }
+        if one.code is .Some(_) {
+            let unused = one.terminal
+            close_raw(mut unused)
+        }
+        if shell.terminal >= 0i32 { server.listen_for(shell.terminal, false, false) }
+        if shell.watch >= 0i32 { server.listen_for(shell.watch, false, false) }
+        let term = dressed_terminal(one.size, one.launch.scrollback)
+        term.feed_str(one.screen)
+        let unused: Vec<vt.Event> = []
+        term.drain_events(mut unused)
+        let answers: Vec<Answered> = []
+        for answer in one.answers { answers.push(answered(answer)) }
+        let closing: Option<u64> = if one.closed_for is .Some(length) { .Some(less(now, length)) } else { .None }
+        let ended_at: Option<u64> = if one.code is .Some(_) { .Some(now) } else { .None }
+        server.sessions.push(Held {
+            id: one.id, launch: one.launch.clone(), size: one.size, parent: one.parent, prepared: 0u64, side: one.side.clone(), shell: move shell, term: move term,
+            code: one.code, ended_at, silent: one.code is .Some(_), told_parent: one.code is .Some(_), over: false,
+            heard: now, looked: now, typed: 0u64, offer: one.offer.clone(), asks: [], answers: move answers, running: one.running.clone(), front: one.front,
+            closing, doing: Doing { working: one.working, ended: false, rang: false }, unseen: one.unseen, wants: one.wants, note: one.note.clone(),
+        })
+    }
+}

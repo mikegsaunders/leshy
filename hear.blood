@@ -1,6 +1,6 @@
 namespace leshy
 
-fn App.hear(mut app: App, wire: u64, frame: Frame, now: u64) {
+fn App.hear(mut app: App, wire: u64, frame: Frame, limits: Option<ui.terminal.KittyTransferLimits>, now: u64) needs { ui.terminal.KittyTransferSys } {
     let at = app.screen_at(wire)
     if at == NOTHING { return }
     if frame.kind == MESSAGE {
@@ -11,7 +11,15 @@ fn App.hear(mut app: App, wire: u64, frame: Frame, now: u64) {
     if frame.kind == SCREEN {
         app.screens[at].pane.feed_deferred(std.bytes.of_str(START_AFRESH).view_of(), now, mut actions)
     }
-    app.screens[at].pane.feed_deferred(frame.body.view_of(), now, mut actions)
+    if limits is .Some(limits) {
+        app.screens[at].pane.feed_local_deferred(frame.body.view_of(), now, limits, mut actions)
+    } else {
+        app.screens[at].pane.feed_deferred(frame.body.view_of(), now, mut actions)
+    }
+    if app.screens[at].from_top && app.screens[at].pane.has_pending_snapshot() {
+        app.screens[at].pane.term.scroll(.Top)
+        app.screens[at].pane.snap_dirty = true
+    }
     app.act(at, move actions, false)
 }
 
@@ -71,7 +79,7 @@ fn App.take_size(mut app: App, wire: u64, t: u64, base: bool, size: Size, now: u
     app.screens[at].pane.term.resize_with_pixels(grid, app.screens[at].pane.term.pixel_size())
     app.screens[at].pane.set_metrics(app.metrics, app.font_size)
     app.screens[at].pane.dirty = true
-    if !base || t != app.at || app.tabs[t].side is .Some(_) { return }
+    if !app.theirs || !base || t != app.at || app.tabs[t].side is .Some(_) { return }
     if app.whole.cols == grid.cols && app.whole.rows == grid.rows {
         app.fitting = .None
         return
@@ -104,7 +112,7 @@ fn App.take_ask(mut app: App, t: u64, ask: Ask, now: u64) {
 }
 
 fn App.show_running(mut app: App, t: u64, box: AskBox, session: u64, now: u64) {
-    let wire = app.add_screen(true)
+    let wire = app.add_screen()
     app.tabs[t].box = .Some(AskBox { started: true, wire, since: if box.started { box.since } else { now }, ..box.clone() })
     app.todo.push(.Follow { wire, machine: app.tabs[t].machine.clone(), session })
 }
@@ -129,7 +137,7 @@ fn App.take_beside(mut app: App, t: u64, side: Companion) {
         if before.session == side.session { return }
         app.drop_screen(before.wire)
     }
-    let wire = app.add_screen(true)
+    let wire = app.add_screen()
     app.tabs[t].side = .Some(Beside { session: side.session, wire, command: side.command.clone(), code: .None, focused: false })
     app.todo.push(.Follow { wire, machine: app.tabs[t].machine.clone(), session: side.session })
 }
@@ -173,17 +181,12 @@ fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
         }
         return
     }
-    let joined = app.screens[app.screen_at(wire)].joined
-    if !joined {
-        app.remove(t, now)
-        return
-    }
     if tab.session == 0u64 {
         let name = ssh_alias(tab.machine) ?? "felicitty"
         let unserved = trouble.contains("not found") || trouble.contains("No such file") || trouble.contains("another version")
         if unserved && tab.machine.len() > 0u64 {
             let argv = tab.machine.clone()
-            let at = if app.joining { app.open([], "", .Some(command_line(argv))) } else { app.open_plain(argv, name) }
+            let at = app.open([], "", .Some(command_line(argv)))
             if t == app.at { app.go_to(at, now) }
             app.remove(t, now)
             return
@@ -194,11 +197,4 @@ fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
     }
     app.tabs[t].away = true
     app.tabs[t].tried = now
-}
-
-fn App.open_plain(mut app: App, argv: Vec<str>, name: str) -> u64 {
-    let at = app.add_tab(false, 0u64, [], name)
-    app.tabs[at].running = Foreground { argv: argv.clone(), folder: "" }
-    app.todo.push(.Program { wire: app.tabs[at].base, argv: argv.clone(), grid: grid_of(app.whole) })
-    at
 }

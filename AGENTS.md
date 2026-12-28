@@ -9,8 +9,16 @@ board, project `leshy` (LSH): read a task before starting it, and keep details t
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
   and leaves pictures in `target/window`: look at them. Most join a felicitty of their own, built with
   `cargo build` in `~/dev/felicitty`. Never test against Mike's felicitty.
-- `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
-  `carry_out` in `main.blood` does them, through `Wires`, which owns every shell and connection.
+- `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
+- leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
+  shell, on one thread, and outlives the window. The window only ever talks to a server: leshy's own, or
+  felicitty's after `leshy attach`. Both speak felicitty's protocol 6, so `felicitty prepare` works inside
+  leshy too. leshy's files are its own: `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`.
+- In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
+  `carry_out` in `main.blood` does them, through `Wires`, which owns every connection.
+- A panic in the server ends every shell, so nothing a program prints or a client sends may cause one.
+- The server sends a screen as ordinary terminal codes (`whole.blood`), including what a full-screen
+  program covers. Handing over to a new build (`carry.blood`) sends the same codes through memory.
 - Bars, boxes and the palette are text: they are written on a `Sheet`, then fed to a pane as codes.
 - Blood is pre-alpha and breaks old code between releases, so stay on the version in `package.lock`
   until there is a reason to move. Its guide for agents is `~/.blood/default/share/skill/SKILL.md`.

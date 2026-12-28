@@ -1,0 +1,323 @@
+namespace leshy
+
+const MOST_LETTERS: u64 = 4000u64
+const MOST_OUTPUT: u64 = 24_576u64
+const MOST_ANSWERS: u64 = 8u64
+const BLANK_LETTERS: [u32; 5] = [0x115fu32, 0x1160u32, 0x2800u32, 0x3164u32, 0xffa0u32]
+const LEFT_BEHIND: [str; 5] = ["SSH_TTY", "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET"]
+const PROGRAM_VERSION: str = "0.1.0"
+
+@derive(std.Eq)
+enum Reply {
+    Ran { code: u32, output: str },
+    Dismissed,
+    Refused(str),
+    Waiting,
+    Running,
+}
+
+@derive(std.Eq)
+struct Answered {
+    id: u64,
+    command: str,
+    outcome: Reply,
+}
+
+struct Asking {
+    ask: Ask,
+    askers: Vec<u64>,
+}
+
+struct Doing {
+    working: bool,
+    ended: bool,
+    rang: bool,
+}
+
+@derive(std.Json, std.Eq)
+struct Noted {
+    folder: str = "",
+    shell: Vec<str> = [],
+    scrollback: u64 = 10_000u64,
+    run: Option<str> = .None,
+    agent: Option<str> = .None,
+    conversation: Option<str> = .None,
+    offered: bool = false,
+    seen: u64 = 0u64,
+    uncollected: bool = false,
+}
+
+struct Held {
+    id: u64,
+    launch: Launch,
+    size: Size,
+    parent: u64,
+    prepared: u64,
+    side: Option<Companion>,
+    shell: Shell,
+    term: vt.Terminal,
+    code: Option<u32>,
+    ended_at: Option<u64>,
+    silent: bool,
+    told_parent: bool,
+    over: bool,
+    heard: u64,
+    looked: u64,
+    typed: u64,
+    offer: Option<str>,
+    asks: Vec<Asking>,
+    answers: Vec<Answered>,
+    running: Foreground,
+    front: i32,
+    closing: Option<u64>,
+    doing: Doing,
+    unseen: bool,
+    wants: bool,
+    note: Noted,
+}
+
+fn needs_you(before: bool, doing: Doing) -> bool {
+    doing.rang || (!doing.working && (before || doing.ended))
+}
+
+fn Held.report(mut held: Held, working: bool) {
+    if held.doing.working && !working { held.doing.ended = true }
+    held.doing.working = working
+}
+
+fn Held.take_news(mut held: Held) {
+    held.unseen = needs_you(held.unseen, held.doing)
+    held.wants = needs_you(held.wants, held.doing)
+    held.doing.ended = false
+    held.doing.rang = false
+}
+
+fn Held.progress(held: Held) -> str {
+    if held.doing.working { WORKING_CODE } else if held.unseen { "${WORKING_CODE}${STOPPED_CODE}" } else { STOPPED_CODE }
+}
+
+fn Held.write(mut held: Held, bytes: [u8]) needs { std.os.Libc } {
+    held.shell.unsent.push_bytes(bytes)
+    held.shell.flush()
+}
+
+fn Held.standing(held: Held, home: str) -> Standing {
+    let agent = agent_in(held.running.argv)
+    let (asked, running): (Option<str>, Option<str>) = (.None, .None)
+    for each in held.asks {
+        if each.ask.running is .None {
+            if asked is .None { asked = .Some(each.ask.request.command.clone()) }
+        } else if running is .None {
+            running = .Some(each.ask.request.command.clone())
+        }
+    }
+    let wants = held.wants || asked is .Some(_)
+    let folder = folder_name(held.running.folder, home)
+    let name = match agent {
+        .Some(agent) => given_name(held.term.title(), agent) ?? folder,
+        .None => folder,
+    }
+    let command: Option<str> = if asked is .Some(_) { asked.clone() } else if wants { .None } else { running.clone() }
+    Standing {
+        agent: agent.clone(), name, conversation: held.note.conversation.clone(),
+        working: running is .Some(_) || held.doing.working, wants, command,
+    }
+}
+
+fn Held.result(held: Held, command: Option<str>) -> Option<Answered> {
+    let best: Option<Answered> = .None
+    for answer in held.answers {
+        if command is .Some(wanted) && wanted != answer.command { continue }
+        if best is .Some(earlier) && earlier.id > answer.id { continue }
+        best = .Some(Answered { id: answer.id, command: answer.command.clone(), outcome: answer.outcome.clone() })
+    }
+    for each in held.asks {
+        if command is .Some(wanted) && wanted != each.ask.request.command { continue }
+        if best is .Some(earlier) && earlier.id > each.ask.id { continue }
+        let outcome: Reply = if each.ask.running is .Some(_) { .Running } else { .Waiting }
+        best = .Some(Answered { id: each.ask.id, command: each.ask.request.command.clone(), outcome })
+    }
+    best
+}
+
+fn blank(letter: u32) -> bool {
+    if letter == ' ' { return false }
+    for known in BLANK_LETTERS {
+        if known == letter { return true }
+    }
+    std.text.is_whitespace(std.text.Char(letter)) || ui.tokens.scalar_width(letter) == 0u64
+}
+
+fn one_line(text: str) -> str {
+    let line = ""
+    let count = 0u64
+    for word in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+        if word == "" { continue }
+        if line != "" { line.push(" ") }
+        for letter in word.chars() {
+            if blank(letter) || count >= MOST_LETTERS { continue }
+            count += 1u64
+            line.push(std.text.from_scalar(letter))
+        }
+    }
+    line
+}
+
+fn checked(request: Request) -> Result<Request, str> {
+    let command = request.command.trim().clone()
+    if command == "" { return .Err("there is no command") }
+    if letters_in(command) > MOST_LETTERS { return .Err("the command is longer than ${MOST_LETTERS} characters") }
+    for letter in command.chars() {
+        let number: u32 = letter
+        if blank(number) || number < 32u32 { return .Err("the command must be one line of visible text, without character ${number}") }
+    }
+    .Ok(Request { command, why: one_line(request.why), from: one_line(request.from), cwd: request.cwd.clone() })
+}
+
+fn last_part_of(output: str) -> str {
+    let end = output.len()
+    while end > 0u64 && output.byte(end - 1u64) <= 32u8 { end -= 1u64 }
+    if end <= MOST_OUTPUT { return output[0u64..end].clone() }
+    let start = end - MOST_OUTPUT
+    while start < end && (output.byte(start) & 0xc0u8) == 0x80u8 { start += 1u64 }
+    let line = start
+    while line < end && output.byte(line) != '\n' { line += 1u64 }
+    if line < end { start = line + 1u64 }
+    "(earlier output left out)\n${output[start..end]}"
+}
+
+fn value_in(variables: Vec<(str, str)>, name: str) -> str {
+    for (key, value) in variables {
+        if key == name { return value.clone() }
+    }
+    ""
+}
+
+fn put_in(mut variables: Vec<(str, str)>, name: str, value: str) {
+    for i in 0..variables.len() {
+        if variables[i].0 == name {
+            variables[i] = (name.clone(), value.clone())
+            return
+        }
+    }
+    variables.push((name.clone(), value.clone()))
+}
+
+fn with_folder(path: str, folder: str) -> str {
+    for each in path.split(":") {
+        if each == folder { return path.clone() }
+    }
+    if path == "" { folder.clone() } else { "${folder}:${path}" }
+}
+
+fn surroundings(launch: Launch, own: Vec<(str, str)>, socket: str, asker: u64, folder: str, browser: str) -> Vec<(str, str)> {
+    let variables: Vec<(str, str)> = []
+    if launch.env.len() == 0u64 {
+        for (name, value) in own { variables.push((name.clone(), value.clone())) }
+    } else {
+        for pair in launch.env {
+            if pair.len() == 2u64 { put_in(mut variables, pair[0u64], pair[1u64]) }
+        }
+    }
+    let kept: Vec<(str, str)> = []
+    for (name, value) in variables {
+        if !one_of(LEFT_BEHIND, name) { kept.push((name.clone(), value.clone())) }
+    }
+    put_in(mut kept, "TERM", "xterm-256color")
+    put_in(mut kept, "COLORTERM", "truecolor")
+    put_in(mut kept, "ConEmuANSI", "ON")
+    put_in(mut kept, "TERM_PROGRAM", "leshy")
+    put_in(mut kept, "TERM_PROGRAM_VERSION", PROGRAM_VERSION)
+    put_in(mut kept, "FELICITTY_SOCKET", socket)
+    put_in(mut kept, "FELICITTY_SESSION", "${asker}")
+    if value_in(kept, "DISPLAY") == "" && value_in(kept, "WAYLAND_DISPLAY") == "" && value_in(kept, "BROWSER") == "" && browser != "" {
+        put_in(mut kept, "BROWSER", browser)
+    }
+    if folder != "" { put_in(mut kept, "PATH", with_folder(value_in(kept, "PATH"), folder)) }
+    kept
+}
+
+fn words_to_start(launch: Launch, shell: str) -> Vec<str> {
+    let words = launch.shell.clone()
+    let shell = if shell == "" { "/bin/sh" } else { shell.clone() }
+    if words.len() == 0u64 { words = if launch.run is .Some(_) { [shell] } else { [shell, "-l"] } }
+    if launch.run is .Some(line) {
+        words.push("-i")
+        words.push("-c")
+        words.push(line.clone())
+    }
+    words
+}
+
+fn way_back(note: Noted, shared: bool) -> Option<str> {
+    if note.agent != .Some("claude") { return .None }
+    if note.conversation is .Some(id) { return .Some("claude --resume ${id}") }
+    .Some(if shared { "claude --resume" } else { "claude --continue" })
+}
+
+fn plain_id(id: str) -> bool {
+    if id == "" || id.byte(0u64) == '-' { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+        if !plain { return false }
+    }
+    true
+}
+
+test "a session wants you when its work ends or it rings, until it works again" {
+    assert !needs_you(false, Doing { working: false, ended: false, rang: false })
+    assert needs_you(false, Doing { working: false, ended: true, rang: false })
+    assert needs_you(true, Doing { working: false, ended: false, rang: false })
+    assert !needs_you(true, Doing { working: true, ended: false, rang: false })
+    assert needs_you(false, Doing { working: true, ended: false, rang: true })
+}
+
+fn ask(command: str) -> Result<Request, str> { checked(Request { command: command.clone() }) }
+
+test "only one visible line can be put in front of you" {
+    assert ask(" sudo true ") is .Ok(request) && request.command == "sudo true"
+    assert ask("  ") is .Err(_)
+    assert ask("one\ntwo") is .Err(_)
+    assert ask("rm \u{202e}x") is .Err(_)
+    assert ask("rm \u{3164}x") is .Err(_)
+    assert ask("echo é 漢字") is .Ok(_)
+    let tidy = checked(Request { command: "x", why: "a\n  b\u{200b}", from: "" })
+    assert tidy is .Ok(request) && request.why == "a b"
+}
+
+test "only the end of a long output is kept, in whole lines" {
+    assert last_part_of("short\n\n") == "short"
+    let long = ""
+    for i in 0..5000u64 { long.push("line ${i}\n") }
+    let kept = last_part_of(long)
+    assert kept.starts_with("(earlier output left out)\nline ")
+    assert kept.ends_with("line 4999")
+    assert kept.len() < MOST_OUTPUT + 40u64
+}
+
+test "a session is told where it is, and not where the server was started" {
+    let launch = Launch { shell: [], scrollback: 1u64, cwd: "/", env: [["PATH", "/bin"], ["TMUX", "x"], ["DISPLAY", ":1"]], run: .None }
+    let told = surroundings(launch, [("SECRET", "of the server")], "/run/sock", 7u64, "/opt/leshy", "/run/browser")
+    assert value_in(told, "FELICITTY_SESSION") == "7"
+    assert value_in(told, "PATH") == "/opt/leshy:/bin"
+    assert value_in(told, "TMUX") == "" && value_in(told, "SECRET") == "" && value_in(told, "BROWSER") == ""
+    let far = surroundings(Launch { env: [], ..launch }, [("PATH", "/opt/leshy:/bin")], "/run/sock", 7u64, "/opt/leshy", "/run/browser")
+    assert value_in(far, "PATH") == "/opt/leshy:/bin" && value_in(far, "BROWSER") == "/run/browser"
+}
+
+test "a command runs in the shell that was asked for" {
+    let launch = Launch { shell: [], scrollback: 1u64, cwd: "/", env: [], run: .None }
+    assert words_to_start(launch, "/bin/zsh") == ["/bin/zsh", "-l"]
+    assert words_to_start(Launch { run: .Some("ls"), ..launch.clone() }, "/bin/zsh") == ["/bin/zsh", "-i", "-c", "ls"]
+    assert words_to_start(Launch { shell: ["fish"], ..launch.clone() }, "") == ["fish"]
+}
+
+test "a conversation is offered again after a restart" {
+    let note = Noted { agent: .Some("claude"), conversation: .Some("ab-1") }
+    assert way_back(note, true) == .Some("claude --resume ab-1")
+    assert way_back(Noted { conversation: .None, ..note.clone() }, false) == .Some("claude --continue")
+    assert way_back(Noted { conversation: .None, ..note.clone() }, true) == .Some("claude --resume")
+    assert way_back(Noted {}, false) == .None
+    assert plain_id("0a-b") && !plain_id("-x") && !plain_id("a;b") && !plain_id("")
+}

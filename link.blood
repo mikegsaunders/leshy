@@ -24,9 +24,14 @@ struct Size {
 
 @derive(std.Json, std.Eq)
 struct Standing {
+    agent: Option<str> = .None,
     name: str = "",
+    conversation: Option<str> = .None,
     working: bool = false,
     wants: bool = false,
+    command: Option<str> = .None,
+    ready: bool = false,
+    suggests: Option<str> = .None,
 }
 
 @derive(std.Json, std.Eq)
@@ -37,6 +42,7 @@ struct About {
     closing: bool = false,
     seen: u64 = 0u64,
     standing: Standing = Standing {},
+    typing: bool = false,
 }
 
 @derive(std.Json, std.Eq, Copy)
@@ -86,13 +92,13 @@ struct News {
     sessions: Option<Vec<About>> = .None,
 }
 
-@derive(std.Json)
+@derive(std.Json, std.Eq)
 struct Launch {
     shell: Vec<str>,
     scrollback: u64,
-    cwd: str,
-    env: Vec<Vec<str>>,
-    run: Option<str>,
+    cwd: str = "",
+    env: Vec<Vec<str>> = [],
+    run: Option<str> = .None,
     passing: bool = false,
 }
 
@@ -197,12 +203,14 @@ fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
     }
 }
 
-fn dial_over_ssh(machine: Vec<str>, folder: str, program: str) -> Option<Link> needs { std.sys.Process } {
+fn dial_over_ssh(machine: Vec<str>, folder: str, program: str, leshy_first: bool) -> Option<Link> needs { std.sys.Process } {
     let command = std.sys.command(machine[0u64])
     for word in SHARED { command.args.push(word.clone()) }
     command.args.push("-oControlPath=${folder}/%C")
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
-    command.args.push("exec \"$$HOME/.local/bin/${program}\" attach")
+    let leshy = "\"$$HOME/.local/bin/leshy\""
+    let instead = if leshy_first { "test -x ${leshy} && exec ${leshy} pipe; " } else { "" }
+    command.args.push("${instead}exec \"$$HOME/.local/bin/${program}\" attach")
     try {
         let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
             stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true,

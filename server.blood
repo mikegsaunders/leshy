@@ -1,0 +1,925 @@
+namespace leshy
+
+const LOOK_NS: u64 = 250_000_000u64
+const UNWATCHED_NS: u64 = 5_000_000_000u64
+const AT_PROMPT_NS: u64 = 1_000_000_000u64
+const LAST_WORDS_NS: u64 = 500_000_000u64
+const LINGER_NS: u64 = 30_000_000_000u64
+const KEPT_NS: u64 = 600_000_000_000u64
+const STILL_THERE_NS: u64 = 120_000_000_000u64
+const IDLE_NS: u64 = 5_000_000_000u64
+const NOTING_NS: u64 = 1_000_000_000u64
+const MOST_BEHIND: u64 = 16_777_216u64
+const START_OF_2026: i64 = 1_767_225_600i64
+const NO_TITLE: str = "\x1b]2;\x07"
+
+struct Caller {
+    id: u64,
+    socket: i32,
+    arrived: std.bytes.Bytes,
+    unsent: std.bytes.Bytes,
+    sent: u64,
+    held_up: bool,
+    session: u64,
+    who: str,
+    size: Option<Size>,
+    current: bool,
+    screenful: u64,
+    bulk: u64,
+    follows: bool,
+    leaving: bool,
+    gone: bool,
+}
+
+struct Server {
+    socket: str,
+    folder: str,
+    program: str,
+    build: str,
+    home: str,
+    claude: str,
+    variables: Vec<(str, str)>,
+    listener: i32,
+    lock: i32,
+    poller: std.sys.Poller,
+    sessions: Vec<Held>,
+    callers: Vec<Caller>,
+    leaving: Vec<i32>,
+    next: u64,
+    notes: Notes,
+    noted: u64,
+    busy: u64,
+    stopped: bool,
+}
+
+@derive(std.Json)
+struct Create {
+    launch: Launch,
+    size: Size,
+    who: str = "",
+}
+
+@derive(std.Json)
+struct Which {
+    session: u64 = 0u64,
+    who: str = "",
+    request: Option<Request> = .None,
+    command: Option<str> = .None,
+    argv: Vec<str> = [],
+}
+
+@derive(std.Json)
+struct AskWhich {
+    ask: u64,
+    size: Size = Size { cols: 80u16, rows: 24u16, cell_width: 8u32, cell_height: 16u32 },
+}
+
+@derive(std.Json)
+struct Program {
+    path: str,
+    version: u64,
+    build: str,
+}
+
+@derive(std.Json)
+struct Wanted {
+    create: Option<Create> = .None,
+    attach: Option<Which> = .None,
+    follow: Option<Which> = .None,
+    collect: Option<Which> = .None,
+    prepare: Option<Which> = .None,
+    result: Option<Which> = .None,
+    visit: Option<Which> = .None,
+    beside: Option<Which> = .None,
+    end: Option<Which> = .None,
+    resize: Option<Size> = .None,
+    run: Option<AskWhich> = .None,
+    dismiss: Option<AskWhich> = .None,
+    renew: Option<Program> = .None,
+}
+
+enum Wish {
+    Open(Request),
+    Read,
+    Close,
+    Unclear,
+}
+
+fn wish_in(body: std.bytes.Bytes) -> Wish {
+    try {
+        let wish = std.json.Cursor.new(body.view_of()).field("beside")?.field("wish")?
+        if wish.kind()? == .Str {
+            let word = wish.as_str()?
+            return if word == "read" { .Read } else if word == "close" { .Close } else { .Unclear }
+        }
+        .Open(wish.field("open")?.decode<Request>()?)
+    } catch {
+        _ => .Unclear,
+    }
+}
+
+fn reply_as_text(reply: Reply) -> str {
+    match reply {
+        .Ran { code, output } => "{\"ran\":{\"code\":${code},\"output\":${std.json.encode(output)}}}",
+        .Dismissed => "\"dismissed\"",
+        .Refused(why) => "{\"refused\":${std.json.encode(why)}}",
+        .Waiting => "\"waiting\"",
+        .Running => "\"running\"",
+    }
+}
+
+fn refused(why: str) -> str { "{\"refused\":${std.json.encode(why)}}" }
+
+fn side_as_text(side: Option<Companion>) -> str {
+    if side is .Some(side) { "{\"beside\":${std.json.encode(side)}}" } else { "{\"beside\":null}" }
+}
+
+fn Caller.behind(caller: Caller) -> u64 { caller.unsent.len() - caller.sent }
+
+fn Caller.tell(mut caller: Caller, kind: u8, body: [u8]) {
+    if caller.gone || caller.leaving { return }
+    caller.unsent.push_byte(kind)
+    caller.unsent.push_u32_be(body.len.to_u32())
+    caller.unsent.push_bytes(body)
+    if kind != MESSAGE { caller.bulk += body.len }
+}
+
+fn Caller.say(mut caller: Caller, message: str) { caller.tell(MESSAGE, std.bytes.of_str(message).view_of()) }
+
+fn Caller.answer(mut caller: Caller, message: str) {
+    caller.say(message)
+    caller.leaving = true
+}
+
+fn Server.at(server: Server, id: u64) -> u64 {
+    if id == 0u64 { return NOTHING }
+    for i in 0..server.sessions.len() {
+        if server.sessions[i].id == id && !server.sessions[i].over { return i }
+    }
+    NOTHING
+}
+
+fn Server.number(mut server: Server) -> u64 {
+    server.next += 1u64
+    server.next - 1u64
+}
+
+fn Server.watchers(server: Server, id: u64) -> u64 {
+    let count = 0u64
+    for caller in server.callers {
+        if caller.session == id && !caller.gone && !caller.leaving { count += 1u64 }
+    }
+    count
+}
+
+fn Server.first_watcher(server: Server, id: u64) -> u64 {
+    for i in 0..server.callers.len() {
+        if server.callers[i].session == id && !server.callers[i].gone && !server.callers[i].leaving { return i }
+    }
+    NOTHING
+}
+
+fn Server.tell_all(mut server: Server, id: u64, message: str, current: bool) {
+    for i in 0..server.callers.len() {
+        if server.callers[i].session == id && (server.callers[i].current || !current) { server.callers[i].say(message) }
+    }
+}
+
+fn Server.answer_to(mut server: Server, caller: u64, message: str) {
+    for i in 0..server.callers.len() {
+        if server.callers[i].id == caller { server.callers[i].answer(message) }
+    }
+}
+
+fn Server.listen_for(mut server: Server, raw: i32, writing: bool, known: bool) needs { std.sys.Poll } {
+    let interest = std.sys.Interest.of(.Readable)
+    if writing { interest = interest.with(.Writable) }
+    let token = std.sys.Token { raw: raw.to_u64() }
+    try {
+        if known {
+            std.sys.Poll.modify(mut server.poller, raw, token, interest)?
+        } else {
+            std.sys.Poll.register(mut server.poller, raw, token, interest)?
+        }
+    } catch { _ => {} }
+}
+
+fn Server.stop_listening(mut server: Server, raw: i32) needs { std.sys.Poll } {
+    if raw < 0i32 { return }
+    try { std.sys.Poll.deregister(mut server.poller, raw)? } catch { _ => {} }
+}
+
+fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent: u64, prepared: u64, now: u64) -> Result<(), str> needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
+} {
+    let asker = if parent == 0u64 { id } else { parent }
+    let launch = Launch { cwd: if launch.cwd == "" { server.home.clone() } else { launch.cwd.clone() }, ..launch.clone() }
+    let size = Size { cols: std.num.max(size.cols, 1u16), rows: std.num.max(size.rows, 1u16), ..size }
+    let variables = surroundings(launch, server.variables, server.socket, asker, folder_of(server.program), server.browser())
+    let shell = match move open_shell(words_to_start(launch, value_in(variables, "SHELL")), launch.cwd, variables, size) {
+        .Ok(shell) => shell,
+        .Err(why) => return .Err("could not start the shell: ${why}"),
+    }
+    let note = Noted {
+        folder: launch.cwd.clone(), shell: launch.shell.clone(), scrollback: launch.scrollback, run: launch.run.clone(), seen: id,
+    }
+    server.listen_for(shell.terminal, false, false)
+    if shell.watch >= 0i32 { server.listen_for(shell.watch, false, false) }
+    server.sessions.push(Held {
+        id, launch: launch.clone(), size, parent, prepared, side: .None, shell: move shell,
+        term: dressed_terminal(size, launch.scrollback), code: .None, ended_at: .None, silent: false, told_parent: false, over: false,
+        heard: 0u64, looked: now, typed: 0u64, offer: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
+        doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note,
+    })
+    .Ok(())
+}
+
+fn Server.browser(server: Server) -> str needs { std.sys.Fs } {
+    let path = "${server.folder}/${VERSION}.browser"
+    if (try { std.sys.Fs.exists(path)? } catch { _ => false }) { path } else { "" }
+}
+
+fn folder_of(path: str) -> str {
+    let name = last_part(path)
+    if path.len() > name.len() + 1u64 { path[0u64..path.len() - name.len() - 1u64].clone() } else { "" }
+}
+
+fn picture_file(request: vt.KittyTransferRequest) -> Result<Vec<u8>, vt.KittyTransferError> needs { std.sys.Fs } {
+    let path = if request.medium is .SharedMem { "/dev/shm/${last_part(request.path)}" } else { request.path.clone() }
+    if !path.starts_with("/") || path.starts_with("/proc/") || path.starts_with("/sys/") { return .Err(.InvalidPath) }
+    if path.starts_with("/dev/") && !(request.medium is .SharedMem) { return .Err(.InvalidPath) }
+    try {
+        let about = std.sys.Fs.stat(path)?
+        if !(about.kind is .File) { return .Err(.InvalidPath) }
+        if request.offset > about.len { return .Err(.InvalidOffset) }
+        let length = if request.size > 0u64 { request.size } else { about.len - request.offset }
+        if length > request.max_bytes || request.offset + length > about.len { return .Err(.TooLarge) }
+        let whole = std.sys.Fs.read(path)?
+        let part: Vec<u8> = []
+        for i in request.offset..request.offset + length { part.push(whole[i]) }
+        .Ok(move part)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Err(.NotFound) } else { .Err(.IoFailed) }
+    }
+}
+
+fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u64) needs { std.os.Libc, std.sys.Fs } {
+    let id = server.sessions[s].id
+    server.sessions[s].heard = now
+    let watched = server.watchers(id) > 0u64
+    let at = 0u64
+    while at < bytes.len() {
+        let step = server.sessions[s].term.feed_until_kitty_transfer(bytes.view_range(at, bytes.len()))
+        at += step.consumed
+        if step.request is .Some(request) {
+            server.sessions[s].term.complete_kitty_transfer(picture_file(request))
+            if !watched && request.medium is .TempFile && request.path.starts_with("/tmp/") && request.path.contains("tty-graphics-protocol") {
+                try { std.sys.Fs.remove(request.path)? } catch { _ => {} }
+            }
+        } else if step.consumed == 0u64 {
+            break
+        }
+    }
+    let events: Vec<vt.Event> = []
+    server.sessions[s].term.drain_events(mut events)
+    for event in events {
+        match event {
+            .Reply(reply) => server.sessions[s].write(reply.view_of()),
+            .Bell => { server.sessions[s].doing.rang = true }
+            .OscExt(.Progress { state, .. }) => server.sessions[s].report(state is .Normal || state is .Indeterminate),
+            _ => {}
+        }
+    }
+    server.sessions[s].take_news()
+    for i in 0..server.callers.len() {
+        if server.callers[i].session != id || !server.callers[i].current { continue }
+        if server.callers[i].behind() > MOST_BEHIND + server.callers[i].screenful {
+            server.callers[i].current = false
+        } else {
+            server.callers[i].tell(OUTPUT, bytes.view_of())
+        }
+    }
+}
+
+fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    let output = std.bytes.Bytes.with_capacity(65_536u64)
+    let terminal = server.sessions[s].shell.terminal
+    while output.len() < MOST_READ {
+        let before = output.len()
+        if read_raw(terminal, mut output) is .None {
+            server.sessions[s].silent = true
+            server.stop_listening(terminal)
+            break
+        }
+        if output.len() == before { break }
+    }
+    if output.len() > 0u64 { server.take_output(s, output, now) }
+}
+
+fn Server.see_exit(mut server: Server, s: u64, now: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+    if server.sessions[s].ended_at is .Some(_) { return }
+    let .Some(code) = exit_code(server.sessions[s].shell.pid) else { return }
+    server.sessions[s].ended_at = .Some(now)
+    server.sessions[s].code = .Some(code)
+    server.stop_listening(server.sessions[s].shell.watch)
+    close_raw(mut server.sessions[s].shell.watch)
+}
+
+fn Server.type_into(mut server: Server, s: u64, bytes: [u8]) needs { std.os.Libc } {
+    server.sessions[s].offer = .None
+    let entered = false
+    for byte in bytes {
+        if byte == '\r' || byte == '\n' { entered = true }
+    }
+    if entered {
+        server.sessions[s].wants = false
+        if server.sessions[s].note.offered {
+            server.sessions[s].note.offered = false
+            server.sessions[s].note.agent = .None
+            server.sessions[s].note.conversation = .None
+        }
+    }
+    server.sessions[s].write(bytes)
+}
+
+fn Server.resize(mut server: Server, s: u64, size: Size) needs { Kernel } {
+    if size == server.sessions[s].size || size.cols == 0u16 || size.rows == 0u16 { return }
+    server.sessions[s].size = size
+    fit_terminal(mut server.sessions[s].term, size)
+    if server.sessions[s].ended_at is .None {
+        let _ = Kernel.resize(server.sessions[s].shell.terminal, cells_of(size), pixels_of(size))
+    }
+    server.tell_all(server.sessions[s].id, "{\"resized\":${std.json.encode(size)}}", true)
+}
+
+fn Server.follow_first(mut server: Server, id: u64) needs { Kernel } {
+    let (s, c) = (server.at(id), server.first_watcher(id))
+    if s == NOTHING || c == NOTHING { return }
+    if server.callers[c].size is .Some(size) { server.resize(s, size) }
+}
+
+fn Server.attend(mut server: Server, c: u64, s: u64, who: str, follows: bool) needs { Kernel } {
+    let id = server.sessions[s].id
+    server.sessions[s].closing = .None
+    server.sessions[s].note.uncollected = false
+    if who != "" {
+        for i in 0..server.callers.len() {
+            if server.callers[i].session == id && server.callers[i].who == who { server.callers[i].gone = true }
+        }
+    }
+    server.callers[c].session = id
+    server.callers[c].who = who.clone()
+    server.callers[c].follows = follows
+    server.callers[c].say("{\"opened\":{\"session\":${id}}}")
+    server.follow_first(id)
+}
+
+fn Server.leave(mut server: Server, c: u64) needs { Kernel } {
+    let id = server.callers[c].session
+    server.callers[c].gone = true
+    server.callers[c].session = 0u64
+    let s = server.at(id)
+    if s == NOTHING { return }
+    if server.sessions[s].launch.passing && server.watchers(id) == 0u64 { server.sessions[s].over = true }
+    server.follow_first(id)
+}
+
+fn Server.settle_ask(mut server: Server, s: u64, ask: u64, reply: Reply) {
+    for i in 0..server.sessions[s].asks.len() {
+        if server.sessions[s].asks[i].ask.id != ask { continue }
+        let command = server.sessions[s].asks[i].ask.request.command.clone()
+        let askers = server.sessions[s].asks[i].askers.clone()
+        forget(mut server.sessions[s].asks, i)
+        for asker in askers { server.answer_to(asker, "{\"answer\":${reply_as_text(reply)}}") }
+        let problem: Option<str> = if reply is .Refused(why) { .Some(why.clone()) } else { .None }
+        server.tell_all(server.sessions[s].id, "{\"over\":${std.json.encode(Over { ask, problem })}}", false)
+        server.sessions[s].answers.push(Answered { id: ask, command, outcome: reply.clone() })
+        if server.sessions[s].answers.len() > MOST_ANSWERS { forget(mut server.sessions[s].answers, 0u64) }
+        return
+    }
+}
+
+fn Server.take_prepare(mut server: Server, c: u64, wanted: Which) needs { std.sys.Fs } {
+    let s = server.at(wanted.session)
+    if s == NOTHING {
+        server.callers[c].answer("{\"answer\":${refused("the session that asked has ended")}}")
+        return
+    }
+    let request = match checked(wanted.request ?? Request { command: "" }) {
+        .Ok(request) => request.clone(),
+        .Err(why) => {
+            server.callers[c].answer("{\"answer\":${refused(why)}}")
+            return
+        }
+    }
+    if !is_folder(request.cwd) {
+        server.callers[c].answer("{\"answer\":${refused("${request.cwd} is not a directory")}}")
+        return
+    }
+    let caller = server.callers[c].id
+    for i in 0..server.sessions[s].asks.len() {
+        let same = server.sessions[s].asks[i].ask.request
+        if same.command == request.command && same.cwd == request.cwd {
+            server.sessions[s].asks[i].askers.push(caller)
+            return
+        }
+    }
+    let ask = Ask { id: server.number(), request, running: .None }
+    server.tell_all(wanted.session, "{\"ask\":${std.json.encode(ask)}}", false)
+    server.sessions[s].asks.push(Asking { ask, askers: [caller] })
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
+}
+
+fn Server.run_prepared(mut server: Server, s: u64, wanted: AskWhich, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    for i in 0..server.sessions[s].asks.len() {
+        let ask = server.sessions[s].asks[i].ask.clone()
+        if ask.id != wanted.ask || ask.running is .Some(_) { continue }
+        let launch = Launch { run: .Some(ask.request.command.clone()), cwd: ask.request.cwd.clone(), ..server.sessions[s].launch.clone() }
+        let (id, child) = (server.sessions[s].id, server.number())
+        match server.start(child, launch, wanted.size, id, ask.id, now) {
+            .Ok(_) => {
+                let running = Ask { running: .Some(child), ..ask }
+                server.tell_all(id, "{\"ask\":${std.json.encode(running)}}", false)
+                server.sessions[s].asks[i].ask = running
+            }
+            .Err(why) => server.settle_ask(s, ask.id, .Refused(why.clone())),
+        }
+        return
+    }
+}
+
+fn Server.end(mut server: Server, id: u64) {
+    let s = server.at(id)
+    if s != NOTHING { server.sessions[s].over = true }
+}
+
+fn Server.grant(mut server: Server, s: u64, wish: Wish, now: u64) -> str needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    let id = server.sessions[s].id
+    let side = server.sessions[s].side.clone()
+    match wish {
+        .Unclear => refused("that isn't something to do beside a session"),
+        .Open(request) => {
+            let request = match checked(request) {
+                .Ok(request) => request.clone(),
+                .Err(why) => return refused(why),
+            }
+            if !is_folder(request.cwd) { return refused("${request.cwd} is not a directory") }
+            let launch = Launch { run: .Some(request.command.clone()), cwd: request.cwd.clone(), ..server.sessions[s].launch.clone() }
+            let child = server.number()
+            if server.start(child, launch, server.sessions[s].size, id, 0u64, now) is .Err(why) { return refused(why) }
+            if side is .Some(before) { server.end(before.session) }
+            let side = Companion { session: child, command: if request.why == "" { request.command } else { request.why } }
+            server.sessions[s].side = .Some(side.clone())
+            server.tell_all(id, side_as_text(.Some(side)), false)
+            "{\"said\":\"running beside this session\"}"
+        }
+        .Close => {
+            let .Some(side) = side else { return refused("nothing is open beside this session") }
+            server.end(side.session)
+            server.sessions[s].side = .None
+            server.tell_all(id, side_as_text(.None), false)
+            "{\"said\":\"closed\"}"
+        }
+        .Read => {
+            let at = if side is .Some(side) { server.at(side.session) } else { NOTHING }
+            if at == NOTHING { return refused("nothing is open beside this session") }
+            let text = last_part_of(everything_said(server.sessions[at].term))
+            let state = if server.sessions[at].code is .Some(code) { "ended, exit ${code}" } else { "still running" }
+            "{\"said\":${std.json.encode("${text}\n\n${state}")}}"
+        }
+    }
+}
+
+fn Server.everyone(server: Server, now: u64) -> str {
+    let all: Vec<About> = []
+    for held in server.sessions {
+        if held.parent != 0u64 || held.launch.passing || held.over { continue }
+        all.push(About {
+            session: held.id, doing: std.text.join(held.running.argv, " "), open: server.watchers(held.id) > 0u64,
+            closing: held.closing is .Some(_), seen: held.note.seen, standing: held.standing(server.home),
+            typing: held.typed > 0u64 && elapsed(held.typed, now) < STILL_THERE_NS,
+        })
+    }
+    "{\"sessions\":${std.json.encode(all)}}"
+}
+
+fn Server.last_closed(server: Server) -> u64 {
+    let (best, at) = (NOTHING, 0u64)
+    for i in 0..server.sessions.len() {
+        if server.sessions[i].closing is .Some(closed) && !server.sessions[i].over && (best == NOTHING || closed >= at) {
+            best = i
+            at = closed
+        }
+    }
+    best
+}
+
+fn Server.uncollected(server: Server) -> u64 {
+    for i in 0..server.sessions.len() {
+        let held = server.sessions[i]
+        if held.note.uncollected && !held.over && held.closing is .None && server.watchers(held.id) == 0u64 { return i }
+    }
+    NOTHING
+}
+
+fn Server.join(mut server: Server, c: u64, s: u64, who: str, follows: bool, missing: str) needs { Kernel } {
+    if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who, follows) }
+}
+
+fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+} {
+    if is_only(body, "\"list\"") {
+        server.callers[c].answer(server.everyone(now))
+        return
+    }
+    if is_only(body, "\"stop\"") {
+        server.stopped = true
+        return
+    }
+    if is_only(body, "\"reopen\"") {
+        server.join(c, server.last_closed(), "", true, "nothing to bring back")
+        return
+    }
+    let wanted = try { std.json.decode_bytes<Wanted>(body.view_of())? } catch { _ => Wanted {} }
+    if wanted.create is .Some(create) {
+        let id = server.number()
+        match server.start(id, create.launch, create.size, 0u64, 0u64, now) {
+            .Ok(_) => server.join(c, server.at(id), create.who, true, ""),
+            .Err(why) => server.callers[c].answer(refused(why)),
+        }
+    } else if wanted.follow is .Some(which) {
+        server.join(c, server.at(which.session), which.who, true, "that session has ended")
+    } else if wanted.attach is .Some(which) {
+        server.join(c, server.at(which.session), which.who, false, "that session has ended")
+    } else if wanted.collect is .Some(which) {
+        server.join(c, server.uncollected(), which.who, true, "nothing to collect")
+    } else if wanted.prepare is .Some(which) {
+        server.take_prepare(c, which)
+    } else if wanted.result is .Some(which) {
+        let s = server.at(which.session)
+        let answer: Option<Answered> = if s == NOTHING { .None } else { server.sessions[s].result(which.command) }
+        server.callers[c].answer(if answer is .Some(answer) {
+            "{\"result\":{\"id\":${answer.id},\"command\":${std.json.encode(answer.command)},\"reply\":${reply_as_text(answer.outcome)}}}"
+        } else {
+            refused("nothing like that was prepared here")
+        })
+    } else if wanted.visit is .Some(which) {
+        let first = server.first_watcher(which.session)
+        if first == NOTHING {
+            server.callers[c].answer(refused("no window is showing this session"))
+        } else {
+            server.callers[first].say("{\"visit\":${std.json.encode(which.argv)}}")
+            server.callers[c].answer("\"done\"")
+        }
+    } else if wanted.beside is .Some(which) {
+        let s = server.at(which.session)
+        let answer = if s == NOTHING { refused("the session that asked has ended") } else { server.grant(s, wish_in(body), now) }
+        server.callers[c].answer(answer)
+    } else if wanted.end is .Some(which) {
+        server.tell_all(which.session, "{\"exited\":0}", false)
+        server.end(which.session)
+        server.callers[c].answer("\"done\"")
+    } else if wanted.renew is .Some(program) {
+        server.move_to(program, c, now)
+        server.callers[c].answer("\"done\"")
+    } else {
+        server.callers[c].answer(refused("this server can't do that"))
+    }
+}
+
+fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
+} {
+    let id = server.callers[c].session
+    let s = server.at(id)
+    if s == NOTHING { return }
+    if frame.kind == OUTPUT {
+        server.sessions[s].typed = now
+        server.type_into(s, frame.body.view_of())
+        return
+    }
+    if is_only(frame.body, "\"looking\"") {
+        server.sessions[s].note.seen = server.number()
+        server.sessions[s].unseen = false
+        return
+    }
+    if is_only(frame.body, "\"close\"") {
+        server.sessions[s].closing = .Some(now)
+        return
+    }
+    if is_only(frame.body, "\"detach\"") {
+        server.leave(c)
+        return
+    }
+    let wanted = try { std.json.decode_bytes<Wanted>(frame.body.view_of())? } catch { _ => Wanted {} }
+    if wanted.resize is .Some(size) {
+        server.callers[c].size = .Some(size)
+        server.follow_first(id)
+    }
+    if wanted.run is .Some(run) { server.run_prepared(s, run, now) }
+    if wanted.dismiss is .Some(which) {
+        for each in server.sessions[s].asks.view_of() {
+            if each.ask.id == which.ask && each.ask.running is .None {
+                server.settle_ask(s, which.ask, .Dismissed)
+                break
+            }
+        }
+    }
+    if wanted.beside is .Some(_) { let _ = server.grant(s, wish_in(frame.body), now) }
+}
+
+fn Server.hear(mut server: Server, c: u64, now: u64) needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+} {
+    if read_raw(server.callers[c].socket, mut server.callers[c].arrived) is .None { server.callers[c].gone = true }
+    let at = 0u64
+    while !server.stopped {
+        let next = try { next_frame(server.callers[c].arrived, mut at)? } catch {
+            _ => {
+                server.callers[c].gone = true
+                .None
+            }
+        }
+        let .Some(frame) = move next else { break }
+        if server.callers[c].session != 0u64 {
+            server.later_message(c, frame, now)
+        } else if frame.kind == MESSAGE && !server.callers[c].leaving {
+            server.first_message(c, frame.body, now)
+        }
+    }
+    drop_front(mut server.callers[c].arrived, at)
+    if server.callers[c].gone { server.leave(c) }
+}
+
+fn Server.look_at(mut server: Server, s: u64) needs { Kernel, std.sys.Fs, std.os.Libc } {
+    if server.sessions[s].ended_at is .Some(_) { return }
+    let front = Kernel.front_of(server.sessions[s].shell.terminal)
+    if front <= 0i32 { return }
+    let argv: Vec<str> = []
+    for word in file_text("/proc/${front}/cmdline").split("\0") { argv.push(word.clone()) }
+    if argv.len() > 0u64 && argv[argv.len() - 1u64] == "" { forget(mut argv, argv.len() - 1u64) }
+    if argv.len() == 0u64 { return }
+    let before = server.sessions[s].running.clone()
+    let folder = try { std.sys.Fs.read_link("/proc/${front}/cwd")? } catch { _ => before.folder }
+    let now_running = Foreground { argv, folder }
+    server.sessions[s].front = front
+    if now_running == before { return }
+    let agent = agent_in(now_running.argv)
+    if agent is .None && agent_in(before.argv) is .Some(_) {
+        let clear = std.bytes.Bytes.from_vec(std.bytes.of_str(NO_TITLE))
+        server.take_output(s, clear, server.sessions[s].heard)
+    }
+    if program(before.argv) is .Some(_) && program(now_running.argv) is .None {
+        server.sessions[s].report(false)
+        server.sessions[s].take_news()
+    }
+    server.sessions[s].running = now_running.clone()
+    server.sessions[s].note.folder = now_running.folder.clone()
+    if agent is .Some(_) || !server.sessions[s].note.offered {
+        server.sessions[s].note.conversation = .None
+        server.sessions[s].note.offered = false
+        server.sessions[s].note.agent = agent
+    }
+    server.tell_all(server.sessions[s].id, "{\"foreground\":${std.json.encode(now_running)}}", false)
+}
+
+fn Server.finish(mut server: Server, s: u64, code: u32, now: u64) {
+    let (id, parent, prepared) = (server.sessions[s].id, server.sessions[s].parent, server.sessions[s].prepared)
+    if parent != 0u64 && prepared == 0u64 {
+        if !server.sessions[s].told_parent { server.tell_all(id, "{\"exited\":${code}}", true) }
+        server.sessions[s].told_parent = true
+        return
+    }
+    if prepared != 0u64 {
+        if !server.sessions[s].told_parent {
+            server.sessions[s].told_parent = true
+            let output = last_part_of(everything_said(server.sessions[s].term))
+            let p = server.at(parent)
+            if p != NOTHING { server.settle_ask(p, prepared, .Ran { code, output }) }
+        }
+        let seen = false
+        for caller in server.callers {
+            if caller.session == id && caller.current { seen = true }
+        }
+        if !seen && elapsed(server.sessions[s].ended_at ?? now, now) < LINGER_NS { return }
+    }
+    server.tell_all(id, "{\"exited\":${code}}", false)
+    server.sessions[s].over = true
+}
+
+fn Server.catch_up(mut server: Server, s: u64) {
+    let id = server.sessions[s].id
+    let screen = ""
+    for i in 0..server.callers.len() {
+        let caller = server.callers[i]
+        if caller.session != id || caller.current || caller.bulk > 0u64 || caller.gone || caller.leaving { continue }
+        if screen == "" { screen = whole_screen(mut server.sessions[s].term, server.sessions[s].launch.scrollback) }
+        server.callers[i].current = true
+        server.callers[i].screenful = screen.len()
+        server.callers[i].say("{\"resized\":${std.json.encode(server.sessions[s].size)}}")
+        if server.callers[i].follows {
+            server.callers[i].tell(OUTPUT, std.bytes.of_str(server.sessions[s].progress()).view_of())
+            server.callers[i].tell(SCREEN, std.bytes.of_str(screen).view_of())
+        } else {
+            let all = "${START_AFRESH}${screen}${server.sessions[s].progress()}"
+            server.callers[i].tell(OUTPUT, std.bytes.of_str(all).view_of())
+        }
+        server.callers[i].say("{\"foreground\":${std.json.encode(server.sessions[s].running)}}")
+        for each in server.sessions[s].asks { server.callers[i].say("{\"ask\":${std.json.encode(each.ask)}}") }
+        server.callers[i].say(side_as_text(server.sessions[s].side))
+        if server.sessions[s].parent != 0u64 && server.sessions[s].prepared == 0u64 && server.sessions[s].code is .Some(code) {
+            server.callers[i].say("{\"exited\":${code}}")
+        }
+    }
+}
+
+fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    for s in 0..server.sessions.len() {
+        if server.sessions[s].over { continue }
+        let watched = server.watchers(server.sessions[s].id) > 0u64
+        if elapsed(server.sessions[s].looked, now) >= (if watched { LOOK_NS } else { UNWATCHED_NS }) {
+            server.sessions[s].looked = now
+            server.see_exit(s, now)
+            server.look_at(s)
+        }
+        let offer = server.sessions[s].offer.clone()
+        if offer is .Some(line) {
+            let heard = server.sessions[s].heard
+            if heard > 0u64 && elapsed(heard, now) >= AT_PROMPT_NS {
+                server.sessions[s].offer = .None
+                server.sessions[s].write(std.bytes.of_str(line).view_of())
+            }
+        }
+        if server.sessions[s].closing is .Some(closed) && !watched && elapsed(closed, now) >= KEPT_NS {
+            server.sessions[s].over = true
+            continue
+        }
+        server.catch_up(s)
+        if server.sessions[s].silent { server.see_exit(s, now) }
+        if server.sessions[s].ended_at is .Some(at) && server.sessions[s].code is .Some(code) {
+            if server.sessions[s].silent || elapsed(at, now) >= LAST_WORDS_NS { server.finish(s, code, now) }
+        }
+    }
+    for i in 0..server.leaving.len() {
+        if exit_code(server.leaving[i]) is .Some(_) {
+            forget(mut server.leaving, i)
+            break
+        }
+    }
+    if elapsed(server.noted, now) >= NOTING_NS {
+        server.noted = now
+        server.write_notes(now)
+    }
+}
+
+fn Server.release(mut server: Server, s: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+    let id = server.sessions[s].id
+    if server.sessions[s].ended_at is .None {
+        server.sessions[s].shell.hang_up()
+        if exit_code(server.sessions[s].shell.pid) is .None { server.leaving.push(server.sessions[s].shell.pid) }
+    }
+    server.stop_listening(server.sessions[s].shell.terminal)
+    server.stop_listening(server.sessions[s].shell.watch)
+    close_raw(mut server.sessions[s].shell.terminal)
+    close_raw(mut server.sessions[s].shell.watch)
+    if server.sessions[s].side is .Some(side) { server.end(side.session) }
+    let (askers, children): (Vec<u64>, Vec<u64>) = ([], [])
+    for each in server.sessions[s].asks {
+        for asker in each.askers { askers.push(asker) }
+        if each.ask.running is .Some(child) { children.push(child) }
+    }
+    for asker in askers { server.answer_to(asker, "{\"answer\":${refused("the session that asked has ended")}}") }
+    for child in children { server.end(child) }
+    for i in 0..server.callers.len() {
+        if server.callers[i].session == id { server.callers[i].leaving = true }
+    }
+    forget(mut server.sessions, s)
+}
+
+fn Server.flush(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
+    for i in 0..server.callers.len() {
+        if server.callers[i].gone || server.callers[i].behind() == 0u64 { continue }
+        let end = server.callers[i].unsent.len()
+        match write_raw(server.callers[i].socket, server.callers[i].unsent.view_range(server.callers[i].sent, end)) {
+            .None => { server.callers[i].gone = true }
+            .Some(count) => {
+                server.callers[i].sent += count
+                if server.callers[i].sent == end {
+                    server.callers[i].unsent = std.bytes.Bytes.new()
+                    server.callers[i].sent = 0u64
+                    server.callers[i].screenful = 0u64
+                    server.callers[i].bulk = 0u64
+                }
+            }
+        }
+        let held_up = server.callers[i].behind() > 0u64
+        if held_up != server.callers[i].held_up {
+            server.callers[i].held_up = held_up
+            server.listen_for(server.callers[i].socket, held_up, true)
+        }
+    }
+}
+
+fn Server.settle(mut server: Server) needs { Kernel, std.os.Libc, std.sys.Poll } {
+    let s = 0u64
+    while s < server.sessions.len() {
+        if server.sessions[s].over {
+            server.release(s)
+            s = 0u64
+        } else {
+            s += 1u64
+        }
+    }
+    server.flush()
+    let c = 0u64
+    while c < server.callers.len() {
+        if server.callers[c].gone || (server.callers[c].leaving && server.callers[c].behind() == 0u64) {
+            server.stop_listening(server.callers[c].socket)
+            close_raw(mut server.callers[c].socket)
+            let id = server.callers[c].session
+            forget(mut server.callers, c)
+            server.follow_first(id)
+        } else {
+            c += 1u64
+        }
+    }
+}
+
+fn Server.welcome(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
+    let listener = std.os.from_raw(server.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    let raw = try { std.os.into_raw(move std.os.accept_nonblocking(listener)?) } catch { _ => return }
+    keep_through_exec(raw, false)
+    server.listen_for(raw, false, false)
+    let id = server.number()
+    server.callers.push(Caller {
+        id, socket: raw, arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), sent: 0u64, held_up: false, session: 0u64,
+        who: "", size: .None, current: false, screenful: 0u64, bulk: 0u64, follows: false, leaving: false, gone: false,
+    })
+}
+
+fn Server.take(mut server: Server, raw: i32, now: u64) needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+} {
+    if raw == server.listener {
+        server.welcome()
+        return
+    }
+    for s in 0..server.sessions.len() {
+        if server.sessions[s].shell.terminal == raw {
+            if !server.sessions[s].silent { server.read_shell(s, now) }
+            return
+        }
+        if server.sessions[s].shell.watch == raw {
+            server.see_exit(s, now)
+            return
+        }
+    }
+    for c in 0..server.callers.len() {
+        if server.callers[c].socket == raw && !server.callers[c].gone {
+            server.hear(c, now)
+            return
+        }
+    }
+}
+
+fn Server.patience(server: Server, now: u64) -> u64 {
+    let least = if server.leaving.len() > 0u64 { LOOK_NS } else { UNWATCHED_NS }
+    for held in server.sessions {
+        let watched = server.watchers(held.id) > 0u64
+        if watched || held.ended_at is .Some(_) || held.offer is .Some(_) || held.silent { least = std.num.min(least, LOOK_NS) }
+        if held.shell.unsent.len() > 0u64 { least = std.num.min(least, 10_000_000u64) }
+    }
+    if server.sessions.len() == 0u64 && server.callers.len() == 0u64 {
+        least = std.num.min(least, std.num.max(less(IDLE_NS, elapsed(server.busy, now)), 1_000_000u64))
+    }
+    least
+}
+
+fn Server.run(mut server: Server) needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys,
+} {
+    let events: Vec<std.sys.PollEvent> = []
+    server.busy = std.sys.Clock.now()
+    while !server.stopped {
+        let patience = server.patience(std.sys.Clock.now())
+        let _ = try { std.sys.Poll.wait(mut server.poller, mut events, .Some(patience))? } catch { _ => 0u64 }
+        let now = std.sys.Clock.now()
+        for event in events {
+            server.take(event.token.raw.to_i32(), now)
+            if server.stopped { return }
+        }
+        for s in 0..server.sessions.len() { server.sessions[s].shell.flush() }
+        server.tick(now)
+        server.settle()
+        if server.sessions.len() > 0u64 || server.callers.len() > 0u64 {
+            server.busy = now
+        } else if elapsed(server.busy, now) >= IDLE_NS {
+            return
+        }
+    }
+}

@@ -24,8 +24,8 @@ xdotool key alt+q
 soon "leshy hides" gone "$window"
 sleep 0.5
 cp "$FELICITTY" new && mv new there/felicitty
-timeout 5 python3 "$here/visitor.py" "$socket" renew "$HOME/there/felicitty" > "$pictures/renewed" 2>&1
-soon "felicitty moves to its new build" grep -q moving "$pictures/renewed"
+moves() { timeout 5 python3 "$here/visitor.py" "$socket" renew "$HOME/there/felicitty" 2>&1 | grep -q moving; }
+soon "felicitty moves to its new build" moves
 sleep 1
 open attach
 run 'echo $KEPT > after'

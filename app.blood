@@ -15,7 +15,6 @@ const LARGEST_FONT: f32 = 72.0
 struct Screen {
     wire: u64,
     pane: ui.terminal.PaneState,
-    joined: bool,
     asked: vt.GridSize,
     working: bool,
     ended: bool,
@@ -94,11 +93,8 @@ enum Todo {
     Type { wire: u64, bytes: std.bytes.Bytes },
     Drop { wire: u64 },
     Follow { wire: u64, machine: Vec<str>, session: u64 },
-    Create { wire: u64, machine: Vec<str>, folder: str, run: Option<str>, grid: vt.GridSize },
+    Create { wire: u64, machine: Vec<str>, folder: str, run: Option<str>, grid: vt.GridSize, passing: bool },
     Reopen { wire: u64, machine: Vec<str> },
-    Shell { wire: u64, folder: str, grid: vt.GridSize },
-    Program { wire: u64, argv: Vec<str>, grid: vt.GridSize },
-    ResizeOwn { wire: u64, grid: vt.GridSize, pixels: Option<vt.PixelSize> },
     Copy(str),
     Paste,
     Open(str),
@@ -121,7 +117,7 @@ struct App {
     closed: Vec<Vec<str>>,
     next: u64,
     looks: u64,
-    joining: bool,
+    theirs: bool,
     width: f32,
     height: f32,
     metrics: ui.terminal.CellMetrics,
@@ -204,7 +200,7 @@ fn Canvas.show(mut canvas: Canvas, area: Area, sheet: Sheet) -> bool {
 
 fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, move settings: Settings, here: str, home: str, now: u64) -> App {
     App {
-        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64, joining: false,
+        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64, theirs: false,
         width: 0.0, height: 0.0, metrics, font_size, zoom: settings.font_size,
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
@@ -240,11 +236,11 @@ fn App.tab_with(app: App, wire: u64) -> u64 {
     NOTHING
 }
 
-fn App.add_screen(mut app: App, joined: bool) -> u64 {
+fn App.add_screen(mut app: App) -> u64 {
     let wire = app.next
     app.next += 1u64
     let pane = dressed_pane(vt.GridSize { rows: 24u64, cols: 80u64 }, app.settings.scrollback, app.metrics, app.font_size, app.faces)
-    app.screens.push(Screen { wire, pane, joined, asked: vt.GridSize { rows: 0u64, cols: 0u64 }, working: false, ended: false, rang: false, from_top: false })
+    app.screens.push(Screen { wire, pane, asked: vt.GridSize { rows: 0u64, cols: 0u64 }, working: false, ended: false, rang: false, from_top: false })
     wire
 }
 
@@ -255,8 +251,8 @@ fn App.drop_screen(mut app: App, wire: u64) {
     app.todo.push(.Drop { wire })
 }
 
-fn App.add_tab(mut app: App, joined: bool, session: u64, machine: Vec<str>, called: str) -> u64 {
-    let base = app.add_screen(joined)
+fn App.add_tab(mut app: App, session: u64, machine: Vec<str>, called: str) -> u64 {
+    let base = app.add_screen()
     app.tabs.push(Tab {
         id: base, base, session, machine: machine.clone(), called: called.clone(), running: Foreground {}, wanted: false,
         seen: 0u64, away: false, tried: 0u64, pause: FIRST_PAUSE_NS, asks: [], visits: [], box: .None, side: .None,
@@ -266,19 +262,15 @@ fn App.add_tab(mut app: App, joined: bool, session: u64, machine: Vec<str>, call
 }
 
 fn App.join(mut app: App, session: u64, machine: Vec<str>, called: str) -> u64 {
-    let at = app.add_tab(true, session, machine, called)
+    let at = app.add_tab(session, machine, called)
     app.todo.push(.Follow { wire: app.tabs[at].base, machine: machine.clone(), session })
     at
 }
 
 fn App.open(mut app: App, machine: Vec<str>, folder: str, run: Option<str>) -> u64 {
-    let at = app.add_tab(app.joining || machine.len() > 0u64, 0u64, machine, if machine.len() > 0u64 { "shell" } else { folder_name(folder, app.home) })
+    let at = app.add_tab(0u64, machine, if machine.len() > 0u64 { "shell" } else { folder_name(folder, app.home) })
     let (wire, grid) = (app.tabs[at].base, grid_of(app.whole))
-    if app.joining || machine.len() > 0u64 {
-        app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid })
-    } else {
-        app.todo.push(.Shell { wire, folder: folder.clone(), grid })
-    }
+    app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid, passing: false })
     at
 }
 
@@ -294,9 +286,7 @@ fn App.place_of(app: App, tab: Tab) -> (str, bool) {
 }
 
 fn App.folder_of(app: App, tab: Tab) -> str {
-    if tab.running.folder != "" { return tab.running.folder.clone() }
-    let at = app.screen_at(tab.base)
-    if at != NOTHING && !app.screens[at].joined { app.screens[at].pane.term.cwd() } else { "" }
+    tab.running.folder.clone()
 }
 
 fn App.name_of_tab(app: App, tab: Tab) -> str {
@@ -411,16 +401,6 @@ fn App.want_size(mut app: App, wire: u64, area: Area, now: u64) {
     let at = app.screen_at(wire)
     let grid = grid_of(area)
     if at == NOTHING || app.screens[at].asked == grid { return }
-    if !app.screens[at].joined {
-        app.screens[at].asked = grid
-        let actions: Vec<ui.terminal.PaneAction> = []
-        app.screens[at].pane.handle_input(ui.terminal.PaneInput.Resize {
-            width_pt: area.cols.to_f32() * app.metrics.cell_w + 0.01,
-            height_pt: area.rows.to_f32() * app.metrics.cell_h + 0.01,
-        }, now, mut actions)
-        app.act(at, move actions, false)
-        return
-    }
     if app.at < app.tabs.len() && app.tabs[app.at].base == wire && app.fitting is .Some(fitting) {
         if fitting.since == std.u64.MAX || (fitting.grid != grid && elapsed(fitting.since, now) < FITTING_NS) { return }
         app.fitting = .None
@@ -528,14 +508,11 @@ fn App.arrange(mut app: App, now: u64) {
 }
 
 fn App.act(mut app: App, at: u64, move actions: Vec<ui.terminal.PaneAction>, typed: bool) {
-    let (wire, joined) = (app.screens[at].wire, app.screens[at].joined)
+    let wire = app.screens[at].wire
     for action in move actions {
         match move action {
             .SendBytes(bytes) => {
-                if typed || !joined { app.todo.push(.Type { wire, bytes: move bytes }) }
-            }
-            .ResizePty { size, pixels } => {
-                if !joined { app.todo.push(.ResizeOwn { wire, grid: size, pixels }) }
+                if typed { app.todo.push(.Type { wire, bytes: move bytes }) }
             }
             .CopyText(text) => app.todo.push(.Copy(text)),
             .Bell => {
@@ -692,14 +669,13 @@ fn App.close(mut app: App, now: u64) {
     }
     let name = app.name_of_tab(tab)
     app.todo.push(.Say { wire: tab.base, text: "\"close\"" })
-    let joined = app.screens[app.screen_at(tab.base)].joined
-    if joined { app.closed.push(tab.machine.clone()) }
+    app.closed.push(tab.machine.clone())
     app.remove(app.at, now)
     if app.quit { return }
     let undo = key_for(app.settings.keys, .Reopen)
     if tab.away {
         app.tell("closed ${name}, which may still be running there", now)
-    } else if joined && undo != "" {
+    } else if undo != "" {
         app.tell("closed ${name}, ${undo} brings it back", now)
     } else {
         app.tell("closed ${name}", now)
@@ -713,7 +689,7 @@ fn App.new_tab(mut app: App, same_machine: bool, now: u64) {
         app.open([], if tab.machine.len() == 0u64 { folder } else { "" }, .None)
     } else if tab.machine.len() > 0u64 {
         app.open(tab.machine, folder, .None)
-    } else if ssh_alias(tab.running.argv) is .Some(_) && app.joining {
+    } else if ssh_alias(tab.running.argv) is .Some(_) {
         app.open(ssh_again(tab.running.argv), "", .None)
     } else {
         app.open([], folder, .None)
@@ -754,13 +730,9 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
         .ZoomReset => app.set_zoom(app.settings.font_size),
         .Close => app.close(now),
         .Reopen => {
-            if !app.joining && app.closed.len() == 0u64 {
-                app.tell("nothing to bring back", now)
-                return true
-            }
             let machine: Vec<str> = []
             if app.closed.len() > 0u64 { machine = app.closed.pop() ?? [] }
-            let at = app.add_tab(true, 0u64, machine, "")
+            let at = app.add_tab(0u64, machine, "")
             app.todo.push(.Reopen { wire: app.tabs[at].base, machine })
             app.go_to(at, now)
         }
@@ -1182,7 +1154,7 @@ fn App.read_beside(mut app: App, tab: u64, path: str, name: str, now: u64) {
             if side.session != 0u64 { app.todo.push(.Say { wire: app.tabs[t].base, text: asks_to_close_beside(app.tabs[t].session) }) }
             app.drop_screen(side.wire)
         }
-        let wire = app.add_screen(false)
+        let wire = app.add_screen()
         app.screens[app.screens.len() - 1u64].from_top = true
         app.tabs[t].side = .Some(Beside { session: 0u64, wire, command: name.clone(), code: .None, focused: false })
         app.todo.push(.Read { wire, path: path.clone(), grid: grid_of(split(app.whole.cols, app.whole.rows).side) })
