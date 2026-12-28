@@ -479,8 +479,11 @@ fn take_hold(pane: Pane, watching: bool) -> Reach needs { std.sys.Clock, std.sys
         std.sys.Clock.sleep(std.time.millis(50i64))
         port = port_of(pane.folder)
     }
-    let command = std.sys.command("bash")
-    for word in ["-c", BRIDGE, "bridge", port] { command.args.push(word.clone()) }
+    let wall = file_text("${pane.folder}/wall").trim().clone()
+    let inside: Vec<str> = if all_digits(wall) { ["nsenter", "-t", wall, "-U", "-n", "--preserve-credentials"] } else { ["env"] }
+    let command = std.sys.command(inside[0u64])
+    for i in 1u64..inside.len() { command.args.push(inside[i].clone()) }
+    for word in ["bash", "-c", BRIDGE, "bridge", port] { command.args.push(word.clone()) }
     let bridge = try {
         std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     } catch { _ => fail Stuck { why: "the page could not be reached" } }

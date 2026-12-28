@@ -60,17 +60,20 @@ lose the phone, remove its line from `~/.ssh/authorized_keys` on each machine.
 leshy opens no network connections and listens on none. It reaches other machines by running your
 `ssh`, and web pages by running Ladybird. It has not been audited by anyone else.
 
-While a web page is open beside a session, Ladybird can be controlled through a port on this computer,
-with no password. On a computer you share with people you don't trust, don't open pages that matter.
-A page another machine asks for needs your yes. It is kept to its own site, and private networks are
-refused, but a site that changes its address between the check and the load could still get past that.
+A web page beside a session runs in a network of its own, so nobody else on the computer can control
+it. A page another machine asks for needs your yes, is kept to its own site, and can't reach this
+computer or private networks unless its address says so. This needs `pasta` (the `passt` package), `nsenter`,
+`unshare` and `ip`, and a system that lets people make user namespaces. Without them pages still open, but other users
+of the computer could control an open page, and a site that changes its address between the check and
+the load could reach a private network.
 
 Please report a security problem privately, with "Report a vulnerability" on the repository's
 Security tab.
 
 ## Tests
 
-`blood test` runs the unit tests and `python3 tests/server.py target/leshy` tries the server. `tests/window.sh`
+`blood test` runs the unit tests and `python3 tests/server.py target/leshy` tries the server.
+`python3 tests/wall.py` tries what a web page can reach. `tests/window.sh`
 opens real windows on an unseen screen, and needs KWin (`kwin_wayland`), Xwayland, xdotool, ImageMagick,
 `dbus-run-session` and Ladybird.
 

@@ -22,6 +22,9 @@ soon "a page is asked for" says asked "asked the window to show it beside this s
 soon "and visited" visited / 1
 run 'echo here > after'
 soon "the keyboard stays with the shell" says after here
+control() { grep -ohP 'listening on port \K[0-9]+' "/tmp/ladybird-terminal-$(cat "$XDG_RUNTIME_DIR"/leshy/pages/*/pid)"-*; }
+soon "the page can be controlled" control
+soon "but only by leshy" eval '[ -n "$(control)" ] && ! (: < "/dev/tcp/127.0.0.1/$(control)") 2> /dev/null'
 sleep 1.5
 shot page
 shape() { xdotool mousemove --window "$W" "$1" "$2"; sleep 0.5; python3 "$here/pointer.py"; }

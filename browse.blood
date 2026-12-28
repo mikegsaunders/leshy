@@ -2,9 +2,11 @@ namespace leshy
 
 const PAGE_SCRIPT: str = r#"folder=$1
 tidy() {
+    [ -z "$network" ] || kill "$network" "$second" 2> /dev/null
     rm -rf "$folder"
     [ -z "$browser" ] || rm -f "/tmp/ladybird-terminal-$browser"[-.]* "/tmp/tty-graphics-protocol-ladybird-$browser"-*
 }
+joined() { nsenter -t "$inside" -U -n --preserve-credentials ip -o addr show dev "$1" 2> /dev/null | grep -q "inet"; }
 leave() {
     kill "$browser" 2> /dev/null
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -33,11 +35,85 @@ fi
 trap tidy EXIT
 mkdir -p "$(dirname "$folder")" && mkdir -m 700 "$folder" "$folder/config" || exit 1
 printf %s "$2" > "$folder/config/Settings.json"
-ladybird --headless=terminal --profile-path "$folder" "--device-pixel-ratio=$3" --devtools=0 "$4" <&0 2> /dev/null &
+set -- "$6" "$7" "$8" ladybird --headless=terminal --profile-path "$folder" "--device-pixel-ratio=$3" --devtools=0 "$4"
+wall=$1 kept=$2 port=$3
+shift 3
+if command -v pasta > /dev/null && command -v nsenter > /dev/null && command -v ip > /dev/null && unshare --user --map-root-user --net --mount true 2> /dev/null; then
+    allowed=$(echo "$found" | cut -d ' ' -f 1 | sort -u)
+    OWN_USER=$(id -u) OWN_GROUP=$(id -g) unshare --user --map-root-user --net --mount sh -c "$wall" wall "$folder" "$kept" "$allowed" "$@" <&0 &
+    inside=$!
+    trap 'browser=$(cat "$folder/pid" 2> /dev/null); [ -n "$browser" ] || kill -KILL "$inside"; leave' HUP TERM
+    ports=${port:-none}
+    newer=
+    if [ -z "$kept" ]; then
+        ports=1-65535,auto
+        for listening in $(awk '$4 == "0A" && $2 ~ /^0+1000000:/ { sub(/.*:/, "", $2); print $2 }' /proc/net/tcp6 | sort -u); do
+            newer="${newer:+$newer,}$((0x$listening))"
+        done
+    fi
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$(readlink "/proc/$inside/ns/net")" = "$(readlink /proc/self/ns/net)" ] || break
+        sleep 0.02
+    done
+    pasta -q -f -6 --no-netns-quit --config-net -I newer --dns-forward fe80::53 --no-map-gw \
+        -t none -u none -T "${newer:-none}" -U none "$inside" > /dev/null 2>&1 < /dev/null &
+    second=$!
+    pasta -q -f -4 --no-netns-quit --config-net -I older -a 169.254.2.1 -n 29 -g 169.254.2.2 --dns-forward 169.254.2.3 --no-map-gw \
+        -t none -u none -T "$ports" -U none "$inside" > /dev/null 2>&1 < /dev/null &
+    network=$!
+    tries=0
+    while [ "$tries" -lt 150 ] && kill -0 "$network" 2> /dev/null; do
+        if joined older && { joined newer || ! kill -0 "$second" 2> /dev/null; }; then
+            echo "$inside" > "$folder/wall"
+            : > "$folder/joined"
+            wait "$inside"
+            browser=$(cat "$folder/pid" 2> /dev/null)
+            [ -z "$browser" ] || exit
+            echo "The page could not be walled off, so it was not opened."
+            exit 1
+        fi
+        tries=$((tries + 1))
+        sleep 0.02
+    done
+    kill "$network" "$second" 2> /dev/null
+    network=
+    kill -KILL "$inside"
+fi
+"$@" <&0 2> /dev/null &
 browser=$!
 trap leave HUP TERM
 echo "$browser" > "$folder/pid"
 wait "$browser""#
+const WALL_SCRIPT: str = r#"folder=$1 kept=$2 allowed=$3
+shift 3
+trap : HUP TERM
+until [ -e "$folder/joined" ]; do
+    [ -d "$folder" ] || exit 1
+    sleep 0.02
+done
+echo "nameserver 169.254.2.3" > "$folder/resolv.conf"
+mount --bind "$folder/resolv.conf" /etc/resolv.conf || exit 1
+if [ -n "$kept" ]; then
+    for near in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
+        ip route add unreachable "$near" || exit 1
+    done
+    if ip -6 addr show dev newer 2> /dev/null | grep -q inet6; then
+        way=$(ip -6 route show default | head -n 1 | sed 's/^default //; s/ proto.*//; s/ metric.*//')
+        way=${way:-dev newer}
+        ip -6 route flush root fc00::/7
+        ip -6 route add unreachable fc00::/7 || exit 1
+    fi
+    for address in $allowed; do
+        case $address in
+            *:*) [ -z "$way" ] || ip -6 route replace "$address" $way ;;
+            *) ip route replace "$address" via 169.254.2.2 ;;
+        esac
+    done
+fi
+unshare --user "--map-user=$OWN_USER" "--map-group=$OWN_GROUP" "$@" <&0 2> /dev/null &
+browser=$!
+echo "$browser" > "$folder/pid"
+while kill -0 "$browser" 2> /dev/null; do wait "$browser"; done"#
 const HOW_TO_BROWSE: str = "Shows a web page in a pane beside this session, drawn by Ladybird on the
 computer the person is sitting at. Returns at once.
 
@@ -137,7 +213,8 @@ fn page_settings(rules: str) -> str {
 fn page_command(folder: str, url: str, scale: f32, kept: bool) -> str {
     let rules = if kept { kept_to(url) } else { "" }
     let host = if kept && port_there(url) is .None { host_of(url) } else { "" }
-    "exec ${command_line(["sh", "-c", PAGE_SCRIPT, "page", folder.clone(), page_settings(rules), "${scale}", url.clone(), host])}"
+    let port = if port_there(url) is .Some(port) { "${port}" } else { "" }
+    "exec ${command_line(["sh", "-c", PAGE_SCRIPT, "page", folder.clone(), page_settings(rules), "${scale}", url.clone(), host, WALL_SCRIPT.clone(), if kept { "kept" } else { "" }, port])}"
 }
 
 fn host_of(url: str) -> str {

@@ -4,7 +4,7 @@ A terminal written in Blood: a window, and a server that keeps the shells. How t
 
 Rules for changing it:
 
-- No code comments. Names and tests say what the code is for.
+- No code comments. Agents copy what they find, so one excusing a workaround spreads. Names and tests say what the code is for.
 - Red means something wants the person, so nothing else that stays on screen is red.
 - Programs may write the clipboard but never read it, since any machine reached by ssh could ask.
 - Another machine is never trusted. It can't choose a command, an ssh option, a file name or an address used
@@ -39,7 +39,8 @@ How it is built:
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
 - Web pages beside (`browse.blood`) are `ladybird --headless=terminal` in a passing session, always on the computer
   with the window. One from another machine is asked about first and kept to its site by Ladybird's own blocker
-  (`kept_to`). What an agent asks of a page goes server, window, then a short-lived `leshy look` (`hands.blood`), which
+  (`kept_to`). Each runs in a network of its own (`WALL_SCRIPT`, tried by `tests/wall.py`), so its control port is out of
+  reach and private networks are cut off. Without `pasta` it falls back to none, so check that it hasn't. What an agent asks of a page goes server, window, then a short-lived `leshy look` (`hands.blood`), which
   reaches Ladybird's DevTools on 127.0.0.1 through a small `bash` process, as leshy has no network. Clicks and typing are
   sent as the terminal would send them. Ladybird takes one connection at a time, so the page's own helper
   (`leshy follow`, for the pointer's shape and where the page has got to) steps aside while an agent looks.
