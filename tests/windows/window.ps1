@@ -29,7 +29,7 @@ function Shot($name) {
     $picture.Save("$out/$name.png")
 }
 
-$leshy = Start-Process "$here/../../target/leshy.exe" 'ssh far' -PassThru -RedirectStandardError "$out/errors.txt" -RedirectStandardOutput "$out/said.txt"
+$leshy = Start-Process "$here/../../target/leshy.exe" 'ssh far' -NoNewWindow -PassThru -RedirectStandardError "$out/errors.txt" -RedirectStandardOutput "$out/said.txt"
 Check 'a window opens' { $leshy.Refresh(); $leshy.MainWindowHandle -ne 0 }
 Check 'the other machine is asked for a shell' { (Test-Path "$far/typed.asked") -and @(Get-Content "$far/typed.asked").Count -ge 2 }
 Start-Sleep 2
@@ -47,7 +47,7 @@ $program = (Resolve-Path "$here/../../target/leshy.exe").Path
 $told = "$far/told"
 
 function Open($name) {
-    $window = Start-Process $program -PassThru -RedirectStandardError "$out/$name-errors.txt" -RedirectStandardOutput "$out/$name-said.txt"
+    $window = Start-Process $program -NoNewWindow -PassThru -RedirectStandardError "$out/$name-errors.txt" -RedirectStandardOutput "$out/$name-said.txt"
     Check "$name opens" { $window.Refresh(); $window.MainWindowHandle -ne 0 }
     Start-Sleep 4
     $null = (New-Object -ComObject WScript.Shell).AppActivate($window.Id)
