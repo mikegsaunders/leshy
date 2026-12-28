@@ -35,10 +35,10 @@ class MarkdownTest {
     @Test
     fun wordsAreInkedByWhatTheyAre() {
         val wanted = listOf(
-            Bit("Run ", Ink.Plain), Bit("lsy **ls**", Ink.Code), Bit(" ", Ink.Plain), Bit("now", Ink.Strong),
+            Bit("Run ", Ink.Plain), Bit("ls **-a**", Ink.Code), Bit(" ", Ink.Plain), Bit("now", Ink.Strong),
             Bit(", see ", Ink.Plain), Bit("this", Ink.Link, "https://a.org/b"), Bit(" or ", Ink.Plain),
             Bit("https://c.org/d", Ink.Link, "https://c.org/d"), Bit(".", Ink.Plain),
         )
-        assertEquals(wanted, bits("Run `lsy **ls**` **now**, see [this](https://a.org/b) or https://c.org/d."))
+        assertEquals(wanted, bits("Run `ls **-a**` **now**, see [this](https://a.org/b) or https://c.org/d."))
     }
 }

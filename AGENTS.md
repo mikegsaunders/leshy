@@ -19,7 +19,7 @@ How it is built:
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
   and leaves pictures in `target/window`: look at them. Builds, tests and
-  lint share a cache, so run them one at a time. `./install.sh` puts leshy, its short name `lsy` and its
+  lint share a cache, so run them one at a time. `./install.sh` puts leshy and its
   Claude skill where they are used.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - `tests/race.sh target/leshy [another terminal]` measures typing, printing, memory and pictures, and `blood bench`

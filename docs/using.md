@@ -1,10 +1,10 @@
 # Using leshy
 
-`lsy` opens a window on the tabs you left, or a new one. `lsy new` always opens a new one.
+`leshy` opens a window on the tabs you left, or a new one. `leshy new` always opens a new one.
 
 ## Keys
 
-- Alt+Q: hide the window. Every tab keeps running, and `lsy` brings them back.
+- Alt+Q: hide the window. Every tab keeps running, and `leshy` brings them back.
 - Ctrl+Space: the palette. Type to find a tab, a machine from `~/.ssh/config`, an action or a setting.
 - Ctrl+Shift+Space: light up the last command, path or link above. Up and Down move to the others,
   Enter copies it, Tab puts it at the prompt without running it, Esc cancels.

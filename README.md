@@ -1,3 +1,5 @@
+<img src="logo.svg" width="96" alt="">
+
 # leshy
 
 A terminal for Linux, written in [Blood](https://blood-lang.org). Its own server keeps your shells
@@ -30,11 +32,11 @@ Then:
 ```sh
 blood pkg fetch     # once, after cloning
 ./install.sh
-lsy                 # the tabs you left, or a new one
-lsy --help
+leshy               # the tabs you left, or a new one
+leshy --help
 ```
 
-`install.sh` puts `leshy` and its short name `lsy` in `~/.local/bin`. If you use Claude Code, it also
+`install.sh` puts `leshy` in `~/.local/bin`. If you use Claude Code, it also
 adds a skill to `~/.claude/skills/leshy` that tells Claude what it can do inside leshy.
 
 Some things need another program: [Ladybird](https://ladybird.org) for web pages beside a session,
