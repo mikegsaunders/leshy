@@ -7,6 +7,7 @@ leshy new         open a window on a new session
 leshy ssh x1      open a tab on another machine
 leshy open URL    open a link in the browser of whoever is at the window
 leshy read        print a Markdown file, laid out to fit
+leshy show        show a picture
 leshy ls          list the sessions
 leshy stop        end every session
 leshy prepare     put a command in front of the person at the terminal
@@ -202,15 +203,17 @@ fn beside(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.E
     }
     if words.len() != 1u64 { return complain("put the whole command in one pair of quotes\n\n${HOW_TO_BESIDE}") }
     let word = words[0u64].clone()
-    let wish = if word == "--read" {
-        "\"read\""
-    } else if word == "--close" {
-        "\"close\""
-    } else if word.starts_with("-") {
-        return complain("unknown option ${word}\n\n${HOW_TO_BESIDE}")
-    } else {
-        "{\"open\":${std.json.encode(Request { command: word, cwd: here() })}}"
-    }
+    if word == "--read" { return ask_beside("\"read\"") }
+    if word == "--close" { return ask_beside("\"close\"") }
+    if word.starts_with("-") { return complain("unknown option ${word}\n\n${HOW_TO_BESIDE}") }
+    open_beside(Request { command: word, why: "", cwd: here() })
+}
+
+fn open_beside(request: Request) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    ask_beside("{\"open\":${std.json.encode(request)}}")
+}
+
+fn ask_beside(wish: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     let .Some((socket, session)) = own_session() else {
         return complain("this shell is not inside the terminal, so there is nothing to open it beside")
     }

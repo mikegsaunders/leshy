@@ -1,0 +1,264 @@
+namespace leshy
+
+const HOW_TO_SHOW: str = "Shows a picture in the terminal: PNG, JPEG, GIF or WebP.
+
+  leshy show shot.png           print it here
+  leshy show shot.png --beside  show it in a pane beside this session,
+                                kept up to date when the file changes
+
+Making a picture smaller, or reading anything but PNG, needs ImageMagick."
+const CHUNK: u64 = 3072u64
+const LARGEST_PICTURE: u64 = 20_971_520u64
+const MOST_PICTURES: u64 = 33_554_432u64
+const LARGEST_FILE: u64 = 67_108_864u64
+const NO_PICTURES: str = "\x1b_Ga=d,d=A,q=2\x1b\\"
+
+@derive(Copy, std.Eq)
+struct Room {
+    cols: u64,
+    rows: u64,
+    width: u64,
+    height: u64,
+}
+
+fn base64_of(bytes: [u8]) -> str {
+    let out = std.buf.filled<u8>(std.enc.base64_encoded_len(bytes.len, .Standard), 0u8)
+    let length = {
+        let into: [u8] = std.buf.slice_u8_mut(mut out, 0u64, std.enc.base64_encoded_len(bytes.len, .Standard))
+        std.enc.base64_encode_into(bytes, .Standard, mut into)
+    }
+    let text = std.bytes.Bytes.with_capacity(length)
+    text.push_bytes(std.buf.slice_u8(out, 0u64, length))
+    text.into_str_lossy()
+}
+
+fn push_picture(mut codes: str, control: str, bytes: [u8]) {
+    let at = 0u64
+    let first = true
+    while first || at < bytes.len {
+        let end = std.num.min(at + CHUNK, bytes.len)
+        codes.push("\x1b_G")
+        if first { codes.push("${control},q=2,") }
+        codes.push(if end < bytes.len { "m=1;" } else { "m=0;" })
+        codes.push(base64_of(bytes[at..end]))
+        codes.push("\x1b\\")
+        at = end
+        first = false
+    }
+}
+
+fn is_placed(term: vt.Terminal, image: u32) -> bool {
+    for each in term.sink.kitty.placements { if each.image_id == image { return true } }
+    false
+}
+
+fn pictures_as_codes(term: vt.Terminal) -> str {
+    let codes = ""
+    let all = 0u64
+    for image in term.sink.kitty.images {
+        if !is_placed(term, image.id) || image.byte_size > LARGEST_PICTURE || all + image.byte_size > MOST_PICTURES { continue }
+        all += image.byte_size
+        let size = "a=t,i=${image.id},s=${image.width},v=${image.height}"
+        match image.root {
+            .Rgb(bytes) => push_picture(mut codes, "${size},f=24", bytes.view_of()),
+            .Rgba(bytes) => push_picture(mut codes, "${size},f=32", bytes.view_of()),
+            .Png { bytes, .. } => push_picture(mut codes, "a=t,i=${image.id},f=100", bytes.view_of()),
+        }
+    }
+    codes
+}
+
+fn placed_as_codes(term: vt.Terminal, covering: bool) -> str {
+    let codes = ""
+    let screen_rows = term.size().rows
+    let top = if covering { 0u64 } else { term.primary.evicted_rows + term.primary.live_abs_row(0u64) }
+    for related in [false, true] {
+        for each in term.sink.kitty.placements_sorted(covering) {
+            let (y, height, rows, req_rows, offset) = (each.src_y, each.src_h, each.rows, each.req_rows, each.cell_y_off)
+            let req_cols = each.req_cols
+            let place = match each.anchor {
+                .Virtual => {
+                    if related { continue }
+                    "U=1"
+                }
+                .Relative { parent_image_id, parent_placement_id, offset_col, offset_row } => {
+                    if !related { continue }
+                    "P=${parent_image_id},Q=${parent_placement_id},H=${offset_col},V=${offset_row}"
+                }
+                .Absolute { abs_row, col, .. } => {
+                    if related || abs_row + rows.to_u64() <= top || abs_row >= top + screen_rows { continue }
+                    let row = less(abs_row, top)
+                    let hidden = less(top, abs_row).to_u32()
+                    if hidden > 0u32 {
+                        let cut = (height.to_u64() * hidden.to_u64() / rows.to_u64()).to_u32()
+                        y += cut
+                        height -= cut
+                        req_rows = rows - hidden
+                        req_cols = each.cols
+                        offset = 0u32
+                    }
+                    codes.push("\x1b[${row + 1u64};${col + 1u32}H")
+                    "C=1"
+                }
+            }
+            codes.push("\x1b_Ga=p,q=2,i=${each.image_id},p=${each.placement_id},${place},x=${each.src_x},y=${y},w=${each.src_w},h=${height}")
+            codes.push(",X=${each.cell_x_off},Y=${offset},c=${req_cols},r=${req_rows},z=${each.z_index}\x1b\\")
+        }
+    }
+    if codes == "" { "" } else { "\x1b7\x1b[?6l${codes}\x1b8" }
+}
+
+fn room_here() -> Option<Room> needs { std.os.Libc, std.sys.Tty } {
+    let out = std.os.from_raw(1i32)
+    let room: Option<Room> = try {
+        let size = std.sys.Tty.winsize(out)?
+        .Some(Room { cols: size.cols.to_u64(), rows: size.rows.to_u64(), width: size.x_pixels.to_u64(), height: size.y_pixels.to_u64() })
+    } catch { _ => .None }
+    let _ = std.os.into_raw(move out)
+    if room is .Some(room) && room.cols > 0u64 && room.rows > 0u64 && room.width >= room.cols && room.height >= room.rows { .Some(room) } else { .None }
+}
+
+fn kind_of_picture(bytes: std.bytes.Bytes) -> str {
+    let start = bytes.view_range(0u64, std.num.min(bytes.len(), 12u64))
+    if start.len < 12u64 { return "" }
+    if start[0u64] == 0x89u8 && start[1u64] == 'P' && start[2u64] == 'N' && start[3u64] == 'G' { return "png" }
+    if start[0u64] == 0xffu8 && start[1u64] == 0xd8u8 { return "jpeg" }
+    if start[0u64] == 'G' && start[1u64] == 'I' && start[2u64] == 'F' { return "gif" }
+    if start[0u64] == 'R' && start[1u64] == 'I' && start[8u64] == 'W' && start[9u64] == 'E' { return "webp" }
+    ""
+}
+
+fn made_ready(path: str, kind: str, room: Room) -> Option<std.bytes.Bytes> needs { std.sys.Process } {
+    let command = std.sys.command("magick")
+    let first = if kind == "gif" { "[0]" } else { "" }
+    for word in ["${kind}:${path}${first}", "-auto-orient", "-resize", "${room.width}x${room.height}>", "png:-"] { command.args.push(word.clone()) }
+    try {
+        let output = std.sys.run_bytes(command, LARGEST_PICTURE)?
+        if output.truncated || output.stdout.len() == 0u64 { return .None }
+        .Some(std.bytes.Bytes.from_vec(output.stdout.clone()))
+    } catch { _ => .None }
+}
+
+fn picture_codes(path: str, room: Room, still: bool) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        if std.sys.Fs.stat(path)?.len > LARGEST_FILE { return .Err("${path} is too big to show") }
+        std.sys.Fs.read_into(path, mut bytes)?
+    } catch { _ => return .Err("could not open ${path}") }
+    let kind = kind_of_picture(bytes)
+    if kind == "" { return .Err("${path} is not a picture I can read") }
+    let size: Option<(u32, u32)> = if kind == "png" { vt.kitty_parse_png_dims(bytes.view_of()) } else { .None }
+    let fits = size is .Some((width, height)) && width.to_u64() <= room.width && height.to_u64() <= room.height
+    let control = "a=T,f=100"
+    if still { control.push(",C=1") }
+    if !fits {
+        if made_ready(path, kind, room) is .Some(smaller) {
+            bytes = smaller.clone()
+        } else if size is .Some((width, height)) {
+            let wide = width.to_u64() * room.height > height.to_u64() * room.width
+            control.push(if wide { ",c=${room.cols}" } else { ",r=${room.rows}" })
+        } else {
+            return .Err("showing this picture needs ImageMagick, and it did not work here")
+        }
+    }
+    if bytes.len() > LARGEST_PICTURE { return .Err("${path} is too big to show") }
+    let codes = ""
+    push_picture(mut codes, control, bytes.view_of())
+    .Ok(codes)
+}
+
+fn show_picture(words: Vec<str>) -> u8 needs {
+    std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Env,
+} {
+    if asks_for_help(words) {
+        show(HOW_TO_SHOW)
+        return 0u8
+    }
+    let (path, staying, beside) = ("", false, false)
+    for word in words {
+        if word == "--stay" {
+            staying = true
+        } else if word == "--beside" {
+            beside = true
+        } else if word.starts_with("-") {
+            return complain("unknown option ${word}\n\n${HOW_TO_SHOW}")
+        } else if path != "" {
+            return complain("one picture at a time\n\n${HOW_TO_SHOW}")
+        } else {
+            path = word.clone()
+        }
+    }
+    if path == "" { return complain("which picture?\n\n${HOW_TO_SHOW}") }
+    if !path.starts_with("/") { path = "${here()}/${path}" }
+    if beside {
+        let there = Room { cols: 80u64, rows: 24u64, width: 800u64, height: 480u64 }
+        if picture_codes(path, there, false) is .Err(why) { return complain(why) }
+        return open_beside(Request { command: command_line([this_program(), "show", "--stay", path.clone()]), why: last_part(path), cwd: here() })
+    }
+    let .Some(room) = room_here() else { return complain("there is no terminal here to show it in: try --beside") }
+    if !staying {
+        let cell = room.height / room.rows
+        let rows = std.num.max(less(room.rows, 2u64), 1u64)
+        return match picture_codes(path, Room { rows, height: rows * cell, ..room }, false) {
+            .Ok(codes) => if print_all("${codes}\r\n") { 0u8 } else { 1u8 },
+            .Err(why) => complain(why),
+        }
+    }
+    let (seen, drawn) = ("", Room { cols: 0u64, rows: 0u64, width: 0u64, height: 0u64 })
+    if !print_all("\x1b[?1049h\x1b[?25l") { return 0u8 }
+    loop {
+        let now = build_of(path)
+        if room_here() is .Some(room) && now != "" && (now != seen || room != drawn) {
+            if picture_codes(path, room, true) is .Ok(codes) && !print_all("${NO_PICTURES}\x1b[2J\x1b[H${codes}") { return 0u8 }
+            seen = now
+            drawn = room
+        }
+        std.sys.Clock.sleep(std.time.millis(LOOK_AGAIN))
+    }
+}
+
+fn dot(red: u8) -> str {
+    let codes = ""
+    let bytes: Vec<u8> = []
+    for _ in 0..18u64 * 38u64 { for each in [red, 0u8, 0u8, 255u8] { bytes.push(each) } }
+    push_picture(mut codes, "a=T,f=32,s=18,v=38,i=${red}", bytes.view_of())
+    codes
+}
+
+test "pictures are sent again where they were, on both screens" {
+    let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    term.feed_str("one\r\ntwo\r\n\x1b[5C${dot(7u8)}\r\nafter\r\n")
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    let (before, after) = (term.kitty_placements_sorted(false), again.kitty_placements_sorted(false))
+    assert after.len() == 1u64 && after[0u64].cols == 2u32 && after[0u64].rows == 2u32
+    assert after[0u64].anchor is .Absolute { abs_row, col, .. } && abs_row == 2u64 && col == 5u32
+    assert before[0u64].src_h == after[0u64].src_h && again.cursor().row == term.cursor().row
+
+    term.feed_str("\x1b[?1049h\x1b[2;3H${dot(9u8)}")
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    assert again.kitty_placements_sorted(true).len() == 1u64 && again.kitty_placements_sorted(false).len() == 1u64
+    assert again.kitty_image_count() == 2u64
+}
+
+test "a picture halfway off the top is cut there" {
+    let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    term.feed_str("${dot(7u8)}\r\n1\r\n2\r\n3\r\n4\r\n5")
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    let after = again.kitty_placements_sorted(false)
+    assert after.len() == 1u64 && after[0u64].rows == 1u32 && after[0u64].src_y == 19u32 && after[0u64].src_h == 19u32
+}
+
+test "a long picture goes in pieces" {
+    let bytes = std.bytes.Bytes.new()
+    for _ in 0..7000u64 { bytes.push_byte(7u8) }
+    let codes = ""
+    push_picture(mut codes, "a=T", bytes.view_of())
+    let pieces = codes.split("\x1b\\")
+    assert pieces.len() == 4u64
+    assert pieces[0u64].starts_with("\x1b_Ga=T,q=2,m=1;") && pieces[1u64].starts_with("\x1b_Gm=1;") && pieces[2u64].starts_with("\x1b_Gm=0;")
+    assert base64_of(std.bytes.of_str("fooba").view_of()) == "Zm9vYmE="
+}

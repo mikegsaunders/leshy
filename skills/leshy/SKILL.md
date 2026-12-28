@@ -1,6 +1,6 @@
 ---
 name: leshy
-description: Put a command in front of the user, ready to run, with `leshy prepare`, or run something in a pane beside the session with `leshy beside`. Only inside the leshy terminal, when $LESHY_SOCKET is set. Use beside for dev servers, logs and long test runs the user would want to watch. Use prepare instead of asking them to copy and paste when a command needs them (sudo, system installs, logins, passwords, approval).
+description: Put a command in front of the user, ready to run, with `leshy prepare`, or run something in a pane beside the session with `leshy beside`. Show a picture with `leshy show`. Only inside the leshy terminal, when $LESHY_SOCKET is set. Use beside for dev servers, logs and long test runs the user would want to watch. Use prepare instead of asking them to copy and paste when a command needs them (sudo, system installs, logins, passwords, approval).
 ---
 
 These work only when `$LESHY_SOCKET` is set. Without it, give the command in your
@@ -31,6 +31,13 @@ watching, not for every command.
 - One pane at a time: a new command replaces it. `--close` ends it.
 - `leshy beside "leshy read --stay notes.md"` shows a Markdown file laid out, and
   keeps it up to date as the file changes.
+
+```bash
+leshy show shot.png --beside
+```
+
+Shows a picture in that pane, such as a screenshot you took. It updates when the
+file changes.
 
 `leshy open https://example.org` opens a page in the user's own browser, even over
 ssh. Do it only when they asked to see it.

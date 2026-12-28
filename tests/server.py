@@ -176,6 +176,9 @@ def it_knows_where_it_is():
     window.until("resized")
     window.type("stty size\r")
     window.sees("24 100")
+    asks = "import fcntl,termios,struct; print(struct.unpack('HHHH', fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))))"
+    window.type(f'python3 -c "{asks}"\r')
+    window.sees("(24, 100, 900, 456)")
     window.type("cd /tmp; sleep 5\r")
     while True:
         running = window.until("foreground")

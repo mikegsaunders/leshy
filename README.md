@@ -2,7 +2,7 @@
 
 [felicitty](https://github.com/mikegsaunders/felicitty), tried again in
 [Blood](https://blood-lang.org). An experiment: its own server keeps your shells
-when the window closes. The keys are felicitty's, and settings go in `~/.config/leshy/init.lua`.
+when the window closes. Keys and settings are in [docs/using.md](docs/using.md).
 
 It needs Blood 0.0.25, clang, lld, the development packages for Wayland, XCB, xkbcommon,
 FreeType, HarfBuzz and Fontconfig, and `wgpu-native` v29 in `/usr/local`.

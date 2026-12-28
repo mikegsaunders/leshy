@@ -660,6 +660,7 @@ pub fn main() -> u8 {
         }
         if command == "new" { return run(true) }
         if command == "read" { provide { std.sys.Tty.Live } { return read_file(words) } }
+        if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
         if command == "open" { return open_address(words) }

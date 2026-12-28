@@ -34,18 +34,20 @@ fn modes_as_codes(modes: vt.Modes) -> str {
 }
 
 fn whole_screen(mut term: vt.Terminal, scrollback: u64) -> str {
-    let codes = ""
+    let codes = pictures_as_codes(term)
     let modes = term.modes
     if modes.screen is .Alternate {
         term.modes.screen = .Primary
         term.modes.origin = false
         term.modes.left_right_margin = false
         codes.push(term.format_vt(scrollback))
+        codes.push(placed_as_codes(term, false))
         codes.push(pushed_keys(term))
         term.modes = modes
         codes.push("\x1b[?1049h")
     }
     codes.push(term.format_vt(scrollback))
+    codes.push(placed_as_codes(term, modes.screen is .Alternate))
     codes.push(pushed_keys(term))
     codes.push(modes_as_codes(modes))
     if term.title() != "" { codes.push("\x1b]2;${visible(term.title())}\x07") }

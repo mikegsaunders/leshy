@@ -1,0 +1,58 @@
+# Using leshy
+
+`lsy` opens a window on the tabs you left, or a new one. `lsy new` always opens a new one.
+
+## Keys
+
+- Alt+Q: hide the window. Every tab keeps running, and `lsy` brings them back.
+- Ctrl+Space: the palette. Type to find a tab, a machine from `~/.ssh/config`, an action or a setting.
+- Ctrl+Shift+Space: light up the last command, path or link above. Up and Down move to the others,
+  Enter copies it, Tab puts it at the prompt without running it, Esc cancels.
+- Ctrl+]: new tab on the same machine. Ctrl+Shift+T: new tab on this one.
+- Alt+, and Alt+.: previous and next tab. Ctrl+Tab and Ctrl+Shift+Tab: next and previous machine.
+- Alt+/: go to the next tab that wants you.
+- Alt+W: close the pane beside, or the tab if there is none. Alt+Shift+W: bring a tab back.
+- Ctrl+Alt+, and Ctrl+Alt+.: move between the session and the pane beside it.
+- Ctrl+Shift+C and V: copy and paste. Ctrl with +, - and 0: zoom. Ctrl+Enter: full screen.
+- Click a link to open it, or a Markdown file to read it beside. When a program has the mouse,
+  use Ctrl+click.
+
+## Commands
+
+- `leshy prepare "COMMAND" --why "REASON"` puts a command in front of you to run or dismiss.
+- `leshy beside "COMMAND"` runs one in a pane beside the session.
+- `leshy show shot.png` shows a picture, or `--beside` keeps it in the pane.
+- `leshy read notes.md` prints a Markdown file, laid out to fit.
+- `leshy ls` lists the sessions, and `leshy stop` ends them all.
+
+## Settings
+
+`~/.config/leshy/init.lua` returns a table, all optional. Saving applies it, except `font`,
+which needs a new window, and `scrollback` and `shell`, which need a new tab. A mistake shows
+in the bottom line, and the last working settings stay.
+
+```lua
+return {
+  font = "CaskaydiaCove Nerd Font",
+  font_size = machine == "framework" and 16 or 14,
+  motion = true,
+  tabs = "bottom",
+  scrollback = 50000,
+  shell = { "zsh", "-l" },
+  hosts = { x1 = "laptop" },
+  keys = {
+    ["ctrl+shift+p"] = "pick",
+    ["ctrl+0"] = false,
+    ["ctrl+shift+g"] = function(pane)
+      return { type = pane.remote and "uptime" or "git status" }
+    end,
+  },
+}
+```
+
+- `tabs` is `bottom`, `left`, `right` or `machines`.
+- `machine` is this computer's name.
+- Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
+  `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
+  `next_waiting`, `other_pane`, `fullscreen`, `web_page`, or `{ type = "text" }`. A function gets
+  `pane.name`, `pane.remote` and `pane.selection`, and returns an action or nothing.

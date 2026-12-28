@@ -83,7 +83,6 @@ fn Settings.action_from(mut settings: Settings, value: lua.Value, written: str) 
         .Str(_) => {
             let name = value.to_str() ?? ""
             if action_named(name) is .Some(action) { return .Ok(.Some(action)) }
-            if one_of(["opacity", "previous_screen", "next_screen", "center", "center_wide"], name) { return .Ok(.None) }
             .Err("init.lua: keys: unknown action ${name}")
         }
         .Function => {
@@ -161,7 +160,6 @@ fn read_settings(source: str, machine: str) -> Result<Settings, str> {
                     }
                 }
             }
-            "opacity" | "decorations" => {}
             _ => return .Err("init.lua: unknown setting ${key}"),
         }
     }

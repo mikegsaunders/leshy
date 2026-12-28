@@ -10,12 +10,15 @@ keep details there, not here.
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
   and leaves pictures in `target/window`: look at them. Builds, tests and
-  lint share a cache, so run them one at a time. `./install.sh` puts leshy, its short name `lsy` and its Claude skill where they are used.
+  lint share a cache, so run them one at a time. `./install.sh` puts leshy, its short name `lsy` and its
+  Claude skill where they are used.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
   shell, on one thread, and outlives the window. The window only ever talks to a server, here or through
   `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
-  settings in `~/.config/leshy/init.lua`. Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
+  settings in `~/.config/leshy/init.lua` (keep `docs/using.md` up to date). Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
+- Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
+  off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
 - In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
   `carry_out` in `main.blood` does them, through `Wires`, which owns every connection.
