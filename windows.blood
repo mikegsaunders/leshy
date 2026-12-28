@@ -224,7 +224,7 @@ fn without_exe(name: str) -> str {
 }
 
 fn tells_folder(mark: str) -> str {
-    "$$global:LeshyPrompt = $$function:prompt; function global:prompt {{ $$said = & $$global:LeshyPrompt; $$at = $$ExecutionContext.SessionState.Path.CurrentLocation; if ($$at.Provider.Name -eq 'FileSystem') {{ [Console]::Write([string][char]27 + ']7;file://${mark}/' + [uri]::EscapeDataString($$at.ProviderPath) + [string][char]7) }}; $$said }}"
+    "$$global:LeshyPrompt = $$function:prompt; function global:prompt { $$said = & $$global:LeshyPrompt; $$at = $$ExecutionContext.SessionState.Path.CurrentLocation; if ($$at.Provider.Name -eq 'FileSystem') { [Console]::Write([string][char]27 + ']7;file://${mark}/' + [uri]::EscapeDataString($$at.ProviderPath) + [string][char]7) }; $$said }"
 }
 
 fn told_folder(said: str, mark: str) -> Option<str> {
@@ -327,7 +327,7 @@ test "only the shell itself can say which folder it is in" {
     assert told_folder("file:///C%3A%5CUsers", "") is .None
     assert told_folder("file://77/%5C%5Cevil%5Cshare", "77") is .None
     assert told_folder("file://77/C%3A%5Ca%0Ab", "77") is .None
-    assert tells_folder("77").contains("file://77/") && !tells_folder("77").contains("\"")
+    assert tells_folder("77").contains("file://77/") && !tells_folder("77").contains("\"") && !tells_folder("77").contains("{{")
 }
 
 test "a command on Windows runs in PowerShell" {

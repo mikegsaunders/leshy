@@ -62,6 +62,8 @@ Shot 'first'
 Check 'PowerShell runs what is typed' { (Test-Path $told) -and (Get-Content $told) -match '^[57]' }
 Press '$kept = 42~'
 Press 'Set-Content $env:TEMP/leshy-far/size $Host.UI.RawUI.WindowSize.Width~'
+Press 'Set-Content $env:TEMP/leshy-far/prompt (prompt)~'
+Check 'the prompt is the usual one' { (Test-Path "$far/prompt") -and (Get-Content -Raw "$far/prompt") -match '^PS C:.*> ?\s*$' }
 Check 'the shell knows its width' { (Test-Path "$far/size") -and [int](Get-Content "$far/size") -gt 60 }
 Press 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
 Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Content "$far/socket") -match '^[0-9]+$' }
