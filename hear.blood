@@ -198,7 +198,7 @@ fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
         return
     }
     if tab.session == 0u64 {
-        let name = ssh_alias(tab.machine) ?? "the server"
+        let name = ssh_alias(tab.machine) ?? (if std.os.target() is .Windows { "this computer" } else { "the server" })
         let unserved = trouble.contains("not found") || trouble.contains("No such file") || trouble.contains("another version")
         if unserved && tab.machine.len() > 0u64 {
             let argv = tab.machine.clone()

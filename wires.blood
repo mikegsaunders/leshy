@@ -33,6 +33,7 @@ struct Wires {
 
 fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if machine.len() > 0u64 { return dial_over_ssh(machine, wires.folder) }
+    if std.os.target() is .Windows { return .None }
     reach_own(wires.path)
 }
 
@@ -131,6 +132,10 @@ fn Wires.start(mut wires: Wires, mut app: App, id: u64, machine: Vec<str>, messa
     std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     wires.drop(id)
+    if std.os.target() is .Windows && machine.len() == 0u64 {
+        app.lost(id, NO_SHELLS_YET, now)
+        return
+    }
     match move wires.reach(machine) {
         .Some(link) => {
             link.say(message)
@@ -210,7 +215,7 @@ fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Ker
     wires.flooded = read >= MUCH
     if !wires.flooded {
         for i in 0..app.screens.len() {
-            if app.screens[i].packing.step(mut app.screens[i].pane.term, now) { let _ = Kernel.give_back(0u64) }
+            if app.screens[i].packing.step(mut app.screens[i].pane.term, now) { return_memory() }
         }
     }
     for (id, trouble) in gone {

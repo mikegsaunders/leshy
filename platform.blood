@@ -1,0 +1,53 @@
+namespace leshy
+
+const NO_SHELLS_YET: str = "leshy can't open shells on Windows yet"
+
+fn home_folder() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return forward(std.sys.Env.var("USERPROFILE") ?? "C:/") }
+    std.sys.Env.var("HOME") ?? "/"
+}
+
+fn settings_folder(home: str) -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return "${forward(std.sys.Env.var("APPDATA") ?? "${home}/AppData/Roaming")}/leshy" }
+    "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home}/.config"}/leshy"
+}
+
+fn state_folder(home: str) -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return "${forward(std.sys.Env.var("LOCALAPPDATA") ?? "${home}/AppData/Local")}/leshy" }
+    "${std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"}/leshy"
+}
+
+fn own_folder(home: str) -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return "${state_folder(home)}/run" }
+    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "${home}/.local/state"}/leshy"
+}
+
+fn computer_name() -> str needs { std.sys.Env, std.sys.Fs } {
+    let name = if std.os.target() is .Windows { std.sys.Env.var("COMPUTERNAME") ?? "" } else { file_text("/proc/sys/kernel/hostname") }
+    let name = name.trim().split(".")[0u64].clone()
+    if std.os.target() is .Windows { std.text.lower(name) } else { name }
+}
+
+fn forward(path: str) -> str { path.replace("\\", "/") }
+
+fn opens_safely(path: str) -> bool {
+    let name = std.text.lower(path)
+    for ending in PICTURES { if name.ends_with(ending) { return true } }
+    false
+}
+
+fn opener(address: str) -> std.sys.Command {
+    let command = std.sys.command(if std.os.target() is .Windows { "rundll32.exe" } else { "xdg-open" })
+    if std.os.target() is .Windows { command.args.push("url.dll,FileProtocolHandler") }
+    command.args.push(address.clone())
+    command
+}
+
+test "only files that cannot run are opened on Windows" {
+    assert opens_safely("C:/Users/mike/Shot.PNG") && !opens_safely("C:/x/setup.exe") && !opens_safely("a.png.lnk")
+}
+
+test "a Windows path is read like any other" {
+    assert forward("C:\\Users\\mike") == "C:/Users/mike"
+    assert last_part(forward("C:\\Windows\\explorer.exe")) == "explorer.exe"
+}

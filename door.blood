@@ -3,10 +3,6 @@ namespace leshy
 const STARTING: u64 = 250u64
 const CREATE_LOCK: i32 = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC
 
-fn own_folder(home: str) -> str needs { std.sys.Env } {
-    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "${home}/.local/state"}/leshy"
-}
-
 fn this_program() -> str needs { std.sys.Fs } {
     let path = try { std.sys.Fs.read_link("/proc/self/exe")? } catch { _ => "" }
     path.replace(" (deleted)", "")
@@ -40,9 +36,9 @@ fn take_lock(path: str) -> i32 needs { std.os.Libc } {
 fn serve(handed: Option<i32>) -> u8 needs {
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
-    let home = std.sys.Env.var("HOME") ?? "/"
+    let home = home_folder()
     let folder = own_folder(home)
-    let state = "${std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"}/leshy"
+    let state = state_folder(home)
     let estate: Option<Estate> = if handed is .Some(raw) { handed_over(raw) } else { .None }
     if handed is .None {
         let _ = Kernel.leave_terminal()

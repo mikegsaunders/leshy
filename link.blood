@@ -8,9 +8,9 @@ const LARGEST: u64 = 536_870_912u64
 const EVERY: u64 = std.u64.MAX
 const VERSION: str = "6"
 const GREETING: str = "\x01leshy "
-const SHARED: [str; 16] = [
+const TO_REACH: [str; 13] = [
     "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
-    "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=auto", "-oControlPersist=30",
+    "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes",
 ]
 const START_AFRESH: str = "\x1bc\x1b[3J"
 
@@ -199,8 +199,10 @@ fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
 
 fn dial_over_ssh(machine: Vec<str>, folder: str) -> Option<Link> needs { std.sys.Process } {
     let command = std.sys.command(machine[0u64])
-    for word in SHARED { command.args.push(word.clone()) }
-    command.args.push("-oControlPath=${folder}/%C")
+    for word in TO_REACH { command.args.push(word.clone()) }
+    if !(std.os.target() is .Windows) {
+        for word in ["-oControlMaster=auto", "-oControlPersist=30", "-oControlPath=${folder}/%C"] { command.args.push(word.clone()) }
+    }
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
     command.args.push("exec \"$$HOME/.local/bin/leshy\" pipe")
     try {
@@ -257,6 +259,7 @@ fn Link.say(mut link: Link, message: str) needs { std.os.Libc } {
 }
 
 fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
+    if std.os.target() is .Windows { return false }
     if link.socket.len() == 0u64 { return false }
     let sockets = std.os.poll_batch_fd(link.socket[0u64].borrow(), std.os.POLLIN)
     try {

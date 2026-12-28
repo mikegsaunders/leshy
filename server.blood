@@ -836,7 +836,7 @@ fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sy
         let packing = Packing { heard: server.sessions[s].heard, packed: server.sessions[s].packed }
         if packing.step(mut server.sessions[s].term, now) {
             server.sessions[s].packed = packing.packed
-            let _ = Kernel.give_back(0u64)
+            return_memory()
         }
         if server.sessions[s].silent { server.see_exit(s, now) }
         if server.sessions[s].ended_at is .Some(at) && server.sessions[s].code is .Some(code) {

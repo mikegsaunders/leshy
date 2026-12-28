@@ -566,7 +566,7 @@ fn has_more(raw: i32, patience: u64) -> bool needs { std.os.Libc } {
 
 fn talk_to_phone(own: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     renew(own)
-    let home = std.sys.Env.var("HOME") ?? "/"
+    let home = home_folder()
     let folder = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}/.claude"
     let pocket = Pocket {
         own: own.clone(), home, machine: machine_name(), arrived: std.bytes.Bytes.new(), closed: false, lost: false, open: "", resting: false,

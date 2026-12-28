@@ -1,0 +1,54 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      BLOOD_CPU: x86-64-v3
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Blood
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914') { throw 'Blood is not the release we expect' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+      - name: Fetch packages
+        run: |
+          blood --version
+          clang --version
+          blood pkg fetch
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force target | Out-Null
+          blood build leshy.main -o target/leshy.exe
+      - name: It starts
+        run: |
+          target/leshy.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "it ended with $LASTEXITCODE" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: leshy-windows
+          path: target/leshy.exe
+          retention-days: 14
+      - name: Unit tests
+        run: blood test

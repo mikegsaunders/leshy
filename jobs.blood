@@ -18,9 +18,8 @@ struct Job {
 
 fn over_shared(machine: Vec<str>, folder: str) -> std.sys.Command {
     let command = std.sys.command(machine[0u64])
-    for word in ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "RemoteCommand=none", "-oControlPath=${folder}/%C"] {
-        command.args.push(word.clone())
-    }
+    for word in ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "RemoteCommand=none"] { command.args.push(word.clone()) }
+    if !(std.os.target() is .Windows) { command.args.push("-oControlPath=${folder}/%C") }
     command
 }
 
@@ -45,6 +44,10 @@ fn Wires.fetch(mut wires: Wires, mut app: App, tab: u64, machine: Vec<str>, path
 }
 
 fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, here: u64, page: u64, tried: bool, now: u64) needs { std.sys.Process } {
+    if std.os.target() is .Windows {
+        app.tell("leshy can't share ports on Windows yet", now)
+        return
+    }
     let command = over_shared(machine, wires.folder)
     for word in ["-O", "forward", "-L", "${here}:localhost:${there}"] { command.args.push(word.clone()) }
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
@@ -52,9 +55,7 @@ fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, th
 }
 
 fn Wires.show(mut wires: Wires, mut app: App, path: str, said: str, now: u64) needs { std.sys.Process } {
-    let command = std.sys.command("xdg-open")
-    command.args.push(path.clone())
-    wires.begin(mut app, command, .Show { said: said.clone() }, now)
+    wires.begin(mut app, opener(path), .Show { said: said.clone() }, now)
 }
 
 fn Wires.is_looking(wires: Wires, id: u64) -> bool {

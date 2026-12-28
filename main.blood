@@ -168,14 +168,13 @@ fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { u
     text.into_str_lossy()
 }
 
-fn machine_name() -> str needs { std.sys.Fs } {
-    let name = file_text("/proc/sys/kernel/hostname").trim().split(".")[0u64].clone()
+fn machine_name() -> str needs { std.sys.Fs, std.sys.Env } {
+    let name = computer_name()
     if name == "" { "local" } else { name }
 }
 
 fn choices_path(home: str) -> str needs { std.sys.Env } {
-    let state = std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"
-    "${state}/leshy/choices.json"
+    "${state_folder(home)}/choices.json"
 }
 
 fn remember(app: App, path: str) needs { std.sys.Fs } {
@@ -244,7 +243,9 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     let reading = command_line([this_program(), "read", "--stay", path])
                     app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true })
                 }
-                .Show(path) => wires.show(mut app, path, "opened", now),
+                .Show(path) => {
+                    if std.os.target() is .Windows && !opens_safely(path) { app.tell("that kind of file could run, so open it yourself", now) } else { wires.show(mut app, path, "opened", now) }
+                }
                 .Look { wire, ask, pane, drawn, agreed, words } => {
                     wires.end_trail(pane)
                     let command = std.sys.command(this_program())
@@ -256,6 +257,11 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     if app.screen_at(wire) != NOTHING && !wires.is_looking(wire) { wires.follow_page(wire, asks) }
                 }
                 .Page { wire, url, kept, grid } => {
+                    if std.os.target() is .Windows {
+                        app.lost(wire, "", now)
+                        app.todo.push(.Open(url))
+                        continue
+                    }
                     let folder = page_folder(wires.folder, wire)
                     let run = page_command(folder, url, app.metrics.scale_factor, kept)
                     app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(run), grid, passing: true })
@@ -504,7 +510,7 @@ fn App.take_event(
     if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
 }
 
-fn run(afresh: bool) -> u8 needs {
+fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     Kernel,
     ui.WindowHost,
     ui.terminal.KittyTransferSys,
@@ -515,9 +521,8 @@ fn run(afresh: bool) -> u8 needs {
     std.sys.Process,
     std.sys.Stdio,
 } {
-    let home = std.sys.Env.var("HOME") ?? "/"
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home}/.config"
-    let config = "${config}/leshy/init.lua"
+    let home = home_folder()
+    let config = "${settings_folder(home)}/init.lua"
     let here = machine_name()
     let choices = choices_path(home)
     let chosen = choices_of(file_text(choices))
@@ -534,10 +539,12 @@ fn run(afresh: bool) -> u8 needs {
     let folder = own_folder(home)
     let path = "${folder}/${VERSION}.sock"
     make_folder(folder)
-    renew(path)
-    match move reach_own(path) {
-        .Some(link) => hang_up(move link),
-        .None => return complain("could not start the server"),
+    if !(std.os.target() is .Windows) {
+        renew(path)
+        match move reach_own(path) {
+            .Some(link) => hang_up(move link),
+            .None => return complain("could not start the server"),
+        }
     }
     let wires = Wires {
         trails: [], links: [], jobs: [], shared: [], path, folder,
@@ -572,7 +579,7 @@ fn run(afresh: bool) -> u8 needs {
         }
     }
     if mistake != "" { app.tell(mistake, began) }
-    first_tab(mut app, wires, afresh)
+    if machine.len() > 0u64 { let _ = app.open(machine, "", .None) } else { first_tab(mut app, wires, afresh) }
     app.look_here(began)
     app.arrange(began)
     carry_out(mut app, mut wires, mut window, choices, began)
@@ -715,6 +722,23 @@ fn run(afresh: bool) -> u8 needs {
     0u8
 }
 
+fn on_windows(words: Vec<str>) -> u8 needs {
+    Kernel, ui.WindowHost, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio,
+} {
+    if words.len() > 0u64 && words[0u64] != "ssh" {
+        show(WINDOWS_USAGE)
+        return if asks_for_help(words) { 0u8 } else { 1u8 }
+    }
+    let machine = words.clone()
+    if words.len() == 0u64 {
+        let known = known_machines(home_folder())
+        if known.len() == 0u64 { return complain("${NO_SHELLS_YET}, so name another machine: leshy ssh x1") }
+        machine = ["ssh", known[0u64].clone()]
+    }
+    if ssh_alias(machine) is .None { return complain("which machine?") }
+    run(true, ssh_again(machine))
+}
+
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv,
@@ -728,19 +752,20 @@ pub fn main() -> u8 {
     } {
         std.sys.Process.ignore_sigpipe()
         let words = std.os.args()
+        if std.os.target() is .Windows { provide { Kernel } { return on_windows(words) } }
         if last_part(file_text("/proc/self/cmdline").split("\0")[0u64]).ends_with(".browser") { return open_address(words) }
-        if words.len() == 0u64 { provide { Kernel } { return run(false) } }
+        if words.len() == 0u64 { provide { Kernel } { return run(false, []) } }
         let command = words[0u64].clone()
         forget(mut words, 0u64)
         let first = if words.len() > 0u64 { words[0u64].clone() } else { "" }
-        let own = "${own_folder(std.sys.Env.var("HOME") ?? "/")}/${VERSION}.sock"
+        let own = "${own_folder(home_folder())}/${VERSION}.sock"
         provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys } {
             if command == "server" { provide { std.tasks.PoolTasks } { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }) } }
             if command == "pipe" { return pass_through(own) }
             if command == "ssh" { return go_by_ssh(words) }
             if command == "phone" { return talk_to_phone(own) }
         }
-        if command == "new" { provide { Kernel } { return run(true) } }
+        if command == "new" { provide { Kernel } { return run(true, []) } }
         if command == "read" { provide { std.sys.Tty.Live } { return read_file(words) } }
         if command == "show" { provide { std.sys.Tty.Live } { return show_picture(words) } }
         if command == "prepare" { return prepare(words) }

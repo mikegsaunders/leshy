@@ -37,6 +37,7 @@ struct Shell {
 }
 
 fn typing_in(terminal: i32) -> Typing needs { Kernel } {
+    if std.os.target() is .Windows { return .Shown }
     let modes = Termios { input: 0u32, output: 0u32, control: 0u32, local: 0u32, rest: [0u32; 11] }
     if terminal < 0i32 || Kernel.modes(terminal, mut modes) != 0i32 || modes.local & ECHOES != 0u32 { return .Shown }
     if modes.local & BY_LINE != 0u32 { .Hidden } else { .Raw }
@@ -77,13 +78,19 @@ fn close_raw(mut raw: i32) needs { std.os.Libc } {
 }
 
 fn keep_through_exec(raw: i32, keep: bool) needs { std.os.Libc } {
+    if std.os.target() is .Windows { return }
     try {
         let _ = std.os.Libc.fcntl(raw, std.os.F_SETFD, if keep { 0i32 } else { std.os.FD_CLOEXEC })?
     } catch { _ => {} }
 }
 
 fn without_waiting(raw: i32) needs { std.os.Libc } {
+    if std.os.target() is .Windows { return }
     try { std.os.fcntl_nonblocking(raw, true)? } catch { _ => {} }
+}
+
+fn return_memory() needs { Kernel } {
+    if std.os.target() is .Linux { let _ = Kernel.give_back(0u64) }
 }
 
 fn drop_front(mut bytes: std.bytes.Bytes, count: u64) {
