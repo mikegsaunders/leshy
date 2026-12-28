@@ -53,32 +53,34 @@ function Open($name) {
     $window
 }
 
-function Type($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
+function Press($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
 
 $window = Open 'powershell'
-Type 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
+Press 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
+Start-Sleep 1
+Shot 'first'
 Check 'PowerShell runs what is typed' { (Test-Path $told) -and (Get-Content $told) -match '^[57]' }
-Type '$kept = 42~'
-Type 'Set-Content $env:TEMP/leshy-far/size $Host.UI.RawUI.WindowSize.Width~'
+Press '$kept = 42~'
+Press 'Set-Content $env:TEMP/leshy-far/size $Host.UI.RawUI.WindowSize.Width~'
 Check 'the shell knows its width' { (Test-Path "$far/size") -and [int](Get-Content "$far/size") -gt 60 }
-Type 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
+Press 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
 Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Content "$far/socket") -match '^[0-9]+$' }
-Type 'Get-ChildItem C:/Windows | Select-Object -First 15~'
+Press 'Get-ChildItem C:/Windows | Select-Object -First 15~'
 Start-Sleep 2
 Shot 'powershell'
-Type 'Set-Location C:/Windows/System32~'
+Press 'Set-Location C:/Windows/System32~'
 Start-Sleep 1
-Type '^{]}'
+Press '^{]}'
 Start-Sleep 4
-Type 'Set-Content $env:TEMP/leshy-far/folder $PWD.Path~'
+Press 'Set-Content $env:TEMP/leshy-far/folder $PWD.Path~'
 Check 'a new tab opens in the folder of the last' { (Test-Path "$far/folder") -and (Get-Content "$far/folder") -eq 'C:\Windows\System32' }
-Type 'exit~'
+Press 'exit~'
 Start-Sleep 2
-Type 'leshy prepare "Set-Content $env:TEMP/leshy-far/asked yes" --why testing~'
+Press 'leshy prepare "Set-Content $env:TEMP/leshy-far/asked yes" --why testing~'
 Start-Sleep 3
 Shot 'prepared'
 Check 'a prepared command waits to be agreed' { -not (Test-Path "$far/asked") }
-Type '~'
+Press '~'
 Check 'and then runs' { (Test-Path "$far/asked") -and (Get-Content "$far/asked") -eq 'yes' }
 Start-Sleep 2
 Check 'the session is listed' { (& $program ls | Out-String).Trim().Length -gt 0 }
@@ -87,10 +89,10 @@ $null = $window.CloseMainWindow()
 Check 'the window closes' { $window.HasExited }
 Start-Sleep 2
 $window = Open 'again'
-Type 'Set-Content $env:TEMP/leshy-far/kept $kept~'
+Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
 Check 'the shell outlives the window' { (Test-Path "$far/kept") -and (Get-Content "$far/kept") -eq '42' }
 Shot 'again'
-Type 'exit~'
+Press 'exit~'
 Check 'the last shell to end closes the window' { $window.HasExited }
 if (-not $window.HasExited) { Stop-Process -Id $window.Id }
 & $program stop

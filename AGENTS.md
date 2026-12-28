@@ -31,8 +31,12 @@ How it is built:
   batch while this one is taken in (`Server.read_shell`), and always ends before anything else happens. The window only ever talks to a server, here or through
   `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
   settings in `~/.config/leshy/init.lua` (keep `docs/using.md` up to date). Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
-- `windows` is the branch for Windows, where the window opens other machines over ssh and has no shells of its own yet
-  (`platform.blood`). GitHub builds and tests it there only when the last commit pushed says `[windows]`, as it costs minutes.
+- `windows` is the branch for Windows, where the same server holds PowerShell (`windows.blood`, `platform.blood`). It looks
+  at its shells every few milliseconds, as Windows can't wait for a terminal and a socket together, and there is no handing
+  over to a new build. PowerShell tells its folder with each prompt, marked so that nothing it shows can pretend to.
+  Linux calls are marked `@target(os: "linux")`, so `blood build --target x86_64-pc-windows-msvc` finds any that Windows
+  reaches from Linux too: it is right when only `d3d12_win.c` fails. GitHub builds and tests it on Windows only when the
+  last commit pushed says `[windows]` (`tests/windows/window.ps1`).
 - `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
