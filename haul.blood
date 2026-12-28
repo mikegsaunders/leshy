@@ -142,8 +142,7 @@ fn taken_literally(path: str) -> str {
     let out = ""
     for letter in path.chars() {
         let one = std.text.from_scalar(letter)
-        if "\\*?[]{}".contains(one) { out.push("\\") }
-        out.push(one)
+        out.push(if "*?[".contains(one) { "[${one}]" } else if one == "\\" { "\\\\" } else { one })
     }
     out
 }
@@ -260,6 +259,7 @@ fn fetch_here(watcher: std.sys.SignalWatcher, haul: Haul, shared: str) -> Result
     for path in haul.paths {
         let called = last_part(without_slash(path))
         let name = kept_name(called, std.os.target() is .Windows)
+        if std.os.target() is .Windows && path.contains("\\") { return .Err("scp on Windows can't fetch a name with a backslash in it") }
         if called == "" || called == "." || called == ".." || called == "~" || visible(called) != called { return .Err("${visible(path)} is not a name to keep a file under") }
         for other in names { if same_place(other, name) { return .Err("two of those are called ${name}") } }
         match may_land(kind_here(joined(folder, name)), name, "in ${folder}") {
@@ -438,6 +438,6 @@ test "Windows paths and names it refuses are handled" {
 
 test "names reach the other machine as they are" {
     assert far_word("~/my files") == "~/'my files'" && far_word("") == "." && far_word("-x") == "./-x" && far_word("$(x)") == "'$(x)'"
-    assert taken_literally("a[1]*.txt") == "a\\[1\\]\\*.txt"
+    assert taken_literally("a[1]*.txt") == "a[[]1][*].txt"
     assert there_already("Welcome\nleshy-has:1:file\n", 1u64) == "file" && there_already("leshy-has:1:file", 0u64) == ""
 }
