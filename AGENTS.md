@@ -2,18 +2,20 @@
 
 felicitty tried again in Blood, to learn the language. felicitty (`~/dev/felicitty`) is the daily
 terminal and the reference for how things look and behave: read its `AGENTS.md` for the design rules,
-which apply here too, including no code comments. What is done and what is next is on the helical
-board, project `leshy` (LSH): read a task before starting it, and keep details there, not here.
+which apply here too, including no code comments. The two never talk to each other: leshy needs nothing
+of felicitty's to build, run or be tested, and has its own settings, sockets and commands. What is done
+and what is next is on the helical board, project `leshy` (LSH): read a task before starting it, and
+keep details there, not here.
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
-  and leaves pictures in `target/window`: look at them. Most join a felicitty of their own, built with
-  `cargo build` in `~/dev/felicitty`. Never test against Mike's felicitty.
+  and leaves pictures in `target/window`: look at them. Builds, tests and lint share a cache, so run them one at a time.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
-  shell, on one thread, and outlives the window. The window only ever talks to a server: leshy's own, or
-  felicitty's after `leshy attach`. Both speak felicitty's protocol 6, so `felicitty prepare` works inside
-  leshy too. leshy's files are its own: `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`.
+  shell, on one thread, and outlives the window. The window only ever talks to a server, here or through
+  `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
+  settings in `~/.config/leshy/init.lua`. Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
+- A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
 - In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
   `carry_out` in `main.blood` does them, through `Wires`, which owns every connection.
 - A panic in the server ends every shell, so nothing a program prints or a client sends may cause one.
@@ -28,9 +30,5 @@ board, project `leshy` (LSH): read a task before starting it, and keep details t
   `main` never provides a network, so leshy cannot use one. Keep it that way: use ssh.
 - Mike works on this as a design engineer. Explain what changes on screen, not the code.
 - Wherever felicitty is orange, leshy is red, so the two can be told apart. It means the same thing.
-- `leshy attach` follows felicitty's sessions (`link.blood`), which sends the first screen as ordinary
-  terminal codes (`ToServer::Follow`). That message is only on felicitty's `leshy` branch, so build
-  felicitty from there for the window tests. Only felicitty answers a program's questions, so replies made
-  while showing its output are dropped. Say nothing about the window's size until it has been fitted
-  to the session's, or it would resize what Mike is working in.
+- Only the server answers a program's questions, so the window drops replies made while showing its output.
 - Every letter is pinned to its cell. Blood spaces out whole runs otherwise, and long lines drift.

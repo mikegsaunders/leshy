@@ -309,7 +309,7 @@ test "what was chosen lately comes first until something is typed" {
     assert first_for("full") == "full screen"
 }
 
-test "the palette is moved and typed in with the keys felicitty uses" {
+test "the palette is moved and typed in with keys" {
     let palette = a_palette([])
     let _ = palette.press(Chord { key: "up" }, "")
     assert palette.chosen == palette.shown.len() - 1u64

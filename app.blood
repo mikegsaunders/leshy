@@ -3,7 +3,6 @@ namespace leshy
 const EDGE: f32 = 6.0
 const NOTE_NS: u64 = 2_000_000_000u64
 const LONGEST_NOTE: u64 = 60u64
-const FITTING_NS: u64 = 700_000_000u64
 const STRAY_KEYS_NS: u64 = 500_000_000u64
 const AFTER_TYPING_NS: u64 = 1_000_000_000u64
 const FIRST_PAUSE_NS: u64 = 1_000_000_000u64
@@ -72,11 +71,6 @@ struct Canvas {
     shown: bool,
 }
 
-struct Fitting {
-    grid: vt.GridSize,
-    since: u64,
-}
-
 struct Note {
     text: str,
     until: u64,
@@ -103,7 +97,6 @@ enum Todo {
     Fetch { tab: u64, machine: Vec<str>, path: str, document: bool },
     Find { tab: u64, path: str, document: bool },
     Read { wire: u64, path: str, grid: vt.GridSize },
-    Grow { cols: u64, rows: u64 },
     Measure,
     Fullscreen,
     OpenPalette,
@@ -117,7 +110,6 @@ struct App {
     closed: Vec<Vec<str>>,
     next: u64,
     looks: u64,
-    theirs: bool,
     width: f32,
     height: f32,
     metrics: ui.terminal.CellMetrics,
@@ -138,7 +130,6 @@ struct App {
     recent: Vec<str>,
     held_paste: str,
     focused: bool,
-    fitting: Option<Fitting>,
     typed: u64,
     arrived: u64,
     pressed: Option<Address>,
@@ -200,12 +191,12 @@ fn Canvas.show(mut canvas: Canvas, area: Area, sheet: Sheet) -> bool {
 
 fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, move settings: Settings, here: str, home: str, now: u64) -> App {
     App {
-        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64, theirs: false,
+        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64,
         width: 0.0, height: 0.0, metrics, font_size, zoom: settings.font_size,
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
-        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, fitting: .None,
+        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true,
         typed: 0u64, arrived: 0u64, pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
     }
 }
@@ -401,10 +392,6 @@ fn App.want_size(mut app: App, wire: u64, area: Area, now: u64) {
     let at = app.screen_at(wire)
     let grid = grid_of(area)
     if at == NOTHING || app.screens[at].asked == grid { return }
-    if app.at < app.tabs.len() && app.tabs[app.at].base == wire && app.fitting is .Some(fitting) {
-        if fitting.since == std.u64.MAX || (fitting.grid != grid && elapsed(fitting.since, now) < FITTING_NS) { return }
-        app.fitting = .None
-    }
     app.screens[at].asked = grid
     let size = asks_to_resize(wire_size(grid, app.metrics))
     app.todo.push(.Say { wire, text: size })

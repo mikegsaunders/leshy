@@ -21,11 +21,11 @@ sleep 0.5
 run 'exit'
 soon "the last tab closes the window" gone "$window"
 soon "the place for tabs is remembered" grep -q '"tabs":"left"' .local/state/leshy/choices.json
-mkdir -p "$XDG_CONFIG_HOME/felicitty"
-echo 'return { font_size = 24, colour = 1 }' > "$XDG_CONFIG_HOME/felicitty/init.lua"
+mkdir -p "$XDG_CONFIG_HOME/leshy"
+echo 'return { font_size = 24, colour = 1 }' > "$XDG_CONFIG_HOME/leshy/init.lua"
 open
 shot mistake
-echo 'return { font_size = 24, keys = { ["ctrl+g"] = function(pane) return { type = "echo " .. tostring(pane.remote) .. " > told\r" } end } }' > "$XDG_CONFIG_HOME/felicitty/init.lua"
+echo 'return { font_size = 24, keys = { ["ctrl+g"] = function(pane) return { type = "echo " .. tostring(pane.remote) .. " > told\r" } end } }' > "$XDG_CONFIG_HOME/leshy/init.lua"
 sleep 1.5
 shot large
 xdotool key ctrl+g

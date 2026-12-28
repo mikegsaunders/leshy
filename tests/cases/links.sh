@@ -1,8 +1,7 @@
-mkdir -p bin .local/bin notes
+mkdir -p bin notes
 printf '#!/bin/bash\necho "$@" >> %s/opened\n' "$HOME" > bin/xdg-open
 chmod +x bin/xdg-open
 export PATH=$HOME/bin:$PATH
-ln -s "$FELICITTY" .local/bin/felicitty
 { echo '# A heading'; echo; echo 'Some **bold** words.'; seq -f '- item %g' 80; } > notes/plan.md
 touch "$HOME/picture.png"
 row() { xdotool mousemove --window "$W" 40 $((8 + 18 * $1)); }

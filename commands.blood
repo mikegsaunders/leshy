@@ -4,9 +4,9 @@ const NOT_YET: u8 = 75u8
 const DISMISSED: u8 = 130u8
 const USAGE: str = "leshy             open a window on the tabs you left, or a new one
 leshy new         open a window on a new session
-leshy attach      show felicitty's sessions as tabs, or one of them by name
 leshy ssh x1      open a tab on another machine
 leshy open URL    open a link in the browser of whoever is at the window
+leshy read        print a Markdown file, laid out to fit
 leshy ls          list the sessions
 leshy stop        end every session
 leshy prepare     put a command in front of the person at the terminal
@@ -116,8 +116,8 @@ fn asking_agent() -> str needs { std.sys.Fs } {
 }
 
 fn own_session() -> Option<(str, u64)> needs { std.sys.Env } {
-    let session = try { std.num.parse_u64(std.sys.Env.var("FELICITTY_SESSION") ?? "")? } catch { _ => return .None }
-    if std.sys.Env.var("FELICITTY_SOCKET") is .Some(socket) { .Some((socket, session)) } else { .None }
+    let session = try { std.num.parse_u64(std.sys.Env.var("LESHY_SESSION") ?? "")? } catch { _ => return .None }
+    if std.sys.Env.var("LESHY_SOCKET") is .Some(socket) { .Some((socket, session)) } else { .None }
 }
 
 fn ask_server(path: str, message: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Process } {

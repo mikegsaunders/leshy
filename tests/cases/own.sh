@@ -4,7 +4,7 @@ leshy=$HOME/there/leshy
 cd work
 
 open
-run 'KEPT=first; echo $FELICITTY_SESSION > ../one'
+run 'KEPT=first; echo $LESHY_SESSION > ../one'
 soon "a shell of our own knows its session" test -s ../one
 xdotool key ctrl+bracketright
 sleep 0.8

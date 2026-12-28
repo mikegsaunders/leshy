@@ -26,7 +26,6 @@ struct Caller {
     current: bool,
     screenful: u64,
     bulk: u64,
-    follows: bool,
     leaving: bool,
     gone: bool,
 }
@@ -84,9 +83,7 @@ struct Program {
 @derive(std.Json)
 struct Wanted {
     create: Option<Create> = .None,
-    attach: Option<Which> = .None,
     follow: Option<Which> = .None,
-    collect: Option<Which> = .None,
     prepare: Option<Which> = .None,
     result: Option<Which> = .None,
     visit: Option<Which> = .None,
@@ -358,10 +355,9 @@ fn Server.follow_first(mut server: Server, id: u64) needs { Kernel } {
     if server.callers[c].size is .Some(size) { server.resize(s, size) }
 }
 
-fn Server.attend(mut server: Server, c: u64, s: u64, who: str, follows: bool) needs { Kernel } {
+fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { Kernel } {
     let id = server.sessions[s].id
     server.sessions[s].closing = .None
-    server.sessions[s].note.uncollected = false
     if who != "" {
         for i in 0..server.callers.len() {
             if server.callers[i].session == id && server.callers[i].who == who { server.callers[i].gone = true }
@@ -369,7 +365,6 @@ fn Server.attend(mut server: Server, c: u64, s: u64, who: str, follows: bool) ne
     }
     server.callers[c].session = id
     server.callers[c].who = who.clone()
-    server.callers[c].follows = follows
     server.callers[c].say("{\"opened\":{\"session\":${id}}}")
     server.follow_first(id)
 }
@@ -517,16 +512,8 @@ fn Server.last_closed(server: Server) -> u64 {
     best
 }
 
-fn Server.uncollected(server: Server) -> u64 {
-    for i in 0..server.sessions.len() {
-        let held = server.sessions[i]
-        if held.note.uncollected && !held.over && held.closing is .None && server.watchers(held.id) == 0u64 { return i }
-    }
-    NOTHING
-}
-
-fn Server.join(mut server: Server, c: u64, s: u64, who: str, follows: bool, missing: str) needs { Kernel } {
-    if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who, follows) }
+fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { Kernel } {
+    if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who) }
 }
 
 fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
@@ -541,22 +528,18 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
         return
     }
     if is_only(body, "\"reopen\"") {
-        server.join(c, server.last_closed(), "", true, "nothing to bring back")
+        server.join(c, server.last_closed(), "", "nothing to bring back")
         return
     }
     let wanted = try { std.json.decode_bytes<Wanted>(body.view_of())? } catch { _ => Wanted {} }
     if wanted.create is .Some(create) {
         let id = server.number()
         match server.start(id, create.launch, create.size, 0u64, 0u64, now) {
-            .Ok(_) => server.join(c, server.at(id), create.who, true, ""),
+            .Ok(_) => server.join(c, server.at(id), create.who, ""),
             .Err(why) => server.callers[c].answer(refused(why)),
         }
     } else if wanted.follow is .Some(which) {
-        server.join(c, server.at(which.session), which.who, true, "that session has ended")
-    } else if wanted.attach is .Some(which) {
-        server.join(c, server.at(which.session), which.who, false, "that session has ended")
-    } else if wanted.collect is .Some(which) {
-        server.join(c, server.uncollected(), which.who, true, "nothing to collect")
+        server.join(c, server.at(which.session), which.who, "that session has ended")
     } else if wanted.prepare is .Some(which) {
         server.take_prepare(c, which)
     } else if wanted.result is .Some(which) {
@@ -721,13 +704,8 @@ fn Server.catch_up(mut server: Server, s: u64) {
         server.callers[i].current = true
         server.callers[i].screenful = screen.len()
         server.callers[i].say("{\"resized\":${std.json.encode(server.sessions[s].size)}}")
-        if server.callers[i].follows {
-            server.callers[i].tell(OUTPUT, std.bytes.of_str(server.sessions[s].progress()).view_of())
-            server.callers[i].tell(SCREEN, std.bytes.of_str(screen).view_of())
-        } else {
-            let all = "${START_AFRESH}${screen}${server.sessions[s].progress()}"
-            server.callers[i].tell(OUTPUT, std.bytes.of_str(all).view_of())
-        }
+        server.callers[i].tell(OUTPUT, std.bytes.of_str(server.sessions[s].progress()).view_of())
+        server.callers[i].tell(SCREEN, std.bytes.of_str(screen).view_of())
         server.callers[i].say("{\"foreground\":${std.json.encode(server.sessions[s].running)}}")
         for each in server.sessions[s].asks { server.callers[i].say("{\"ask\":${std.json.encode(each.ask)}}") }
         server.callers[i].say(side_as_text(server.sessions[s].side))
@@ -858,7 +836,7 @@ fn Server.welcome(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
     let id = server.number()
     server.callers.push(Caller {
         id, socket: raw, arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), sent: 0u64, held_up: false, session: 0u64,
-        who: "", size: .None, current: false, screenful: 0u64, bulk: 0u64, follows: false, leaving: false, gone: false,
+        who: "", size: .None, current: false, screenful: 0u64, bulk: 0u64, leaving: false, gone: false,
     })
 }
 

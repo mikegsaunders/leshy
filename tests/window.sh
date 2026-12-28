@@ -31,7 +31,7 @@ if [ -z "${PLACE:-}" ]; then
   }
   trap tidy EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
-    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" FELICITTY="${FELICITTY:-$HOME/dev/felicitty/target/debug/felicitty}" \
+    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" \
     timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \
     --exit-with-session "bash $PWD/tests/window.sh $name" > "target/window/$name${TRY:-}/log" 2>&1 < /dev/null
   grep -E '^(ok|not ok)' "target/window/$name${TRY:-}/log" | sed "s/^/$name: /"
@@ -68,6 +68,8 @@ says() { [ "$(cat "$1" 2> /dev/null)" = "$2" ]; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 run() { xdotool type --delay 8 -- "$1"; xdotool key Return; }
 shot() { import -window "$W" "$pictures/$1.png" 2> /dev/null; }
+
+sessions() { [ "$("$leshy" ls | grep -cE "^[0-9]+")" = "$1" ]; }
 
 open() {
   "$leshy" "$@" 2>> "$pictures/leshy.log" &

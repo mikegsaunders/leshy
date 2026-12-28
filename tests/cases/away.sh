@@ -8,7 +8,7 @@ case " \$* " in *" -O "*) exit 0;; esac
 echo "Welcome to far"
 echo \$\$ >> "$HOME/ssh-pids"
 export HOME=$far XDG_RUNTIME_DIR=$far/run
-unset FELICITTY_SOCKET FELICITTY_SESSION
+unset LESHY_SOCKET LESHY_SESSION
 cd "$far"
 exec bash -c "\${!#}"
 S

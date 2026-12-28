@@ -7,7 +7,7 @@ const HEAD: u64 = 5u64
 const LARGEST: u64 = 536_870_912u64
 const EVERY: u64 = std.u64.MAX
 const VERSION: str = "6"
-const GREETING: str = "\x01felicitty "
+const GREETING: str = "\x01leshy "
 const SHARED: [str; 16] = [
     "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
     "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=auto", "-oControlPersist=30",
@@ -131,7 +131,7 @@ fn next_frame(arrived: std.bytes.Bytes, mut at: u64) -> Option<Frame> fails { st
     for i in 1u64..HEAD {
         length = length * 256u64 + arrived.byte(at + i).to_u64()
     }
-    if length > LARGEST { fail std.sys.io(std.sys.IoKind.Other { code: 0i32 }, "felicitty") }
+    if length > LARGEST { fail std.sys.io(std.sys.IoKind.Other { code: 0i32 }, "leshy") }
     let end = at + HEAD + length
     if arrived.len() < end { return .None }
     let body = std.bytes.Bytes.with_capacity(length)
@@ -180,20 +180,6 @@ fn is_only(body: std.bytes.Bytes, message: str) -> bool {
     body.len() == message.len() && body.view_of() == std.bytes.of_str(message).view_of()
 }
 
-fn named(about: About, wanted: str) -> bool {
-    "${about.session}" == wanted || about.standing.name == wanted
-}
-
-fn chosen(sessions: Vec<About>, wanted: str) -> Option<About> {
-    let best: Option<About> = .None
-    for about in sessions {
-        if about.closing || (wanted != "" && !named(about, wanted)) { continue }
-        if best is .Some(earlier) && earlier.seen >= about.seen { continue }
-        best = .Some(about.clone())
-    }
-    best
-}
-
 fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
     try {
         let socket = std.os.unix_connect(path)?
@@ -203,14 +189,12 @@ fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
     }
 }
 
-fn dial_over_ssh(machine: Vec<str>, folder: str, program: str, leshy_first: bool) -> Option<Link> needs { std.sys.Process } {
+fn dial_over_ssh(machine: Vec<str>, folder: str) -> Option<Link> needs { std.sys.Process } {
     let command = std.sys.command(machine[0u64])
     for word in SHARED { command.args.push(word.clone()) }
     command.args.push("-oControlPath=${folder}/%C")
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
-    let leshy = "\"$$HOME/.local/bin/leshy\""
-    let instead = if leshy_first { "test -x ${leshy} && exec ${leshy} pipe; " } else { "" }
-    command.args.push("${instead}exec \"$$HOME/.local/bin/${program}\" attach")
+    command.args.push("exec \"$$HOME/.local/bin/leshy\" pipe")
     try {
         let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
             stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true,
@@ -302,7 +286,7 @@ fn Link.hear_ssh(mut link: Link) -> u64 needs { std.os.Libc } {
     if !link.greeted && after_greeting(link.arrived) is .Some((end, version)) {
         if version != VERSION {
             link.ended = true
-            link.trouble = "it runs another version of felicitty"
+            link.trouble = "it runs another version of leshy"
             return 0u64
         }
         let rest = link.arrived.len() - end
@@ -384,25 +368,21 @@ fn read(text: str) -> News {
     news(body)
 }
 
-fn about(session: u64, name: str, seen: u64) -> About {
-    About { session, seen, standing: Standing { name: name.clone() } }
-}
-
 test "taking the first message leaves the others waiting" {
     provide { std.os.Libc, std.sys.SystemProcess } {
         let ends: Option<(std.os.Fd, std.os.Fd)> = try { .Some(std.os.unix_pair()?) } catch { _ => .None }
         let .Some((near, far)) = move ends else { assert false; return }
         let link = over_socket(move near)
-        let felicitty = over_socket(move far)
-        felicitty.say("{\"opened\":{\"session\":7}}")
-        felicitty.say("{\"resized\":{\"cols\":100,\"rows\":30,\"cell_width\":9,\"cell_height\":19}}")
-        felicitty.tell(SCREEN, std.bytes.of_str("hello").view_of())
+        let server = over_socket(move far)
+        server.say("{\"opened\":{\"session\":7}}")
+        server.say("{\"resized\":{\"cols\":100,\"rows\":30,\"cell_width\":9,\"cell_height\":19}}")
+        server.tell(SCREEN, std.bytes.of_str("hello").view_of())
         assert link.first_news(1000i32).opened == .Some(Opened { session: 7u64 })
         let _ = link.hear()
         let rest = link.frames(EVERY)
         assert rest.len() == 2u64 && rest[1u64].kind == SCREEN
         hang_up(move link)
-        hang_up(move felicitty)
+        hang_up(move server)
     }
 }
 
@@ -418,23 +398,15 @@ test "it reads the messages it needs and passes over the rest" {
     assert read("{\"beside\":{\"session\":9,\"command\":\"bun dev\"}}").beside is .Some(side) && side.session == 9u64
 }
 
-test "a session is found by number or name, and otherwise the last one looked at" {
-    let sessions: Vec<About> = [about(1u64, "leshy", 5u64), about(2u64, "felicitty", 9u64), about(3u64, "ulex", 7u64)]
-    assert chosen(sessions, "") is .Some(found) && found.session == 2u64
-    assert chosen(sessions, "ulex") is .Some(found) && found.session == 3u64
-    assert chosen(sessions, "1") is .Some(found) && found.session == 1u64
-    assert chosen(sessions, "nothing") is .None
-}
-
-test "a new session is asked for the way felicitty reads it" {
+test "a new session is asked for the way the server reads it" {
     let launch = Launch { shell: [], scrollback: 50000u64, cwd: "/tmp", env: [["A", "b"]], run: .None }
     let asked = asks_to_create(launch, Size { cols: 80u16, rows: 24u16 })
     assert asked == "{\"create\":{\"launch\":{\"shell\":[],\"scrollback\":50000,\"cwd\":\"/tmp\",\"env\":[[\"A\",\"b\"]],\"run\":null,\"passing\":false},\"size\":{\"cols\":80,\"rows\":24,\"cell_width\":0,\"cell_height\":0},\"who\":\"\"}}"
 }
 
-test "whatever a machine says before felicitty answers is passed over" {
+test "whatever a machine says before leshy answers is passed over" {
     let arrived = std.bytes.Bytes.new()
-    arrived.push_str("Welcome to x1\n\x01felicitty 6")
+    arrived.push_str("Welcome to x1\n\x01leshy 6")
     assert after_greeting(arrived) is .None
     arrived.push_str("\nrest")
     assert after_greeting(arrived) is .Some((end, version)) && version == "6" && arrived.len() - end == 4u64

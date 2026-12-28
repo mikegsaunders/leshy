@@ -1,0 +1,987 @@
+namespace leshy
+
+const NARROWEST_TEXT: u64 = 8u64
+const NARROWEST_COLUMN: u64 = 6u64
+const DEEPEST: u64 = 16u64
+const FARTHEST: u64 = 10_000u64
+const LINE_END: u32 = 10u32
+const SPACE: u32 = 32u32
+const BANG: u32 = 33u32
+const AMPERSAND: u32 = 38u32
+const PAREN: u32 = 40u32
+const PAREN_END: u32 = 41u32
+const STAR: u32 = 42u32
+const LESS: u32 = 60u32
+const MORE: u32 = 62u32
+const SQUARE: u32 = 91u32
+const BACKSLASH: u32 = 92u32
+const SQUARE_END: u32 = 93u32
+const UNDERSCORE: u32 = 95u32
+const BACKTICK: u32 = 96u32
+const TILDE: u32 = 126u32
+const HTML_BLOCKS: [str; 28] = [
+    "address", "article", "aside", "blockquote", "center", "dd", "details", "div", "dl", "dt", "footer", "form", "h1", "h2",
+    "h3", "h4", "header", "hr", "li", "main", "nav", "ol", "p", "section", "summary", "table", "tr", "ul",
+]
+const ENTITIES: [(str, u32); 12] = [
+    ("amp", 38u32), ("lt", 60u32), ("gt", 62u32), ("quot", 34u32), ("apos", 39u32), ("nbsp", 32u32), ("mdash", 0x2014u32),
+    ("ndash", 0x2013u32), ("hellip", 0x2026u32), ("copy", 0xa9u32), ("rarr", 0x2192u32), ("larr", 0x2190u32),
+]
+
+@derive(Copy, std.Eq)
+enum Ink { Text, Title, Heading, Dim, Code, Link }
+
+@derive(Copy, std.Eq)
+struct Hand {
+    ink: Ink = .Text,
+    bold: bool = false,
+    italic: bool = false,
+    strike: bool = false,
+    panel: bool = false,
+    link: u64 = 0u64,
+}
+
+@derive(Copy)
+struct Inked {
+    c: u32,
+    pen: Hand,
+}
+
+struct Book {
+    links: Vec<str>,
+    names: Vec<(str, str)>,
+}
+
+struct Marker {
+    kind: u8,
+    number: u64,
+    indent: u64,
+    width: u64,
+    blank: bool,
+}
+
+fn is_unseen(c: u32) -> bool {
+    c < 32u32 || (c >= 127u32 && c < 160u32) || (c >= 0x202au32 && c <= 0x202eu32) || (c >= 0x2066u32 && c <= 0x2069u32)
+}
+
+fn clean_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let kept = ""
+        for c in line.chars() {
+            if c == 9u32 { kept.push("    ") } else if !is_unseen(c) { kept.push(std.text.from_scalar(c)) }
+        }
+        lines.push(kept)
+    }
+    lines
+}
+
+fn marks_of(text: str, pen: Hand) -> Vec<Inked> {
+    let row: Vec<Inked> = []
+    for c in text.chars() { row.push(Inked { c, pen }) }
+    row
+}
+
+fn row_width(row: Vec<Inked>) -> u64 {
+    let width = 0u64
+    for each in row { width += ui.tokens.scalar_width(each.c) }
+    width
+}
+
+fn repeated(text: str, count: u64) -> str {
+    let all = ""
+    for _ in 0..count { all.push(text) }
+    all
+}
+
+fn finished(mut line: Vec<Inked>) -> Vec<Inked> {
+    while line.len() > 0u64 && line[line.len() - 1u64].c == SPACE { forget(mut line, line.len() - 1u64) }
+    std.mem.replace(mut line, Vec.new<Inked>())
+}
+
+fn wrap_marks(words: Vec<Inked>, room: u64) -> Vec<Vec<Inked>> {
+    let rows: Vec<Vec<Inked>> = []
+    let line: Vec<Inked> = []
+    let (used, i) = (0u64, 0u64)
+    while i < words.len() {
+        if words[i].c == LINE_END {
+            rows.push(finished(mut line))
+            used = 0u64
+            i += 1u64
+            continue
+        }
+        let (end, wide) = (i, 0u64)
+        while end < words.len() && words[end].c != SPACE && words[end].c != LINE_END {
+            wide += ui.tokens.scalar_width(words[end].c)
+            end += 1u64
+        }
+        if line.len() > 0u64 && used + wide > room {
+            rows.push(finished(mut line))
+            used = 0u64
+        }
+        for at in i..end {
+            let width = ui.tokens.scalar_width(words[at].c)
+            if line.len() > 0u64 && used + width > room {
+                rows.push(finished(mut line))
+                used = 0u64
+            }
+            line.push(words[at])
+            used += width
+        }
+        i = end
+        if i < words.len() && words[i].c == SPACE {
+            if line.len() > 0u64 {
+                line.push(words[i])
+                used += 1u64
+            }
+            i += 1u64
+        }
+    }
+    rows.push(finished(mut line))
+    rows
+}
+
+fn spaces_before(line: str) -> u64 {
+    let count = 0u64
+    while count < line.len() && line.byte(count) == ' ' { count += 1u64 }
+    count
+}
+
+fn without_spaces(line: str, most: u64) -> str { line[std.num.min(spaces_before(line), most)..line.len()].clone() }
+
+fn is_blank(line: str) -> bool { spaces_before(line) == line.len() }
+
+fn run_of(line: str, at: u64) -> u64 {
+    let end = at
+    while end < line.len() && line.byte(end) == line.byte(at) { end += 1u64 }
+    end - at
+}
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn fence_in(line: str) -> Option<(u8, u64)> {
+    let at = spaces_before(line)
+    if at > 3u64 || at >= line.len() { return .None }
+    let (c, count) = (line.byte(at), run_of(line, at))
+    if (c != '`' && c != '~') || count < 3u64 { return .None }
+    if c == '`' && line[at + count..line.len()].contains("`") { return .None }
+    .Some((c, count))
+}
+
+fn heading_in(line: str) -> Option<(u64, str)> {
+    let at = spaces_before(line)
+    if at > 3u64 || at >= line.len() || line.byte(at) != '#' { return .None }
+    let level = run_of(line, at)
+    if level > 6u64 || (at + level < line.len() && line.byte(at + level) != ' ') { return .None }
+    let text = line[at + level..line.len()].trim().clone()
+    let end = text.len()
+    while end > 0u64 && text.byte(end - 1u64) == '#' { end -= 1u64 }
+    if end == 0u64 || text.byte(end - 1u64) == ' ' { text = text[0u64..end].trim().clone() }
+    .Some((level, text))
+}
+
+fn is_rule(line: str) -> bool {
+    let at = spaces_before(line)
+    if at > 3u64 || at >= line.len() { return false }
+    let c = line.byte(at)
+    if c != '-' && c != '*' && c != '_' { return false }
+    let count = 0u64
+    for i in at..line.len() {
+        if line.byte(i) == c { count += 1u64 } else if line.byte(i) != ' ' { return false }
+    }
+    count >= 3u64
+}
+
+fn underlines(line: str) -> u64 {
+    let text = line.trim()
+    if text == "" || spaces_before(line) > 3u64 || run_of(text, 0u64) != text.len() { return 0u64 }
+    if text.byte(0u64) == '=' { 1u64 } else if text.byte(0u64) == '-' { 2u64 } else { 0u64 }
+}
+
+fn marker_in(line: str) -> Option<Marker> {
+    let indent = spaces_before(line)
+    if indent > 3u64 || indent >= line.len() || is_rule(line) { return .None }
+    let (at, number, kind) = (indent, 0u64, line.byte(indent))
+    if is_digit(kind) {
+        while at < line.len() && is_digit(line.byte(at)) && at - indent < 9u64 {
+            number = number * 10u64 + (line.byte(at) - '0').to_u64()
+            at += 1u64
+        }
+        if at >= line.len() { return .None }
+        kind = line.byte(at)
+        if kind != '.' && kind != ')' { return .None }
+    } else if kind != '-' && kind != '*' && kind != '+' {
+        return .None
+    }
+    at += 1u64
+    if at < line.len() && line.byte(at) != ' ' { return .None }
+    let rest = line[at..line.len()].clone()
+    let gap = spaces_before(rest)
+    let blank = gap == rest.len()
+    .Some(Marker { kind, number, indent, width: at + (if blank || gap > 4u64 { 1u64 } else { gap }), blank })
+}
+
+fn is_quote(line: str) -> bool {
+    let at = spaces_before(line)
+    at < 4u64 && at < line.len() && line.byte(at) == '>'
+}
+
+fn html_name(text: str) -> str {
+    let name = ""
+    let from = if text.starts_with("</") { 2u64 } else { 1u64 }
+    for i in from..text.len() {
+        let c = text.byte(i)
+        let lower = c | 32u8
+        if !(lower >= 'a' && lower <= 'z') && !(is_digit(c) && name != "") { break }
+        name.push(std.text.from_scalar(if is_digit(c) { c } else { lower }.to_u32()))
+    }
+    name
+}
+
+fn starts_html(line: str) -> bool {
+    let text = line.trim()
+    text.starts_with("<!--") || (text.starts_with("<") && one_of(HTML_BLOCKS, html_name(text)))
+}
+
+fn interrupts(line: str) -> bool {
+    if is_blank(line) || is_quote(line) || is_rule(line) || starts_html(line) { return true }
+    if fence_in(line) is .Some(_) || heading_in(line) is .Some(_) { return true }
+    marker_in(line) is .Some(marker) && !marker.blank && (marker.number == 1u64 || (marker.kind != '.' && marker.kind != ')'))
+}
+
+fn cells_in(line: str) -> Vec<str> {
+    let text = line.trim().clone()
+    if text.starts_with("|") { text = text[1u64..text.len()].clone() }
+    if text.ends_with("|") && !text.ends_with("\\|") { text = text[0u64..text.len() - 1u64].clone() }
+    let cells: Vec<str> = []
+    let from = 0u64
+    for i in 0..text.len() {
+        if text.byte(i) != '|' || (i > 0u64 && text.byte(i - 1u64) == '\\') { continue }
+        cells.push(text[from..i].trim().replace("\\|", "|"))
+        from = i + 1u64
+    }
+    cells.push(text[from..text.len()].trim().replace("\\|", "|"))
+    cells
+}
+
+fn sides_in(line: str) -> Vec<u8> {
+    let sides: Vec<u8> = []
+    if !line.contains("-") || !(line.contains("|") || line.contains(":")) { return sides }
+    for cell in cells_in(line) {
+        let (left, right) = (cell.starts_with(":"), cell.ends_with(":"))
+        let dashes = cell.replace(":", "")
+        if dashes == "" || dashes.byte(0u64) != '-' || run_of(dashes, 0u64) != dashes.len() { return [] }
+        sides.push(if left && right { 1u8 } else if right { 2u8 } else { 0u8 })
+    }
+    sides
+}
+
+fn named_link(line: str) -> Option<(str, str)> {
+    let text = line.trim()
+    if !text.starts_with("[") || text.starts_with("[^") { return .None }
+    let end = text.find("]:") ?? 0u64
+    if end < 2u64 { return .None }
+    let rest = text[end + 2u64..text.len()].trim().clone()
+    if rest == "" { return .None }
+    .Some((text[1u64..end].lower(), rest.split(" ")[0u64].replace("<", "").replace(">", "")))
+}
+
+fn web_address(url: str) -> str {
+    let start = url[0u64..url.floor_char_boundary(std.num.min(url.len(), 8u64))].lower()
+    if !start.starts_with("https://") && !start.starts_with("http://") { return "" }
+    let safe = ""
+    for i in 0..url.len() {
+        let c = url.byte(i)
+        if c > 32u8 && c < 127u8 {
+            safe.push(std.text.from_scalar(c.to_u32()))
+        } else {
+            safe.push("%")
+            safe.push(std.text.fmt_hex_u64_upper(c.to_u64(), 2u64))
+        }
+    }
+    safe
+}
+
+fn Book.linked(mut book: Book, url: str, pen: Hand) -> Hand {
+    let address = web_address(url)
+    if address == "" { return Hand { ink: .Link, ..pen } }
+    book.links.push(address)
+    Hand { ink: .Link, link: book.links.len(), ..pen }
+}
+
+fn between(text: Vec<u32>, from: u64, to: u64) -> str {
+    let part = ""
+    for i in from..to { part.push(std.text.from_scalar(text[i])) }
+    part
+}
+
+fn same_run(text: Vec<u32>, at: u64, to: u64) -> u64 {
+    let end = at
+    while end < to && text[end] == text[at] { end += 1u64 }
+    end - at
+}
+
+fn after_code(text: Vec<u32>, at: u64, to: u64) -> Option<u64> {
+    let count = same_run(text, at, to)
+    let i = at + count
+    let last = std.num.min(to, i + FARTHEST)
+    while i < last {
+        if text[i] == BACKTICK {
+            let run = same_run(text, i, to)
+            if run == count { return .Some(i) }
+            i += run
+        } else {
+            i += 1u64
+        }
+    }
+    .None
+}
+
+fn is_word(c: u32) -> bool {
+    let lower = c | 32u32
+    c >= 128u32 || (c >= 48u32 && c <= 57u32) || (lower >= 97u32 && lower <= 122u32)
+}
+
+fn is_sign(c: u32) -> bool { c > 32u32 && c < 127u32 && !is_word(c) }
+
+fn closer(text: Vec<u32>, from: u64, to: u64, sign: u32, count: u64) -> Option<u64> {
+    let i = from
+    let last = std.num.min(to, from + FARTHEST)
+    while i < last {
+        if text[i] == BACKSLASH {
+            i += 2u64
+        } else if text[i] == BACKTICK {
+            i = if after_code(text, i, to) is .Some(end) { end } else { i }
+            i += same_run(text, i, to)
+        } else if text[i] == sign {
+            let run = same_run(text, i, to)
+            let closes = i > from && text[i - 1u64] != SPACE && text[i - 1u64] != LINE_END
+                && (sign != UNDERSCORE || i + run >= to || !is_word(text[i + run]))
+            if closes && (run == count || (run == 3u64 && count < 3u64)) { return .Some(i + run - count) }
+            i += run
+        } else {
+            i += 1u64
+        }
+    }
+    .None
+}
+
+fn pair_end(text: Vec<u32>, at: u64, to: u64, opens: u32, closes: u32) -> Option<u64> {
+    let (depth, i) = (0u64, at)
+    let last = std.num.min(to, at + FARTHEST)
+    while i < last {
+        if text[i] == BACKSLASH { i += 2u64; continue }
+        if text[i] == BACKTICK && opens == SQUARE && after_code(text, i, to) is .Some(end) {
+            i = end + same_run(text, end, to)
+            continue
+        }
+        if text[i] == opens { depth += 1u64 }
+        if text[i] == closes {
+            depth -= 1u64
+            if depth == 0u64 { return .Some(i) }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+fn Book.address_named(book: Book, name: str) -> Option<str> {
+    let name = name.lower()
+    for (each, url) in book.names {
+        if each == name { return .Some(url.clone()) }
+    }
+    .None
+}
+
+fn Book.link_at(book: Book, text: Vec<u32>, at: u64, to: u64) -> Option<(u64, u64, str)> {
+    let .Some(end) = pair_end(text, at, to, SQUARE, SQUARE_END) else { return .None }
+    let next = end + 1u64
+    if next < to && text[next] == PAREN && pair_end(text, next, to, PAREN, PAREN_END) is .Some(close) {
+        let inside = between(text, next + 1u64, close).trim().clone()
+        let url = if inside.starts_with("<") && inside.contains(">") {
+            inside[1u64..inside.find(">") ?? 1u64].clone()
+        } else {
+            inside.split(" ")[0u64].clone()
+        }
+        return .Some((end, close + 1u64, url))
+    }
+    let (name, after) = (between(text, at + 1u64, end), next)
+    if next < to && text[next] == SQUARE && pair_end(text, next, to, SQUARE, SQUARE_END) is .Some(close) {
+        if close > next + 1u64 { name = between(text, next + 1u64, close) }
+        after = close + 1u64
+    }
+    if book.address_named(name) is .Some(url) { .Some((end, after, url)) } else { .None }
+}
+
+fn entity_at(text: Vec<u32>, at: u64, to: u64) -> Option<(u32, u64)> {
+    let end = at + 1u64
+    while end < to && end < at + 10u64 && text[end] != 59u32 { end += 1u64 }
+    if end >= to || text[end] != 59u32 { return .None }
+    let name = between(text, at + 1u64, end)
+    for (each, c) in ENTITIES {
+        if each == name { return .Some((c, end + 1u64)) }
+    }
+    if !name.starts_with("#") || name.len() < 2u64 { return .None }
+    let number = try { std.num.parse_u64(name[1u64..name.len()])? } catch { _ => return .None }
+    let safe = number < 0x110000u64 && !(number >= 0xd800u64 && number < 0xe000u64) && !is_unseen(number.to_u32())
+    if safe { .Some((number.to_u32(), end + 1u64)) } else { .None }
+}
+
+fn Book.say(mut book: Book, text: Vec<u32>, from: u64, to: u64, pen: Hand, depth: u64, mut out: Vec<Inked>) {
+    let i = from
+    while i < to {
+        let c = text[i]
+        if c == BACKSLASH && i + 1u64 < to && is_sign(text[i + 1u64]) {
+            out.push(Inked { c: text[i + 1u64], pen })
+            i += 2u64
+            continue
+        }
+        if c == BACKTICK {
+            let count = same_run(text, i, to)
+            if after_code(text, i, to) is .Some(end) {
+                let (first, last) = (i + count, end)
+                if last - first > 2u64 && text[first] == SPACE && text[last - 1u64] == SPACE {
+                    first += 1u64
+                    last -= 1u64
+                }
+                for at in first..last { out.push(Inked { c: text[at], pen: Hand { ink: .Code, ..pen } }) }
+                i = end + count
+            } else {
+                for _ in 0..count { out.push(Inked { c, pen }) }
+                i += count
+            }
+            continue
+        }
+        let picture = c == BANG && i + 1u64 < to && text[i + 1u64] == SQUARE
+        if depth < DEEPEST && (c == SQUARE || picture) {
+            let at = if picture { i + 1u64 } else { i }
+            if book.link_at(text, at, to) is .Some((end, after, url)) {
+                let linked = if pen.link > 0u64 { pen } else { book.linked(url, pen) }
+                book.say(text, at + 1u64, end, linked, depth + 1u64, mut out)
+                i = after
+                continue
+            }
+        }
+        if c == LESS && i + 1u64 < to {
+            let end = i + 1u64
+            let comment = i + 3u64 < to && text[i + 1u64] == BANG && text[i + 2u64] == 45u32
+            while end < to && end < i + FARTHEST && (text[end] != MORE || (comment && text[end - 1u64] != 45u32)) { end += 1u64 }
+            if end < to && text[end] == MORE {
+                let inside = between(text, i + 1u64, end)
+                if web_address(inside) != "" && !inside.contains(" ") {
+                    let linked = book.linked(inside, pen)
+                    for at in i + 1u64..end { out.push(Inked { c: text[at], pen: linked }) }
+                    i = end + 1u64
+                    continue
+                }
+                if comment || html_name("<${inside}") != "" {
+                    if html_name("<${inside}") == "br" { out.push(Inked { c: LINE_END, pen }) }
+                    i = end + 1u64
+                    continue
+                }
+            }
+        }
+        if c == AMPERSAND && entity_at(text, i, to) is .Some((letter, after)) {
+            out.push(Inked { c: letter, pen })
+            i = after
+            continue
+        }
+        if c == STAR || c == UNDERSCORE || c == TILDE {
+            let run = same_run(text, i, to)
+            let after = i + run
+            let opens = depth < DEEPEST && after < to && text[after] != SPACE && text[after] != LINE_END
+                && (c != UNDERSCORE || i == 0u64 || !is_word(text[i - 1u64])) && (c != TILDE || run == 2u64)
+            let count = if opens { std.num.min(run, 3u64) } else { 0u64 }
+            let done = false
+            while count > 0u64 && !done {
+                if closer(text, after, to, c, count) is .Some(end) {
+                    for _ in count..run { if run > 3u64 { out.push(Inked { c, pen }) } }
+                    let inner = if c == TILDE {
+                        Hand { strike: true, ..pen }
+                    } else {
+                        Hand { bold: pen.bold || count > 1u64, italic: pen.italic || count != 2u64, ..pen }
+                    }
+                    let first = if run > 3u64 { after } else { i + count }
+                    book.say(text, first, end, inner, depth + 1u64, mut out)
+                    i = end + count
+                    done = true
+                }
+                count = if c == TILDE { 0u64 } else { less(count, 1u64) }
+            }
+            if !done {
+                for _ in 0..run { out.push(Inked { c, pen }) }
+                i = after
+            }
+            continue
+        }
+        out.push(Inked { c, pen })
+        i += 1u64
+    }
+}
+
+fn Book.words(mut book: Book, text: str, pen: Hand) -> Vec<Inked> {
+    let all: Vec<u32> = []
+    for c in text.chars() {
+        let letter: u32 = c
+        all.push(letter)
+    }
+    let out: Vec<Inked> = []
+    book.say(all, 0u64, all.len(), pen, 0u64, mut out)
+    out
+}
+
+fn add_block(mut rows: Vec<Vec<Inked>>, move block: Vec<Vec<Inked>>, tight: bool) {
+    if block.len() == 0u64 { return }
+    if rows.len() > 0u64 && !tight { rows.push(Vec.new<Inked>()) }
+    for row in move block { rows.push(move row) }
+}
+
+fn behind(first: Vec<Inked>, rest: Vec<Inked>, move inside: Vec<Vec<Inked>>) -> Vec<Vec<Inked>> {
+    let rows: Vec<Vec<Inked>> = []
+    for row in move inside {
+        let whole = if rows.len() == 0u64 { first.clone() } else { rest.clone() }
+        for each in row { whole.push(each) }
+        rows.push(whole)
+    }
+    if rows.len() == 0u64 { rows.push(first.clone()) }
+    rows
+}
+
+fn code_block(lines: Vec<str>, room: u64) -> Vec<Vec<Inked>> {
+    let rows: Vec<Vec<Inked>> = []
+    let pen = Hand { ink: .Code, panel: true }
+    let inside = less(room, 2u64)
+    for line in lines {
+        let row = marks_of(" ", pen)
+        let used = 0u64
+        for c in line.chars() {
+            let width = ui.tokens.scalar_width(c)
+            if used + width > inside && used > 0u64 {
+                for _ in used..inside + 1u64 { row.push(Inked { c: SPACE, pen }) }
+                rows.push(std.mem.replace(mut row, marks_of(" ", pen)))
+                used = 0u64
+            }
+            row.push(Inked { c, pen })
+            used += width
+        }
+        for _ in used..inside + 1u64 { row.push(Inked { c: SPACE, pen }) }
+        rows.push(move row)
+    }
+    rows
+}
+
+fn heading_rows(mut book: Book, level: u64, text: str, room: u64) -> Vec<Vec<Inked>> {
+    let rows = wrap_marks(book.words(text, Hand { ink: if level == 1u64 { .Title } else { .Heading }, bold: level < 3u64 }), room)
+    if level > 1u64 { return rows }
+    let widest = 0u64
+    for row in rows { widest = std.num.max(widest, row_width(row)) }
+    rows.push(marks_of(repeated("─", widest), Hand { ink: .Dim }))
+    rows
+}
+
+fn table_rows(mut book: Book, lines: Vec<str>, sides: Vec<u8>, room: u64) -> Vec<Vec<Inked>> {
+    let rows: Vec<Vec<Inked>> = []
+    let dim = Hand { ink: .Dim }
+    let table: Vec<Vec<Vec<Inked>>> = []
+    let widths: Vec<u64> = []
+    for _ in sides { widths.push(1u64) }
+    for line in lines {
+        let cells = cells_in(line)
+        let row: Vec<Vec<Inked>> = []
+        for at in 0..sides.len() {
+            let words = book.words(if at < cells.len() { cells[at].clone() } else { "" }, Hand { bold: table.len() == 0u64 })
+            widths[at] = std.num.max(widths[at], std.num.min(row_width(words), room))
+            row.push(move words)
+        }
+        table.push(move row)
+    }
+    let space = less(room, 3u64 * (sides.len() - 1u64))
+    let (all, least) = (0u64, 0u64)
+    for width in widths {
+        all += width
+        least += std.num.min(width, NARROWEST_COLUMN)
+    }
+    if all > space && space < least {
+        for y in 1u64..table.len() {
+            if y > 1u64 { rows.push(Vec.new<Inked>()) }
+            for at in 0..sides.len() {
+                let words = table[0u64][at].clone()
+                for each in marks_of(": ", dim) { words.push(each) }
+                for each in table[y][at] { words.push(each) }
+                for row in move wrap_marks(words, room) { rows.push(move row) }
+            }
+        }
+        return rows
+    }
+    while all > space {
+        let widest = 0u64
+        for at in 0..widths.len() { if widths[at] >= widths[widest] { widest = at } }
+        widths[widest] -= 1u64
+        all -= 1u64
+    }
+    let rule = ""
+    for at in 0..widths.len() {
+        if at > 0u64 { rule.push("─┼─") }
+        rule.push(repeated("─", widths[at]))
+    }
+    let wrapped: Vec<Vec<Vec<Vec<Inked>>>> = []
+    let tall = false
+    for y in 0..table.len() {
+        let row: Vec<Vec<Vec<Inked>>> = []
+        for at in 0..widths.len() {
+            let cell = wrap_marks(table[y][at], widths[at])
+            if y > 0u64 && cell.len() > 1u64 { tall = true }
+            row.push(move cell)
+        }
+        wrapped.push(move row)
+    }
+    for y in 0..wrapped.len() {
+        if y == 1u64 || (y > 1u64 && tall) { rows.push(marks_of(rule, dim)) }
+        let tallest = 0u64
+        for cell in wrapped[y] { tallest = std.num.max(tallest, cell.len()) }
+        for down in 0..tallest {
+            let row: Vec<Inked> = []
+            for at in 0..widths.len() {
+                if at > 0u64 { for each in marks_of(" │ ", dim) { row.push(each) } }
+                let words: Vec<Inked> = if down < wrapped[y][at].len() { wrapped[y][at][down].clone() } else { [] }
+                let spare = less(widths[at], row_width(words))
+                let before = if sides[at] == 2u8 { spare } else if sides[at] == 1u8 { spare / 2u64 } else { 0u64 }
+                for each in marks_of(repeated(" ", before), Hand {}) { row.push(each) }
+                for each in words { row.push(each) }
+                for each in marks_of(repeated(" ", spare - before), Hand {}) { row.push(each) }
+            }
+            rows.push(move row)
+        }
+    }
+    rows
+}
+
+fn note_kind(line: str) -> str {
+    match line.trim().lower() {
+        "[!note]" => "Note",
+        "[!tip]" => "Tip",
+        "[!important]" => "Important",
+        "[!warning]" => "Warning",
+        "[!caution]" => "Caution",
+        _ => "",
+    }
+}
+
+fn Book.list_at(mut book: Book, lines: Vec<str>, mut i: u64, first: Marker, room: u64, depth: u64, lists: u64) -> Vec<Vec<Inked>> {
+    let items: Vec<Vec<str>> = []
+    let loose = false
+    while i < lines.len() && marker_in(lines[i]) is .Some(marker) && marker.kind == first.kind {
+        let item: Vec<str> = [lines[i][std.num.min(marker.width, lines[i].len())..lines[i].len()].clone()]
+        i += 1u64
+        let (blank, fenced) = (false, fence_in(item[0u64]) is .Some(_))
+        while i < lines.len() {
+            let line = lines[i].clone()
+            if is_blank(line) {
+                blank = true
+                item.push("")
+                i += 1u64
+                continue
+            }
+            let inside = spaces_before(line) >= marker.width
+            if !inside && (blank || fenced || interrupts(line) || marker_in(line) is .Some(_)) { break }
+            let text = without_spaces(line, marker.width)
+            if blank && !fenced && spaces_before(text) == 0u64 { loose = true }
+            if fence_in(text) is .Some(_) { fenced = !fenced }
+            blank = false
+            item.push(text)
+            i += 1u64
+        }
+        while item.len() > 1u64 && item[item.len() - 1u64] == "" { forget(mut item, item.len() - 1u64) }
+        if blank && i < lines.len() && marker_in(lines[i]) is .Some(next) && next.kind == first.kind { loose = true }
+        items.push(move item)
+    }
+    let rows: Vec<Vec<Inked>> = []
+    let number = first.number
+    let ordered = first.kind == '.' || first.kind == ')'
+    for item in move items {
+        let sign = if ordered { "${number}. " } else if lists == 0u64 { "• " } else if lists == 1u64 { "◦ " } else { "▪ " }
+        number += 1u64
+        let start = marks_of(sign, Hand { ink: .Dim })
+        let rest = marks_of(repeated(" ", start.len()), Hand {})
+        let text = item[0u64].clone()
+        let (done, undone) = (text.starts_with("[x] ") || text.starts_with("[X] "), text.starts_with("[ ] "))
+        if done || undone {
+            item[0u64] = text[4u64..text.len()].clone()
+            for each in marks_of(if done { "✓ " } else { "□ " }, Hand { ink: if done { .Code } else { .Dim } }) { start.push(each) }
+            for each in marks_of("  ", Hand {}) { rest.push(each) }
+        }
+        let inside = book.lay_out(item, std.num.max(less(room, start.len()), NARROWEST_TEXT), !loose, depth + 1u64, lists + 1u64)
+        add_block(mut rows, behind(start, rest, move inside), !loose)
+    }
+    rows
+}
+
+fn Book.lay_out(mut book: Book, lines: Vec<str>, room: u64, tight: bool, depth: u64, lists: u64) -> Vec<Vec<Inked>> {
+    let rows: Vec<Vec<Inked>> = []
+    let i = 0u64
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if is_blank(line) { i += 1u64; continue }
+        let deeper = depth < DEEPEST
+        if fence_in(line) is .Some((sign, count)) {
+            let code: Vec<str> = []
+            let indent = spaces_before(line)
+            i += 1u64
+            while i < lines.len() {
+                let text = lines[i].trim()
+                i += 1u64
+                if text != "" && text.byte(0u64) == sign && run_of(text, 0u64) == text.len() && text.len() >= count { break }
+                code.push(without_spaces(lines[i - 1u64], indent))
+            }
+            if code.len() == 0u64 { code.push("") }
+            add_block(mut rows, code_block(code, room), tight)
+        } else if spaces_before(line) > 3u64 {
+            let code: Vec<str> = []
+            while i < lines.len() && (is_blank(lines[i]) || spaces_before(lines[i]) > 3u64) {
+                code.push(without_spaces(lines[i], 4u64))
+                i += 1u64
+            }
+            while code.len() > 1u64 && is_blank(code[code.len() - 1u64]) { forget(mut code, code.len() - 1u64) }
+            add_block(mut rows, code_block(code, room), tight)
+        } else if heading_in(line) is .Some((level, text)) {
+            i += 1u64
+            add_block(mut rows, heading_rows(mut book, level, text, room), tight)
+        } else if is_rule(line) {
+            i += 1u64
+            add_block(mut rows, [marks_of(repeated("─", room), Hand { ink: .Dim })], tight)
+        } else if deeper && is_quote(line) {
+            let inside: Vec<str> = []
+            while i < lines.len() && (is_quote(lines[i]) || !interrupts(lines[i])) {
+                let text = without_spaces(lines[i], 3u64)
+                if text.starts_with(">") {
+                    text = text[1u64..text.len()].clone()
+                    if text.starts_with(" ") { text = text[1u64..text.len()].clone() }
+                }
+                inside.push(text)
+                i += 1u64
+            }
+            let kind = note_kind(inside[0u64])
+            if kind != "" { inside[0u64] = "" }
+            let laid = book.lay_out(inside, std.num.max(less(room, 2u64), NARROWEST_TEXT), false, depth + 1u64, lists)
+            let bar = marks_of("│ ", Hand { ink: .Dim })
+            let whole: Vec<Vec<Inked>> = []
+            if kind != "" { whole.push(marks_of(kind, Hand { ink: .Title, bold: true })) }
+            for row in move laid { whole.push(move row) }
+            add_block(mut rows, behind(bar, bar, move whole), tight)
+        } else if deeper && marker_in(line) is .Some(marker) {
+            let laid = book.list_at(lines, mut i, marker, room, depth, lists)
+            add_block(mut rows, move laid, tight)
+        } else if starts_html(line) {
+            let text = ""
+            let comment = line.trim().starts_with("<!--")
+            while i < lines.len() && (comment || !is_blank(lines[i])) {
+                text.push(lines[i])
+                text.push(" ")
+                i += 1u64
+                if comment && lines[i - 1u64].contains("-->") { break }
+            }
+            let words = ""
+            for word in without_tags(text).split(" ") {
+                if word == "" { continue }
+                if words != "" { words.push(" ") }
+                words.push(word)
+            }
+            if words != "" { add_block(mut rows, wrap_marks(marks_of(words, Hand {}), room), tight) }
+        } else if named_link(line) is .Some(_) {
+            i += 1u64
+        } else {
+            let sides: Vec<u8> = if line.contains("|") && i + 1u64 < lines.len() { sides_in(lines[i + 1u64]) } else { [] }
+            if sides.len() > 0u64 && sides.len() == cells_in(line).len() {
+                let table: Vec<str> = [line]
+                i += 2u64
+                while i < lines.len() && !interrupts(lines[i]) {
+                    table.push(lines[i].clone())
+                    i += 1u64
+                }
+                add_block(mut rows, table_rows(mut book, table, sides, room), tight)
+                continue
+            }
+            let text = ""
+            let level = 0u64
+            while i < lines.len() {
+                let more = lines[i].clone()
+                if text != "" {
+                    level = underlines(more)
+                    if level > 0u64 { i += 1u64; break }
+                    if interrupts(more) { break }
+                }
+                let hard = more.ends_with("  ") || more.ends_with("\\")
+                text.push(more.trim())
+                if hard {
+                    if text.ends_with("\\") { text = text[0u64..text.len() - 1u64].clone() }
+                    text.push("\n")
+                } else {
+                    text.push(" ")
+                }
+                i += 1u64
+            }
+            if level > 0u64 {
+                add_block(mut rows, heading_rows(mut book, level, text.trim(), room), tight)
+            } else {
+                let words = book.words(text.trim(), Hand {})
+                let seen = false
+                for each in words { if each.c != SPACE && each.c != LINE_END { seen = true } }
+                if seen { add_block(mut rows, wrap_marks(words, room), tight) }
+            }
+        }
+    }
+    rows
+}
+
+fn without_tags(html: str) -> str {
+    let text = ""
+    let rest = html.clone()
+    while rest.contains("<") {
+        let at = rest.find("<") ?? 0u64
+        text.push(rest[0u64..at])
+        let tag = rest[at..rest.len()].clone()
+        let end = if tag.starts_with("<!--") { "-->" } else { ">" }
+        if !tag.contains(end) { return text }
+        let length = tag.find(end) ?? 0u64
+        rest = tag[length + end.len()..tag.len()].clone()
+    }
+    text.push(rest)
+    text
+}
+
+fn Hand.codes(pen: Hand) -> str {
+    let codes = match pen.ink {
+        .Text => "0",
+        .Title => "0;93",
+        .Heading => "0;36",
+        .Dim => "0;96",
+        .Code => "0;32",
+        .Link => "0;94",
+    }
+    if pen.bold { codes.push(";1") }
+    if pen.italic { codes.push(";3") }
+    if pen.link > 0u64 { codes.push(";4") }
+    if pen.strike { codes.push(";9") }
+    if pen.panel { codes.push(";48;2;18;46;54") }
+    codes
+}
+
+fn page_as_text(text: str, room: u64, coloured: bool) -> str {
+    let lines = clean_lines(text)
+    let room = std.num.max(room, NARROWEST_TEXT)
+    let book = Book { links: [], names: [] }
+    for line in lines {
+        if named_link(line) is .Some(link) { book.names.push(link) }
+    }
+    let top: Vec<Vec<Inked>> = []
+    if lines[0u64].trim() == "---" {
+        for end in 1u64..lines.len() {
+            if lines[end].trim() != "---" { continue }
+            for i in 1u64..end { for row in move wrap_marks(marks_of(lines[i], Hand { ink: .Dim }), room) { top.push(move row) } }
+            let rest: Vec<str> = []
+            for i in end + 1u64..lines.len() { rest.push(lines[i].clone()) }
+            lines = rest
+            break
+        }
+    }
+    let body = book.lay_out(lines, room, false, 0u64, 0u64)
+    add_block(mut top, move body, false)
+    let out = ""
+    for row in top {
+        if !coloured {
+            let line = ""
+            for each in row { line.push(std.text.from_scalar(each.c)) }
+            let end = line.len()
+            while end > 0u64 && line.byte(end - 1u64) == ' ' { end -= 1u64 }
+            out.push(line[0u64..end])
+            out.push("\n")
+            continue
+        }
+        let last: Option<Hand> = .None
+        for each in row {
+            if last != .Some(each.pen) {
+                if last is .Some(before) && before.link > 0u64 { out.push("\x1b]8;;\x1b\\") }
+                out.push("\x1b[${each.pen.codes()}m")
+                if each.pen.link > 0u64 { out.push("\x1b]8;;${book.links[each.pen.link - 1u64]}\x1b\\") }
+                last = .Some(each.pen)
+            }
+            out.push(std.text.from_scalar(each.c))
+        }
+        if last is .Some(before) && before.link > 0u64 { out.push("\x1b]8;;\x1b\\") }
+        out.push("\x1b[0m\n")
+    }
+    out
+}
+
+fn page_of(text: str, room: u64) -> str {
+    let page = page_as_text(text, room, false)
+    page.trim().clone()
+}
+
+test "paragraphs wrap, and long words are broken rather than cut off" {
+    assert page_of("one two\nthree four\n\nfive", 9u64) == "one two\nthree\nfour\n\nfive"
+    assert page_of("see abcdefghijklmnop", 10u64) == "see\nabcdefghij\nklmnop"
+    assert page_of("one  \ntwo\\\nthree", 20u64) == "one\ntwo\nthree"
+}
+
+test "titles are ruled off" {
+    assert page_of("# Notes\nhello\n## More ##", 40u64) == "Notes\n─────\n\nhello\n\nMore"
+    assert page_of("Notes\n===\nhello\n\nMore\n---\n#not", 40u64) == "Notes\n─────\n\nhello\n\nMore\n\n#not"
+}
+
+test "lists nest and wrap under themselves" {
+    assert page_of("- one is long\n- two\n  1. first\n  2. second\n- three\n\nafter", 11u64)
+        == "• one is\n  long\n• two\n  1. first\n  2. second\n• three\n\nafter"
+    assert page_of("- one\n\n- two\n\n  more", 20u64) == "• one\n\n• two\n\n  more"
+    assert page_of("1. run\n\n   ```sh\n   ls\n   ```\n2. done\n3.", 20u64) == "1. run\n\n    ls\n\n2. done\n\n3."
+    assert page_of("- [x] tests\n- [ ] docs", 20u64) == "• ✓ tests\n• □ docs"
+}
+
+test "quotes keep their bar" {
+    assert page_of("> one\n>\n> two\n\nafter", 20u64) == "│ one\n│\n│ two\n\nafter"
+    assert page_of("> [!WARNING]\n> careful", 20u64) == "│ Warning\n│ careful"
+}
+
+test "code keeps its spaces and fills the panel" {
+    let page = page_as_text("```\nif x:\n\ty\n```", 12u64, true)
+    assert page.contains(" if x:      ") && page.contains("     y      ")
+}
+
+test "tables line up, wrap inside their columns, or become lists" {
+    assert page_of("| a | count |\n|---|---:|\n| long one | 5 |", 40u64) == "a        │ count\n─────────┼──────\nlong one │     5"
+    assert page_of("| a | b |\n|---|---|\n| x | one two three four |\n| y | five |", 12u64)
+        == "a │ b\n──┼─────────\nx │ one two\n  │ three\n  │ four\n──┼─────────\ny │ five"
+    assert page_of("| name | size | kind |\n|---|---|---|\n| one | 5 | long words |", 16u64) == "name: one\nsize: 5\nkind: long words"
+}
+
+test "words are styled, and signs that style nothing are kept" {
+    assert page_of("**a *b* c** _d_ ~~e~~ `f*g*` snake_case_name 2 * 3 \\*h\\* ***i***", 80u64)
+        == "a b c d e f*g* snake_case_name 2 * 3 *h* i"
+    let page = page_as_text("**a *b***", 80u64, true)
+    assert page.contains("\x1b[0;1ma ") && page.contains("\x1b[0;1;3mb")
+    assert page_of("a &amp; b &lt;c&gt; &#27; x<br>y <b>z</b> <!-- no -->", 80u64) == "a & b <c> &#27; x\ny z"
+}
+
+test "only web addresses are links" {
+    let page = page_as_text("[a](https://e.com/é \"title\") [b](file:///etc) [c][d] <https://f.com>\n\n[d]: https://g.com", 60u64, true)
+    assert page_of("]: x", 60u64) == "]: x"
+    assert page.contains("\x1b]8;;https://e.com/%C3%A9\x1b\\a") && page.contains("\x1b]8;;https://g.com\x1b\\c")
+    assert page.contains("\x1b]8;;https://f.com\x1b\\https://f.com") && !page.contains("file:")
+}
+
+test "tags are left out and settings at the top are kept" {
+    assert page_of("<p align=\"center\">\n<img src=\"a.png\">\nHello</p>\n\n<!-- secret -->\n\nx", 40u64) == "Hello\n\nx"
+    assert page_of("---\nname: x\nabout: y\n---\n\n# T", 40u64) == "name: x\nabout: y\n\nT\n─"
+}
+
+test "nothing is wider than the page" {
+    let text = "# 世界 and a long title\n\n> - 1. 世界世界世界世界世界\n\n| 世界 | b | c |\n|:-:|---|---|\n| 世界世界世界 | long words here | `x` |\n\n```\na long line of code here\n```\n---\nwords abcdefghijklmnopqrstuvwxyz"
+    for room in 16u64..60u64 {
+        for line in page_of(text, room).split("\n") { assert width_of(line) <= room }
+    }
+}
+
+test "a file cannot send codes to the terminal" {
+    let page = page_as_text("a\x1b]0;hi\x07 `b\x1b[2J`\n\n```\n\x1b[31m\n```\n[d](https://e.com/\x1b\\x)", 40u64, true)
+    assert !page.contains("\x1b]0") && !page.contains("\x1b[2J") && !page.contains("\x07") && !page.contains("\x1b[31m\x1b")
+}

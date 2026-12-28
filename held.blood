@@ -4,7 +4,10 @@ const MOST_LETTERS: u64 = 4000u64
 const MOST_OUTPUT: u64 = 24_576u64
 const MOST_ANSWERS: u64 = 8u64
 const BLANK_LETTERS: [u32; 5] = [0x115fu32, 0x1160u32, 0x2800u32, 0x3164u32, 0xffa0u32]
-const LEFT_BEHIND: [str; 5] = ["SSH_TTY", "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET"]
+const LEFT_BEHIND: [str; 9] = [
+    "LESHY_SOCKET", "LESHY_SESSION", "FELICITTY_SOCKET", "FELICITTY_SESSION",
+    "SSH_TTY", "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET",
+]
 const PROGRAM_VERSION: str = "0.1.0"
 
 @derive(std.Eq)
@@ -44,7 +47,6 @@ struct Noted {
     conversation: Option<str> = .None,
     offered: bool = false,
     seen: u64 = 0u64,
-    uncollected: bool = false,
 }
 
 struct Held {
@@ -228,8 +230,8 @@ fn surroundings(launch: Launch, own: Vec<(str, str)>, socket: str, asker: u64, f
     put_in(mut kept, "ConEmuANSI", "ON")
     put_in(mut kept, "TERM_PROGRAM", "leshy")
     put_in(mut kept, "TERM_PROGRAM_VERSION", PROGRAM_VERSION)
-    put_in(mut kept, "FELICITTY_SOCKET", socket)
-    put_in(mut kept, "FELICITTY_SESSION", "${asker}")
+    put_in(mut kept, "LESHY_SOCKET", socket)
+    put_in(mut kept, "LESHY_SESSION", "${asker}")
     if value_in(kept, "DISPLAY") == "" && value_in(kept, "WAYLAND_DISPLAY") == "" && value_in(kept, "BROWSER") == "" && browser != "" {
         put_in(mut kept, "BROWSER", browser)
     }
@@ -299,7 +301,7 @@ test "only the end of a long output is kept, in whole lines" {
 test "a session is told where it is, and not where the server was started" {
     let launch = Launch { shell: [], scrollback: 1u64, cwd: "/", env: [["PATH", "/bin"], ["TMUX", "x"], ["DISPLAY", ":1"]], run: .None }
     let told = surroundings(launch, [("SECRET", "of the server")], "/run/sock", 7u64, "/opt/leshy", "/run/browser")
-    assert value_in(told, "FELICITTY_SESSION") == "7"
+    assert value_in(told, "LESHY_SESSION") == "7"
     assert value_in(told, "PATH") == "/opt/leshy:/bin"
     assert value_in(told, "TMUX") == "" && value_in(told, "SECRET") == "" && value_in(told, "BROWSER") == ""
     let far = surroundings(Launch { env: [], ..launch }, [("PATH", "/opt/leshy:/bin")], "/run/sock", 7u64, "/opt/leshy", "/run/browser")

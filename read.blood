@@ -1,0 +1,72 @@
+namespace leshy
+
+const HOW_TO_READ: str = "Prints a Markdown file, laid out to fit the terminal.
+
+  leshy read notes.md"
+const WIDEST_PAGE: u64 = 100u64
+const LONGEST_FILE: u64 = 8_388_608u64
+const LOOK_AGAIN: i64 = 200i64
+const WIPE: str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J"
+
+fn read_lossy(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut bytes)?
+    bytes.into_str_lossy()
+}
+
+fn load(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let length = try { std.sys.Fs.stat(path)?.len } catch { _ => return .Err("could not open ${path}") }
+    if length > LONGEST_FILE { return .Err("${path} is too long to lay out") }
+    try { .Ok(read_lossy(path)?) } catch { _ => .Err("could not open ${path}") }
+}
+
+fn columns_of_screen() -> u64 needs { std.os.Libc, std.sys.Tty } {
+    let out = std.os.from_raw(1i32)
+    let cols = try { std.sys.Tty.winsize(out)?.cols.to_u64() } catch { _ => 0u64 }
+    let _ = std.os.into_raw(move out)
+    cols
+}
+
+fn print_all(text: str) -> bool needs { std.os.Libc } {
+    try {
+        std.os.write_raw_all(1i32, std.bytes.of_str(text).view_of())?
+        true
+    } catch { _ => false }
+}
+
+fn read_file(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+    if asks_for_help(words) {
+        show(HOW_TO_READ)
+        return 0u8
+    }
+    let staying = words.len() == 2u64 && words[0u64] == "--stay"
+    if words.len() != 1u64 && !staying { return complain("which file?\n\n${HOW_TO_READ}") }
+    let path = words[words.len() - 1u64].clone()
+    let text = match load(path) {
+        .Ok(text) => text.clone(),
+        .Err(why) => return complain(why),
+    }
+    let cols = columns_of_screen()
+    if !staying {
+        let room = std.num.min(if cols == 0u64 { 80u64 } else { cols }, WIDEST_PAGE)
+        let _ = print_all(page_as_text(text, room, cols > 0u64))
+        return 0u8
+    }
+    let (seen, drawn) = (build_of(path), 0u64)
+    loop {
+        let now = build_of(path)
+        if now != "" && now != seen {
+            seen = now
+            if load(path) is .Ok(newer) {
+                text = newer.clone()
+                drawn = 0u64
+            }
+        }
+        let cols = columns_of_screen()
+        if cols > 0u64 && cols != drawn {
+            if !print_all("${WIPE}${page_as_text(text, cols, true)}") { return 0u8 }
+            drawn = cols
+        }
+        std.sys.Clock.sleep(std.time.millis(LOOK_AGAIN))
+    }
+}

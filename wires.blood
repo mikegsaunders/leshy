@@ -15,15 +15,13 @@ struct Wires {
     jobs: Vec<Job>,
     shared: Vec<Shared>,
     path: str,
-    theirs: bool,
     folder: str,
-    program: str,
     limits: ui.terminal.KittyTransferLimits,
 }
 
 fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    if machine.len() > 0u64 { return dial_over_ssh(machine, wires.folder, wires.program, !wires.theirs) }
-    if wires.theirs { dial(wires.path) } else { reach_own(wires.path) }
+    if machine.len() > 0u64 { return dial_over_ssh(machine, wires.folder) }
+    reach_own(wires.path)
 }
 
 fn Wires.drop(mut wires: Wires, id: u64) needs { std.os.Libc, std.sys.Process } {
@@ -60,7 +58,7 @@ fn Wires.start(mut wires: Wires, mut app: App, id: u64, machine: Vec<str>, messa
 fn environment() -> Vec<Vec<str>> needs { std.sys.Env } {
     let entries: Vec<Vec<str>> = []
     for (name, value) in std.sys.Env.vars() {
-        if name != "FELICITTY_SOCKET" && name != "FELICITTY_SESSION" { entries.push([name.clone(), value.clone()]) }
+        if !one_of(LEFT_BEHIND, name) { entries.push([name.clone(), value.clone()]) }
     }
     entries
 }
@@ -133,9 +131,4 @@ fn Wires.leave(move wires: Wires) needs { std.os.Libc, std.sys.Process } {
     for one in move links {
         part(move one)
     }
-}
-
-fn Wires.reader(wires: Wires, home: str) -> str needs { std.sys.Fs } {
-    let own = "${home}/.local/bin/${wires.program}"
-    if (try { std.sys.Fs.exists(own)? } catch { _ => false }) { own } else { wires.program.clone() }
 }

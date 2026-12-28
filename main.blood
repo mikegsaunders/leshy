@@ -165,11 +165,6 @@ fn composed(window: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs { u
     text.into_str_lossy()
 }
 
-fn felicitty(runtime: str) -> str needs { std.sys.Env } {
-    if std.sys.Env.var("FELICITTY_SOCKET") is .Some(path) && !path.contains("/leshy/") { return path }
-    "${runtime}/felicitty/${VERSION}.sock"
-}
-
 fn machine_name() -> str needs { std.sys.Fs } {
     let name = file_text("/proc/sys/kernel/hostname").trim().split(".")[0u64].clone()
     if name == "" { "local" } else { name }
@@ -211,7 +206,7 @@ fn palette_entries(app: App, path: str) -> Vec<Entry> needs { std.sys.Fs, std.os
                 if tab.machine.len() == 0u64 && tab.session == about.session { open = true }
             }
             let name = if about.standing.name == "" { "session ${about.session}" } else { about.standing.name.clone() }
-            if !open { entries.push(Entry { alert: about.standing.wants, ..entry(name, if app.theirs { "open in felicitty" } else { "not on a tab" }, .Join(about.session)) }) }
+            if !open { entries.push(Entry { alert: about.standing.wants, ..entry(name, "not on a tab", .Join(about.session)) }) }
         }
     }
     for alias in known_machines(app.home) { entries.push(machine_entry(alias, app.settings.host(alias))) }
@@ -243,7 +238,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 }
                 .Reopen { wire, machine } => wires.start(mut app, wire, machine, "\"reopen\"", true, now),
                 .Read { wire, path, grid } => {
-                    let reading = command_line([wires.reader(app.home), "read", "--stay", path])
+                    let reading = command_line([this_program(), "read", "--stay", path])
                     app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true })
                 }
                 .Show(path) => wires.show(mut app, path, "opened", now),
@@ -258,11 +253,6 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     if window.clipboard_read() is .Some(text) { app.paste(text, now) }
                 }
                 .Open(address) => wires.show(mut app, address, "opened in the browser", now),
-                .Grow { cols, rows } => {
-                    let width = std.f32.ceil(cols.to_f32() * app.metrics.cell_w + 2.0 * EDGE)
-                    let height = std.f32.ceil(rows.to_f32() * app.metrics.cell_h)
-                    window.set_logical_size(width.to_u32(), height.to_u32())
-                }
                 .Measure => {
                     let (metrics, font_size) = cell(window, app.faces.regular, app.zoom)
                     app.remeasure(metrics, font_size)
@@ -278,52 +268,19 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
     }
 }
 
-fn first_tab(mut app: App, wires: Wires, opening: Opening) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
-    let joining: Option<str> = if opening is .Felicitty(name) { .Some(name.clone()) } else { .None }
-    app.theirs = joining is .Some(_)
-    let .Some(wanted) = joining else {
-        let best = 0u64
-        if opening is .Left {
-            for each in sessions_at(wires.path) {
-                if each.open || each.closing { continue }
-                let at = app.join(each.session, [], each.standing.name)
-                if each.seen >= best {
-                    best = each.seen
-                    app.at = at
-                }
+fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+    let best = 0u64
+    if !afresh {
+        for each in sessions_at(wires.path) {
+            if each.open || each.closing { continue }
+            let at = app.join(each.session, [], each.standing.name)
+            if each.seen >= best {
+                best = each.seen
+                app.at = at
             }
         }
-        if app.tabs.len() == 0u64 { let _ = app.open([], std.sys.Env.var("PWD") ?? app.home, .None) }
-        return true
     }
-    let sessions = sessions_at(wires.path)
-    let own = std.sys.Env.var("FELICITTY_SESSION") ?? ""
-    let every = wanted == ""
-    let wanted = if every { own } else { wanted }
-    let .Some(about) = chosen(sessions, wanted) else {
-        std.sys.Stdio.eprintln(if sessions.len() == 0u64 {
-            "leshy: felicitty has nothing open"
-        } else {
-            "leshy: felicitty has nothing called ${wanted}"
-        })
-        return false
-    }
-    let .Some(link) = dial(wires.path) else { return false }
-    link.say(asks_to_follow(about.session))
-    let answered = link.first_news(2000i32).opened is .Some(_)
-    hang_up(move link)
-    if !answered {
-        std.sys.Stdio.eprintln("leshy: this felicitty is too old, press Alt+Q and run fe to update it")
-        return false
-    }
-    app.fitting = .Some(Fitting { grid: vt.GridSize { rows: 0u64, cols: 0u64 }, since: std.u64.MAX })
-    let first = about.session
-    for each in sessions {
-        if each.session != first && (!every || each.closing) { continue }
-        let at = app.join(each.session, [], each.standing.name)
-        if each.session == first { app.at = at }
-    }
-    true
+    if app.tabs.len() == 0u64 { let _ = app.open([], std.sys.Env.var("PWD") ?? app.home, .None) }
 }
 
 fn App.pointed(app: App, x: f32, y: f32) -> (u64, u64) {
@@ -486,13 +443,7 @@ fn App.take_event(
     if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
 }
 
-enum Opening {
-    Left,
-    Fresh,
-    Felicitty(str),
-}
-
-fn run(opening: Opening) -> u8 needs {
+fn run(afresh: bool) -> u8 needs {
     ui.WindowHost,
     ui.terminal.KittyTransferSys,
     std.os.Libc,
@@ -504,8 +455,7 @@ fn run(opening: Opening) -> u8 needs {
 } {
     let home = std.sys.Env.var("HOME") ?? "/"
     let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home}/.config"
-    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"
-    let config = "${config}/felicitty/init.lua"
+    let config = "${config}/leshy/init.lua"
     let here = machine_name()
     let choices = choices_path(home)
     let chosen = choices_of(file_text(choices))
@@ -520,18 +470,15 @@ fn run(opening: Opening) -> u8 needs {
     }
     settings.chosen(chosen)
     let folder = own_folder(home)
-    let path = if opening is .Felicitty(_) { felicitty(runtime) } else { "${folder}/${VERSION}.sock" }
+    let path = "${folder}/${VERSION}.sock"
     make_folder(folder)
-    if !(opening is .Felicitty(_)) {
-        renew(path)
-        match move reach_own(path) {
-            .Some(link) => hang_up(move link),
-            .None => return complain("could not start the server"),
-        }
+    renew(path)
+    match move reach_own(path) {
+        .Some(link) => hang_up(move link),
+        .None => return complain("could not start the server"),
     }
     let wires = Wires {
-        links: [], jobs: [], shared: [], path, folder, theirs: opening is .Felicitty(_),
-        program: if path.ends_with("-dev.sock") { "felicitty-dev" } else { "felicitty" },
+        links: [], jobs: [], shared: [], path, folder,
         limits: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")),
     }
     let window = ui.Window.open(
@@ -553,11 +500,7 @@ fn run(opening: Opening) -> u8 needs {
     app.width = WIDTH
     app.height = HEIGHT
     if mistake != "" { app.tell(mistake, began) }
-    if !first_tab(mut app, wires, opening) {
-        window.close()
-        wires.leave()
-        return 1u8
-    }
+    first_tab(mut app, wires, afresh)
     app.look_here(began)
     app.arrange(began)
     carry_out(mut app, mut wires, mut window, choices, began)
@@ -705,7 +648,7 @@ pub fn main() -> u8 {
         std.sys.Process.ignore_sigpipe()
         let words = std.os.args()
         if last_part(file_text("/proc/self/cmdline").split("\0")[0u64]).ends_with(".browser") { return open_address(words) }
-        if words.len() == 0u64 { return run(.Left) }
+        if words.len() == 0u64 { return run(false) }
         let command = words[0u64].clone()
         forget(mut words, 0u64)
         let first = if words.len() > 0u64 { words[0u64].clone() } else { "" }
@@ -715,8 +658,8 @@ pub fn main() -> u8 {
             if command == "pipe" { return pass_through(own) }
             if command == "ssh" { return go_by_ssh(words) }
         }
-        if command == "new" { return run(.Fresh) }
-        if command == "attach" { return run(.Felicitty(first)) }
+        if command == "new" { return run(true) }
+        if command == "read" { provide { std.sys.Tty.Live } { return read_file(words) } }
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
         if command == "open" { return open_address(words) }

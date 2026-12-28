@@ -140,14 +140,14 @@ def pid():
 
 def inside(session, *words):
     return subprocess.run(
-        [LESHY, *words], env={**env, "FELICITTY_SOCKET": path, "FELICITTY_SESSION": str(session)}, cwd=f"{home}/work",
+        [LESHY, *words], env={**env, "LESHY_SOCKET": path, "LESHY_SESSION": str(session)}, cwd=f"{home}/work",
         capture_output=True, text=True, timeout=20,
     )
 
 
 def asking(session, *words):
     return subprocess.Popen(
-        [LESHY, *words], env={**env, "FELICITTY_SOCKET": path, "FELICITTY_SESSION": str(session)}, cwd=f"{home}/work",
+        [LESHY, *words], env={**env, "LESHY_SOCKET": path, "LESHY_SESSION": str(session)}, cwd=f"{home}/work",
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
 
@@ -169,7 +169,7 @@ def a_shell_outlives_its_window():
 
 def it_knows_where_it_is():
     window, session = create()
-    window.type("echo [$FELICITTY_SESSION] [$FELICITTY_SOCKET] [$TERM_PROGRAM]; tty; stty size\r")
+    window.type("echo [$LESHY_SESSION] [$LESHY_SOCKET] [$TERM_PROGRAM]; tty; stty size\r")
     window.sees(f"[{session}] [{path}] [leshy]")
     window.sees("24 80")
     window.tell({"resize": {**SIZE, "cols": 100}})
@@ -343,21 +343,6 @@ def an_agent_is_offered_again():
     back.until("exited")
 
 
-def felicitty_works_inside():
-    felicitty = os.path.expanduser("~/dev/felicitty/target/debug/felicitty")
-    if not os.path.exists(felicitty):
-        return
-    window, session = create()
-    told = {**env, "FELICITTY_SOCKET": path, "FELICITTY_SESSION": str(session)}
-    prepared = subprocess.Popen([felicitty, "prepare", "exit 3", "--why", "to see"], env=told, stdout=subprocess.PIPE, text=True)
-    window.tell({"run": {"ask": window.until("ask")["id"], "size": SIZE}})
-    follow(window.until("ask")["running"]).until("exited")
-    assert "ran, exit 3" in prepared.communicate(timeout=10)[0] and prepared.returncode == 3
-    beside = subprocess.run([felicitty, "beside", "sleep 9"], env=told, capture_output=True, text=True, timeout=10)
-    assert beside.stdout == "running beside this session\n", beside
-    window.type("exit\r")
-
-
 def it_rests():
     window, session = create()
     time.sleep(1)
@@ -412,6 +397,21 @@ def nonsense_does_no_harm():
     assert pid() == before
 
 
+def a_page_is_laid_out():
+    with open(f"{home}/work/plan.md", "w") as f:
+        f.write("# Plan\n\n- one **two**\n")
+    read = subprocess.run([LESHY, "read", f"{home}/work/plan.md"], env=env, capture_output=True, text=True, timeout=10)
+    assert read.stdout == "Plan\n────\n\n• one two\n", read
+    missing = subprocess.run([LESHY, "read", "/nowhere.md"], env=env, capture_output=True, text=True, timeout=10)
+    assert missing.returncode == 1 and "could not open /nowhere.md" in missing.stderr
+    window, session = create(run=f"{LESHY} read --stay plan.md")
+    window.sees("Plan")
+    with open(f"{home}/work/plan.md", "a") as f:
+        f.write("- three\n")
+    window.sees("three")
+    Window({"end": {"session": session}}).until("done")
+
+
 def many_at_once():
     windows = [create() for _ in range(24)]
     for window, _ in windows:
@@ -450,7 +450,7 @@ def a_new_version_takes_the_shells_over():
 
 def it_can_be_reached_over_ssh():
     through = subprocess.Popen([LESHY, "pipe"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    assert through.stdout.readline() == b"\x01felicitty 6\n"
+    assert through.stdout.readline() == b"\x01leshy 6\n"
     body = b'"list"'
     through.stdin.write(struct.pack(">BI", 0, len(body)) + body)
     through.stdin.flush()
@@ -476,7 +476,7 @@ CASES = [
     a_shell_outlives_its_window, it_knows_where_it_is, questions_are_answered_once, a_full_screen_program_is_put_back,
     closing_can_be_undone, a_command_is_put_in_front, something_runs_beside, a_link_goes_to_the_window, work_that_ends_wants_you,
     a_slow_window_catches_up, a_picture_is_read_from_a_file, sessions_come_back_after_a_restart, an_agent_is_offered_again,
-    felicitty_works_inside, it_rests, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
+    it_rests, a_page_is_laid_out, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
     it_can_be_reached_over_ssh, nothing_is_left_when_it_stops,
 ]
 for case in CASES:

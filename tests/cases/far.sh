@@ -1,10 +1,6 @@
-"$FELICITTY" server 2> "$pictures/server.log" &
-server=$!
-socket=$XDG_RUNTIME_DIR/felicitty/6-dev.sock
-soon "a felicitty server starts" test -S "$socket"
 far=$PLACE/far
 mkdir -p "$far/.local/bin" -m 700 "$far/run" .ssh bin
-ln -s "$FELICITTY" "$far/.local/bin/felicitty-dev"
+ln -s "$leshy" "$far/.local/bin/leshy"
 printf 'Host far\n  HostName 10.0.0.1\nHost github.com\n  User git\n' > .ssh/config
 cat > bin/ssh <<S
 #!/bin/bash
@@ -12,29 +8,25 @@ echo "\$*" >> "$HOME/called"
 [ ! -e "$HOME/broken" ] || { echo "ssh: connect to host far: No route to host" >&2; exit 255; }
 case " \$* " in *" -O "*) exit 0;; esac
 echo "Welcome to far" >&2
-case "\${!#}" in *attach) echo "Welcome to far";; esac
-[[ "\${!#}" = *attach ]] && echo \$\$ > "$HOME/ssh-pid"
+case "\${!#}" in *pipe) echo "Welcome to far";; esac
+[[ "\${!#}" = *pipe ]] && echo \$\$ > "$HOME/ssh-pid"
 export HOME=$far XDG_RUNTIME_DIR=$far/run
-unset FELICITTY_SOCKET FELICITTY_SESSION
+unset LESHY_SOCKET LESHY_SESSION
 cd "$far"
 exec bash -c "\${!#}"
 S
 printf '#!/bin/bash\necho "$@" >> %s/opened\n' "$HOME" > bin/xdg-open
 chmod +x bin/ssh bin/xdg-open
-mkdir -p .local/bin
-ln -s "$FELICITTY" .local/bin/felicitty-dev
 export PATH=$HOME/bin:$PATH
-python3 "$here/visitor.py" "$socket" create "$HOME"
-export FELICITTY_SOCKET=$socket
 
-open attach
+open
 xdotool key ctrl+space
 sleep 0.5
 xdotool type far
 sleep 0.4
 shot chosen
 xdotool key Return
-soon "a machine is reached over ssh" grep -q attach called
+soon "a machine is reached over ssh" grep -q pipe called
 sleep 2
 run 'echo here > on-far'
 soon "and typed into" says "$far/on-far" here
@@ -65,6 +57,25 @@ sleep 0.4
 run 'echo near > near'
 soon "ctrl+tab goes to the other machine" says near near
 kill "$window"
-XDG_RUNTIME_DIR=$far/run HOME=$far "$FELICITTY" ls > "$pictures/far-ls"
-pkill -P $$ -f 'felicitty-dev' 2> /dev/null
-kill "$server"
+"$leshy" stop
+XDG_RUNTIME_DIR=$far/run HOME=$far "$leshy" stop
+
+printf 'Host old\n' > .ssh/config
+cat > bin/ssh <<S
+#!/bin/bash
+case "\${!#}" in *pipe) echo "bash: line 1: exec: leshy: not found" >&2; exit 127;; esac
+echo "\$*" >> "$HOME/called"
+exec bash --norc
+S
+open
+xdotool key ctrl+space
+sleep 0.4
+xdotool type old
+sleep 0.2
+xdotool key Return
+sleep 1.5
+run 'echo plain > plain'
+soon "a machine without leshy gets plain ssh" eval 'says plain plain && grep -qx old called'
+shot plain
+kill "$window"
+"$leshy" stop
