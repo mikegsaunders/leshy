@@ -9,7 +9,7 @@ FreeType, HarfBuzz and Fontconfig, and `wgpu-native` v29 in `/usr/local`.
 
 ```sh
 blood pkg fetch              # once, after cloning
-./build.sh
-target/leshy                 # the tabs you left, or a new one
-target/leshy --help          # everything else it does
+./install.sh                 # builds it, and puts leshy and lsy in ~/.local/bin
+lsy                          # the tabs you left, or a new one
+lsy --help                   # everything else it does
 ```

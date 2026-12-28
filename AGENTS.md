@@ -9,7 +9,8 @@ keep details there, not here.
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
-  and leaves pictures in `target/window`: look at them. Builds, tests and lint share a cache, so run them one at a time.
+  and leaves pictures in `target/window`: look at them. Builds, tests and
+  lint share a cache, so run them one at a time. `./install.sh` puts leshy, its short name `lsy` and its Claude skill where they are used.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
   shell, on one thread, and outlives the window. The window only ever talks to a server, here or through
