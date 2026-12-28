@@ -67,6 +67,7 @@ struct Held {
     looked: u64,
     typed: u64,
     offer: Option<str>,
+    delivery: Option<Delivery>,
     asks: Vec<Asking>,
     answers: Vec<Answered>,
     running: Foreground,
@@ -119,10 +120,15 @@ fn Held.standing(held: Held, home: str) -> Standing {
         .Some(agent) => given_name(held.term.title(), agent) ?? folder,
         .None => folder,
     }
+    let suggests: Option<str> = if agent is .None { .None } else { match read_prompt(held.term) {
+        .Empty(words) => .Some(words.clone()),
+        _ => .None,
+    } }
     let command: Option<str> = if asked is .Some(_) { asked.clone() } else if wants { .None } else { running.clone() }
     Standing {
         agent: agent.clone(), name, conversation: held.note.conversation.clone(),
-        working: running is .Some(_) || held.doing.working, wants, command,
+        working: running is .Some(_) || held.doing.working, wants, command, ready: suggests is .Some(_),
+        suggests: if suggests == .Some("") { .None } else { suggests },
     }
 }
 

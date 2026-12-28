@@ -1,0 +1,168 @@
+namespace leshy
+
+const KEEP_LOOKING_NS: u64 = 30_000_000u64
+const SETTLING_NS: u64 = 120_000_000u64
+const DELIVERY_NS: u64 = 4_000_000_000u64
+const LONGEST_REPLY: u64 = 20_000u64
+const PROMPT_MARK: str = "❯"
+const PROMPT_RULE: str = "─"
+const SECRETS: [str; 5] = ["password", "passphrase", "passcode", "pin:", "verification code"]
+const EXAMPLE: str = "Try \""
+const UNSURE: str = "It was typed there, but may not have been sent."
+
+@derive(std.Eq)
+enum Prompt {
+    Empty(str),
+    Typed,
+    Elsewhere,
+}
+
+@derive(std.Eq, Copy)
+enum Typing {
+    Shown,
+    Hidden,
+    Raw,
+}
+
+struct Delivery {
+    caller: u64,
+    since: u64,
+    entered: bool,
+}
+
+@derive(std.Eq)
+enum Step {
+    Wait,
+    Enter,
+    Sent,
+    Unsure,
+}
+
+fn letter_at(term: vt.Terminal, row: u64, col: u64) -> str {
+    match term.cell(row, col).content() {
+        .Scalar(letter) => if letter <= 32u32 || letter == 160u32 { " " } else { std.text.from_scalar(letter) },
+        .Grapheme(_) => term.grapheme_at(row, col),
+        _ => " ",
+    }
+}
+
+fn read_prompt(term: vt.Terminal) -> Prompt {
+    let (cursor, size) = (term.cursor(), term.size())
+    let first = cursor.row + 1u64
+    while first > 0u64 && letter_at(term, first - 1u64, 0u64) != PROMPT_RULE { first -= 1u64 }
+    if first == 0u64 || first >= size.rows || letter_at(term, first, 0u64) != PROMPT_MARK { return .Elsewhere }
+    let end = first
+    while end < size.rows && letter_at(term, end, 0u64) != PROMPT_RULE { end += 1u64 }
+    if end == size.rows { return .Elsewhere }
+    let words = ""
+    for row in first..end {
+        words.push(" ")
+        for col in 2u64..size.cols {
+            let letter = letter_at(term, row, col)
+            if letter != " " && !term.style_at(row, col).has_attr(vt.ATTR_DIM) { return .Typed }
+            words.push(letter)
+        }
+    }
+    if cursor.col != 2u64 || cursor.row != first { return .Typed }
+    let suggests = one_line(words)
+    .Empty(if suggests.starts_with(EXAMPLE) { "" } else { suggests })
+}
+
+fn is_control(letter: u32) -> bool { letter < 32u32 || (letter >= 127u32 && letter < 160u32) }
+
+fn without_controls(text: str, kept: str) -> str {
+    let out = ""
+    for letter in text.replace("\r\n", "\n").chars() {
+        let mark = std.text.from_scalar(letter)
+        if !is_control(letter) || kept.contains(mark) { out.push(mark) }
+    }
+    out
+}
+
+fn as_reply(text: str) -> Option<str> {
+    let plain = without_controls(text, "\n").trim().clone()
+    if plain == "" || plain.len() > LONGEST_REPLY { .None } else { .Some("\x1b[200~${plain}\x1b[201~") }
+}
+
+fn as_answer(text: str) -> Option<str> {
+    if text.len() > LONGEST_REPLY || without_controls(text, "") != text { .None } else { .Some("${text}\r") }
+}
+
+fn as_keys(term: vt.Terminal, text: str, paste: bool) -> str {
+    if paste {
+        let plain = without_controls(text, "\n\t")
+        return if term.modes.bracketed_paste { "\x1b[200~${plain}\x1b[201~" } else { plain.replace("\n", "\r") }
+    }
+    if term.modes.app_cursor && one_of(["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[H", "\x1b[F"], text) { return text.replace("[", "O") }
+    text.clone()
+}
+
+fn is_secret(typing: Typing, shown: str) -> bool {
+    match typing {
+        .Shown => false,
+        .Hidden => true,
+        .Raw => {
+            let last = ""
+            for line in shown.lines() { if line.trim() != "" { last = line.lower() } }
+            for secret in SECRETS { if last.contains(secret) { return true } }
+            false
+        }
+    }
+}
+
+fn Delivery.step(delivery: Delivery, prompt: Prompt, now: u64) -> Step {
+    let waited = elapsed(delivery.since, now)
+    if delivery.entered {
+        if prompt != .Typed { return .Sent }
+    } else if prompt == .Typed && waited >= SETTLING_NS {
+        return .Enter
+    }
+    if waited >= DELIVERY_NS { .Unsure } else { .Wait }
+}
+
+fn prompt_of(inside: str, cursor: str) -> Prompt {
+    let term = dressed_terminal(Size { cols: 40u16, rows: 12u16 }, 100u64)
+    let rule = ""
+    for _ in 0..40u64 { rule.push(PROMPT_RULE) }
+    term.feed_str("● Done.\r\n\r\n${rule}\r\n${inside}\r\n${rule}\r\n  auto mode${cursor}")
+    read_prompt(term)
+}
+
+test "an empty prompt shows what claude suggests" {
+    assert prompt_of("❯\u{a0}", "\x1b[4;3H") == .Empty("")
+    assert prompt_of("❯\u{a0}\x1b[2mrun the tests\x1b[m", "\x1b[4;3H") == .Empty("run the tests")
+    assert prompt_of("❯\u{a0}\x1b[2mrun the tests and\r\n  then push\x1b[m", "\x1b[4;3H") == .Empty("run the tests and then push")
+    assert prompt_of("❯\u{a0}\x1b[2mTry \"fix it\"\x1b[m", "\x1b[4;3H") == .Empty("")
+}
+
+test "a draft or a menu is not an empty prompt" {
+    assert prompt_of("❯\u{a0}half a thou", "\x1b[4;14H") == .Typed
+    assert prompt_of("❯\u{a0}half a thou", "\x1b[4;3H") == .Typed
+    assert prompt_of("❯\u{a0}one\r\n  two", "\x1b[5;6H") == .Typed
+    assert prompt_of(" Trust it?\r\n ❯ No\r\n   Yes", "\x1b[5;2H") == .Elsewhere
+    assert prompt_of("❯\u{a0}", "\x1b[1;1H") == .Elsewhere
+}
+
+test "a reply cannot press keys" {
+    assert as_reply(" a\r\nb\x1b[201~\x03 ") == .Some("\x1b[200~a\nb[201~\x1b[201~")
+    assert as_reply(" \n\x1b ") is .None
+    assert as_answer(" p w ") == .Some(" p w \r")
+    assert as_answer("a\nb") is .None && as_answer("a\x1bb") is .None
+}
+
+test "a question under sudo is not a password" {
+    assert is_secret(.Hidden, "[sudo] mot de passe : ")
+    assert is_secret(.Raw, "ok\n[sudo: authenticate] Password: ")
+    assert !is_secret(.Raw, "Password changed\nIs this ok [y/N]: ")
+    assert !is_secret(.Shown, "Password: ")
+}
+
+test "enter waits until the words are there" {
+    let delivery = Delivery { caller: 1u64, since: 1000u64, entered: false }
+    assert delivery.step(.Typed, 2000u64) == .Wait
+    assert delivery.step(.Typed, 1000u64 + SETTLING_NS) == .Enter
+    assert delivery.step(.Empty(""), 1000u64 + SETTLING_NS) == .Wait
+    assert delivery.step(.Empty(""), 1000u64 + DELIVERY_NS) == .Unsure
+    delivery.entered = true
+    assert delivery.step(.Typed, 1000u64 + SETTLING_NS) == .Wait && delivery.step(.Elsewhere, 2000u64) == .Sent
+}

@@ -3,6 +3,8 @@ namespace leshy
 const HANG_UP: i32 = 1i32
 const MOST_READ: u64 = 262_144u64
 const GONE: i32 = -1i32
+const BY_LINE: u32 = 2u32
+const ECHOES: u32 = 8u32
 
 shareable extern service Kernel {
     fn leave_terminal() -> i32 = "setsid";
@@ -14,6 +16,16 @@ shareable extern service Kernel {
     fn spawn(argv: [u8], cwd: [u8], env: [u8], unset: [u8], clear_env: i32, cells: u32, pixels: u32, mut terminal: i32, mut pid: i32) -> i32 = "blood_pty_spawn";
     fn resize(terminal: i32, cells: u32, pixels: u32) -> i32 = "blood_pty_resize";
     fn ended(pid: i32, mut kind: i32, mut value: u32) -> i32 = "blood_pty_try_wait";
+    fn modes(terminal: i32, mut into: Termios) -> i32 = "tcgetattr";
+}
+
+@repr(C, nopad) @derive(abi.C, Copy)
+struct Termios {
+    input: u32,
+    output: u32,
+    control: u32,
+    local: u32,
+    rest: [u32; 11],
 }
 
 struct Shell {
@@ -21,6 +33,12 @@ struct Shell {
     pid: i32,
     watch: i32,
     unsent: std.bytes.Bytes,
+}
+
+fn typing_in(terminal: i32) -> Typing needs { Kernel } {
+    let modes = Termios { input: 0u32, output: 0u32, control: 0u32, local: 0u32, rest: [0u32; 11] }
+    if terminal < 0i32 || Kernel.modes(terminal, mut modes) != 0i32 || modes.local & ECHOES != 0u32 { return .Shown }
+    if modes.local & BY_LINE != 0u32 { .Hidden } else { .Raw }
 }
 
 fn read_raw(raw: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.os.Libc } {

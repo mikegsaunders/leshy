@@ -467,6 +467,174 @@ def it_can_be_reached_over_ssh():
     through.wait(timeout=5)
 
 
+class Phone:
+    def __init__(self):
+        self.program = subprocess.Popen([LESHY, "phone"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        os.set_blocking(self.program.stdout.fileno(), False)
+        self.rest = b""
+        self.heard = []
+        self.number = 0
+
+    def tell(self, message):
+        self.program.stdin.write(json.dumps(message).encode() + b"\n")
+        self.program.stdin.flush()
+
+    def listen(self):
+        self.rest += self.program.stdout.read() or b""
+        *lines, self.rest = self.rest.split(b"\n")
+        self.heard += [json.loads(line) for line in lines if line]
+
+    def until(self, what, wanted, patience=8):
+        def look():
+            self.listen()
+            for at, line in enumerate(self.heard):
+                if wanted(line):
+                    self.found = line
+                    del self.heard[: at + 1]
+                    return True
+            return False
+        try:
+            soon(what, look, patience)
+        except AssertionError:
+            raise AssertionError(f"{what}: {self.heard[-3:]}") from None
+        return self.found
+
+    def ask(self, kind, **more):
+        self.number += 1
+        self.tell({kind: {**more, "number": self.number}})
+        return self.until(f"{kind} is answered", lambda line: line.get("sent") == self.number, 12)
+
+    def agent(self, session, wanted):
+        def look(line):
+            return any(one["id"] == str(session) and wanted(one) for one in line.get("agents", []))
+        line = self.until("the agent is listed", look)
+        return next(one for one in line["agents"] if one["id"] == str(session))
+
+    def shows(self, text):
+        lines = {}
+
+        def look(line):
+            if "screen" not in line:
+                return False
+            if line["whole"]:
+                lines.clear()
+            lines.update({int(at): "".join(run[1] for run in runs) for at, runs in line["lines"].items()})
+            return any(text in each for each in lines.values())
+        return self.until(f"{text} is on the screen", look)
+
+    def close(self):
+        self.program.stdin.close()
+        assert self.program.wait(timeout=5) == 0
+
+
+def pretend_claude():
+    os.makedirs(f"{home}/bin", exist_ok=True)
+    with open(f"{home}/bin/claude", "w") as f:
+        f.write("#!/usr/bin/python3\n" + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude.py")).read())
+    os.chmod(f"{home}/bin/claude", 0o755)
+    with open(f"{home}/.profile", "w") as f:
+        f.write("PATH=$HOME/bin:$PATH\n")
+
+
+def an_agent_is_answered_from_the_phone():
+    pretend_claude()
+    window, session = create()
+    window.type("$HOME/bin/claude\r")
+    phone = Phone()
+    agent = phone.agent(session, lambda one: one["ready"])
+    assert agent["suggests"] == "run the tests" and agent["state"] == "quiet", agent
+    phone.tell({"open": str(session)})
+    assert phone.until("the talk", lambda line: "talk" in line)["talk"] == []
+    assert phone.until("the box", lambda line: "box" in line)["box"] is None
+    answer = phone.ask("reply", to=str(session), text=" yes\x1b[A\nplease ")
+    assert answer == {"sent": 1, "problem": None, "began": None}, answer
+    assert phone.agent(session, lambda one: one["state"] == "wants")["said"] == "please?"
+    turns = phone.until("the answer", lambda line: len(line.get("talk", [])) == 2)["talk"]
+    assert turns[0] == {"mine": True, "text": "yes[A\nplease"} and not turns[1]["mine"], turns
+    window.type("half a thought")
+    phone.agent(session, lambda one: not one["ready"])
+    assert phone.ask("reply", to=str(session), text="no")["problem"] == "Something is already typed there."
+    assert phone.ask("reply", to="99", text="no")["problem"] == "That agent has gone."
+    assert phone.ask("end", to=str(session))["problem"] is None
+    window.until("exited")
+    phone.close()
+
+
+def a_command_is_answered_from_the_phone():
+    window, session = create()
+    line = "printf 'Password: '; stty -echo; read a; stty echo; printf '\\nsure? '; read b; echo got-$a-$b; exit 3"
+    asked = asking(session, "prepare", line, "--why", "to see", "--from", "a test")
+    phone = Phone()
+    assert phone.agent(session, lambda one: one["command"])["state"] == "wants"
+    phone.tell({"open": str(session)})
+    box = phone.until("the box", lambda heard: heard.get("box"))["box"]
+    assert (box["command"], box["why"], box["from"], box["folder"], box["running"]) == (line, "to see", "a test", "~/work", False), box
+    to = {"to": str(session), "ask": box["ask"]}
+    typed = {"type": {"text": "secret", "secret": True}}
+    assert phone.ask("act", act=typed, **to)["problem"] == "It isn't running yet."
+    assert phone.ask("act", act="run", **{**to, "ask": "1"})["problem"] == "That command is over."
+    assert phone.ask("act", act="run", **to)["problem"] is None
+    phone.until("a password is wanted", lambda heard: heard.get("box") and heard["box"]["secret"])
+    assert phone.ask("act", act={"type": {"text": "x", "secret": False}}, **to)["problem"] == "It has moved on. Nothing was typed."
+    assert phone.ask("act", act=typed, **to)["problem"] is None
+    shown = phone.until("a question is asked", lambda heard: heard.get("box") and "sure?" in heard["box"]["shows"] and heard["box"]["asks"])["box"]
+    assert not shown["secret"] and "secret" not in shown["shows"], shown
+    assert phone.ask("act", act=typed, **to)["problem"] == "It has moved on. Nothing was typed."
+    assert phone.ask("act", act={"type": {"text": "yes", "secret": False}}, **to)["problem"] is None
+    out, _ = asked.communicate(timeout=10)
+    assert asked.returncode == 3 and "got-secret-yes" in out, out
+    phone.until("the box goes", lambda heard: "box" in heard and heard["box"] is None)
+    again = asking(session, "prepare", "true", "--why", "no")
+    box = phone.until("another", lambda heard: heard.get("box"))["box"]
+    assert phone.ask("act", to=str(session), ask=box["ask"], act="dismiss")["problem"] is None
+    assert again.wait(timeout=5) == 130
+    asking(session, "prepare", "sleep 60", "--why", "to stop it")
+    box = phone.until("a third", lambda heard: heard.get("box"))["box"]
+    to = {"to": str(session), "ask": box["ask"]}
+    assert phone.ask("act", act="run", **to)["problem"] is None
+    phone.until("it runs", lambda heard: heard.get("box") and heard["box"]["running"])
+    assert phone.ask("act", act="stop", **to)["problem"] is None
+    phone.until("it stops", lambda heard: "box" in heard and heard["box"] is None)
+    phone.close()
+
+
+def a_shell_is_used_from_the_phone():
+    phone = Phone()
+    shell = phone.ask("shell", cols=50, rows=12)["began"]
+    phone.until("it is listed", lambda line: any(one["id"] == shell for one in line.get("shells", [])))
+    phone.tell({"watch": {"to": shell, "cols": 40, "rows": 10, "back": 0}})
+    phone.tell({"keys": {"to": shell, "text": "stty size; echo \x1b[Aa$((6*7))", "paste": True}})
+    phone.tell({"keys": {"to": shell, "text": "\r", "paste": False}})
+    phone.shows("a42")
+    phone.tell({"keys": {"to": shell, "text": "clear; stty size\r", "paste": False}})
+    phone.shows("10 40")
+    phone.tell({"keys": {"to": shell, "text": "seq 100; vi\x7f\x7fexit\r", "paste": False}})
+    assert "ended" in phone.until("it ends", lambda line: line.get("problem"))["problem"]
+    for line in [b"hm\n", b"{}\n", b"[]\n", b'{"open":4}\n', b'{"reply":7}\n', b'{"act":{}}\n', b'{"watch":{"to":"x","cols":-4}}\n', b"\xff\xfe\n"]:
+        phone.program.stdin.write(line)
+    phone.tell({"watch": {"to": shell, "cols": 0, "rows": 65535, "back": 2**63}})
+    assert phone.ask("end", to="nobody")["problem"] == "That agent has gone."
+    phone.close()
+
+
+def a_project_is_started_from_the_phone():
+    pretend_claude()
+    phone = Phone()
+    began = phone.ask("begin", name="blog", prompt="make a blog")
+    assert began["problem"] is None and began["began"], began
+    assert os.path.isdir(f"{home}/dev/blog")
+    said = phone.agent(began["began"], lambda one: one["state"] == "wants")
+    assert said["said"] == "You said make a blog?", said
+    assert "already a blog" in phone.ask("begin", name="blog", prompt="again")["problem"]
+    assert "letters" in phone.ask("begin", name="../x", prompt="again")["problem"]
+    phone.tell({"rest": True})
+    time.sleep(1.5)
+    phone.listen()
+    phone.heard.clear()
+    phone.ask("end", to=began["began"])
+    phone.close()
+
+
 def nothing_is_left_when_it_stops():
     window, session = create()
     window.type("sleep 77 & sleep 78\r")
@@ -484,7 +652,8 @@ CASES = [
     closing_can_be_undone, a_command_is_put_in_front, something_runs_beside, a_link_goes_to_the_window, work_that_ends_wants_you,
     a_slow_window_catches_up, a_picture_is_read_from_a_file, sessions_come_back_after_a_restart, an_agent_is_offered_again,
     it_rests, a_page_is_laid_out, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
-    it_can_be_reached_over_ssh, nothing_is_left_when_it_stops,
+    it_can_be_reached_over_ssh, an_agent_is_answered_from_the_phone, a_command_is_answered_from_the_phone,
+    a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, nothing_is_left_when_it_stops,
 ]
 for case in CASES:
     if len(sys.argv) > 2 and sys.argv[2] not in case.__name__:

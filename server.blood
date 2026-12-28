@@ -93,6 +93,13 @@ struct Wanted {
     run: Option<AskWhich> = .None,
     dismiss: Option<AskWhich> = .None,
     renew: Option<Program> = .None,
+    box: Option<Which> = .None,
+    act: Option<Acting> = .None,
+    reply: Option<Wording> = .None,
+    keys: Option<Wording> = .None,
+    glance: Option<Glance> = .None,
+    shell: Option<Size> = .None,
+    begin: Option<Wording> = .None,
 }
 
 enum Wish {
@@ -177,6 +184,7 @@ fn Server.first_watcher(server: Server, id: u64) -> u64 {
 }
 
 fn Server.tell_all(mut server: Server, id: u64, message: str, current: bool) {
+    if id == 0u64 { return }
     for i in 0..server.callers.len() {
         if server.callers[i].session == id && (server.callers[i].current || !current) { server.callers[i].say(message) }
     }
@@ -225,7 +233,7 @@ fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent:
     server.sessions.push(Held {
         id, launch: launch.clone(), size, parent, prepared, side: .None, shell: move shell,
         term: dressed_terminal(size, launch.scrollback), code: .None, ended_at: .None, silent: false, told_parent: false, over: false,
-        heard: 0u64, looked: now, typed: 0u64, offer: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
+        heard: 0u64, looked: now, typed: 0u64, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
         doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note,
     })
     .Ok(())
@@ -385,7 +393,8 @@ fn Server.settle_ask(mut server: Server, s: u64, ask: u64, reply: Reply) {
         let command = server.sessions[s].asks[i].ask.request.command.clone()
         let askers = server.sessions[s].asks[i].askers.clone()
         forget(mut server.sessions[s].asks, i)
-        for asker in askers { server.answer_to(asker, "{\"answer\":${reply_as_text(reply)}}") }
+        if server.sessions[s].delivery is .Some(delivery) { server.answer_to(delivery.caller, refused(NOT_THERE)) }
+    for asker in askers { server.answer_to(asker, "{\"answer\":${reply_as_text(reply)}}") }
         let problem: Option<str> = if reply is .Refused(why) { .Some(why.clone()) } else { .None }
         server.tell_all(server.sessions[s].id, "{\"over\":${std.json.encode(Over { ask, problem })}}", false)
         server.sessions[s].answers.push(Answered { id: ask, command, outcome: reply.clone() })
@@ -569,6 +578,29 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
     } else if wanted.renew is .Some(program) {
         server.move_to(program, c, now)
         server.callers[c].answer("\"done\"")
+    } else if wanted.box is .Some(which) {
+        server.callers[c].answer(server.boxed(which.session))
+    } else if wanted.act is .Some(act) {
+        let answer = server.act(act, now)
+        server.callers[c].answer(answer)
+    } else if wanted.reply is .Some(reply) {
+        server.take_reply(c, reply, now)
+    } else if wanted.keys is .Some(keys) {
+        let s = server.at(keys.session)
+        if s != NOTHING {
+            server.sessions[s].unseen = false
+            server.type_into(s, std.bytes.of_str(as_keys(server.sessions[s].term, keys.text, keys.paste)).view_of())
+        }
+        server.callers[c].answer(if s == NOTHING { refused("It has ended.") } else { "\"done\"" })
+    } else if wanted.glance is .Some(glance) {
+        let answer = server.look_through(glance)
+        server.callers[c].answer(answer)
+    } else if wanted.shell is .Some(size) {
+        let answer = server.open_for_phone("", Size { cols: sensible(size.cols), rows: sensible(size.rows) }, .None, now)
+        server.callers[c].answer(answer)
+    } else if wanted.begin is .Some(begin) {
+        let answer = server.open_for_phone(begin.text, Size { cols: 80u16, rows: 24u16 }, .Some("claude\r"), now)
+        server.callers[c].answer(answer)
     } else {
         server.callers[c].answer(refused("this server can't do that"))
     }
@@ -737,6 +769,7 @@ fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sy
             continue
         }
         server.catch_up(s)
+        server.deliver(s, now)
         if server.sessions[s].silent { server.see_exit(s, now) }
         if server.sessions[s].ended_at is .Some(at) && server.sessions[s].code is .Some(code) {
             if server.sessions[s].silent || elapsed(at, now) >= LAST_WORDS_NS { server.finish(s, code, now) }
@@ -870,6 +903,7 @@ fn Server.patience(server: Server, now: u64) -> u64 {
     for held in server.sessions {
         let watched = server.watchers(held.id) > 0u64
         if watched || held.ended_at is .Some(_) || held.offer is .Some(_) || held.silent { least = std.num.min(least, LOOK_NS) }
+        if held.delivery is .Some(_) { least = std.num.min(least, KEEP_LOOKING_NS) }
         if held.shell.unsent.len() > 0u64 { least = std.num.min(least, 10_000_000u64) }
     }
     if server.sessions.len() == 0u64 && server.callers.len() == 0u64 {

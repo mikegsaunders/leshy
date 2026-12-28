@@ -1,0 +1,636 @@
+namespace leshy
+
+const SOONEST_LOOK: u64 = 40_000_000u64
+const LATEST_LOOK: u64 = 300_000_000u64
+const LOOK_CLOSELY: u64 = 300_000_000u64
+const LIST_AGAIN: u64 = 1_000_000_000u64
+const STILL_HERE: u64 = 10_000_000_000u64
+const STILL_HERE_AT_REST: u64 = 240_000_000_000u64
+const LOOK_NEARBY: u64 = 60_000_000_000u64
+const TO_START: u64 = 20_000_000_000u64
+const TO_BE_READY: u64 = 45_000_000_000u64
+const ANSWER_MS: i32 = 5000i32
+const LONGEST_ASKED: u64 = 1_048_576u64
+const MOST_BOXED: u64 = 8000u64
+const LONGEST_PROJECT: u64 = 64u64
+const TOO_OLD: str = "leshy there is too old for this. Close it and open it again."
+
+@derive(std.Json, std.Eq)
+struct Agent {
+    id: str,
+    name: str,
+    state: str,
+    command: Option<str>,
+    said: Option<str>,
+    ready: bool,
+    suggests: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+struct PlainShell {
+    id: str,
+    name: str,
+    doing: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+struct Nearby {
+    name: str,
+    address: str,
+}
+
+@derive(std.Json)
+struct Agents {
+    machine: str,
+    agents: Vec<Agent>,
+    nearby: Vec<Nearby>,
+    typing: bool,
+    begins: bool,
+    shells: Vec<PlainShell>,
+}
+
+@derive(std.Json)
+struct Inside {
+    ask: str,
+    from: str,
+    command: str,
+    why: str,
+    folder: str,
+    running: bool,
+    shows: str,
+    secret: bool,
+    asks: bool,
+}
+
+@derive(std.Json)
+struct Sent {
+    sent: u64,
+    problem: Option<str>,
+    began: Option<str>,
+}
+
+@derive(std.Json)
+struct Asked {
+    to: str = "",
+    ask: str = "",
+    text: str = "",
+    name: str = "",
+    prompt: str = "",
+    number: u64 = 0u64,
+    cols: u16 = 80u16,
+    rows: u16 = 24u16,
+    back: u64 = 0u64,
+    paste: bool = false,
+}
+
+@derive(std.Json)
+struct BoxNews {
+    box: Option<Boxed> = .None,
+}
+
+struct Awaited {
+    number: u64,
+    began: Option<str>,
+    since: u64,
+    link: Link,
+}
+
+struct Beginning {
+    number: u64,
+    session: u64,
+    text: str,
+    since: u64,
+    looked: u64,
+    started: bool,
+}
+
+struct Pocket {
+    own: str,
+    home: str,
+    machine: str,
+    arrived: std.bytes.Bytes,
+    closed: bool,
+    lost: bool,
+    open: str,
+    resting: bool,
+    watched: Option<Glance>,
+    fitted: str,
+    shown: Option<Vec<str>>,
+    shown_as: str,
+    pause: u64,
+    looked: u64,
+    listed: u64,
+    spoke: u64,
+    busy: bool,
+    sent: str,
+    sent_at_rest: str,
+    sent_talk: str,
+    sent_box: str,
+    awaited: Vec<Awaited>,
+    beginning: Vec<Beginning>,
+    nearby: Vec<Nearby>,
+    asking: Vec<std.sys.IoChild>,
+    status: std.bytes.Bytes,
+    asked_nearby: u64,
+    transcripts: Transcripts,
+}
+
+fn session_in(id: str) -> u64 { try { std.num.parse_u64(id)? } catch { _ => 0u64 } }
+
+fn Pocket.say(mut pocket: Pocket, line: str, now: u64) needs { std.os.Libc } {
+    if !pocket.lost && !print_all("${line}\n") { pocket.lost = true }
+    pocket.spoke = now
+}
+
+fn Pocket.ask(pocket: Pocket, message: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Process } {
+    let .Some(link) = dial(pocket.own) else { return .None }
+    link.say(message)
+    let answer = link.next_message(ANSWER_MS)
+    hang_up(move link)
+    answer
+}
+
+fn problem_in(body: std.bytes.Bytes) -> Option<str> {
+    if is_only(body, "\"done\"") { return .None }
+    let said = try { std.json.decode_bytes<Said>(body.view_of())? } catch { _ => Said {} }
+    if said.refused is .Some(why) && why != "this server can't do that" { return .Some(why.clone()) }
+    .Some(TOO_OLD)
+}
+
+fn Pocket.settle(mut pocket: Pocket, number: u64, problem: Option<str>, began: Option<str>, now: u64) needs { std.os.Libc } {
+    pocket.say(std.json.encode(Sent { sent: number, problem: problem.clone(), began: began.clone() }), now)
+    pocket.listed = 0u64
+}
+
+fn Pocket.tell(mut pocket: Pocket, number: u64, session: u64, message: str, now: u64) needs { std.os.Libc, std.sys.Process } {
+    let answer: Option<std.bytes.Bytes> = if session == 0u64 { .None } else { pocket.ask(message) }
+    let problem: Option<str> = if answer is .Some(body) { problem_in(body) } else { .Some(NOT_THERE) }
+    pocket.settle(number, problem, .None, now)
+}
+
+fn Pocket.send_reply(mut pocket: Pocket, number: u64, session: u64, text: str, began: Option<str>, now: u64) needs { std.os.Libc } {
+    match move dial(pocket.own) {
+        .Some(link) => {
+            link.say("{\"reply\":${std.json.encode(Wording { session, text: text.clone() })}}")
+            pocket.awaited.push(Awaited { number, began: began.clone(), since: now, link: move link })
+        }
+        .None => pocket.settle(number, .Some(NOT_THERE), began, now),
+    }
+}
+
+fn Pocket.start_shell(pocket: Pocket, message: str) -> Result<u64, str> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    match move reach_own(pocket.own) {
+        .Some(link) => hang_up(move link),
+        .None => return .Err("Couldn't start leshy there."),
+    }
+    let .Some(body) = pocket.ask(message) else { return .Err("Couldn't start a shell.") }
+    if news(body).opened is .Some(opened) { return .Ok(opened.session) }
+    .Err(problem_in(body) ?? TOO_OLD)
+}
+
+fn sound_project(name: str) -> bool {
+    if name == "" || name.len() > LONGEST_PROJECT { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !letter && (i == 0u64 || (c != '.' && c != '_' && c != '-')) { return false }
+    }
+    true
+}
+
+fn Pocket.begin(mut pocket: Pocket, asked: Asked, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let projects = "${pocket.home}/dev"
+    let folder = "${projects}/${asked.name}"
+    let problem = if as_reply(asked.prompt) is .None {
+        "That prompt can't be sent."
+    } else if !sound_project(asked.name) {
+        "Use letters, numbers, dots and dashes in the name."
+    } else {
+        try {
+            std.sys.Fs.make_dir_all(projects)?
+            std.sys.Fs.create_dir_mode(folder, 0o755u32)?
+            ""
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .Exists { "There is already a ${asked.name} on ${pocket.machine}." } else { "Couldn't make the folder." }
+        }
+    }
+    if problem != "" {
+        pocket.settle(asked.number, .Some(problem), .None, now)
+        return
+    }
+    match pocket.start_shell("{\"begin\":${std.json.encode(Wording { text: folder.clone() })}}") {
+        .Ok(session) => pocket.beginning.push(Beginning { number: asked.number, session, text: asked.prompt.clone(), since: now, looked: now, started: false }),
+        .Err(why) => {
+            try { std.sys.Fs.remove(folder)? } catch { _ => {} }
+            pocket.settle(asked.number, .Some(why.clone()), .None, now)
+        }
+    }
+}
+
+fn Pocket.go_on_beginning(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+    for i in 0..pocket.beginning.len() {
+        if elapsed(pocket.beginning[i].looked, now) < LOOK_NS { continue }
+        pocket.beginning[i].looked = now
+        let (number, session, since) = (pocket.beginning[i].number, pocket.beginning[i].session, pocket.beginning[i].since)
+        let (there, ready) = (false, false)
+        for about in sessions_at(pocket.own) {
+            if about.session != session { continue }
+            there = true
+            ready = about.standing.ready
+            if about.standing.agent is .Some(_) { pocket.beginning[i].started = true }
+        }
+        let began: Option<str> = .Some("${session}")
+        if ready {
+            let text = pocket.beginning[i].text.clone()
+            forget(mut pocket.beginning, i)
+            pocket.send_reply(number, session, text, began, now)
+            return
+        }
+        let started = pocket.beginning[i].started
+        let problem = if !there {
+            "The session ended before Claude started."
+        } else if !started && elapsed(since, now) > TO_START {
+            "Claude didn't start. Is it installed there?"
+        } else if elapsed(since, now) > TO_BE_READY {
+            "Claude started, but isn't ready for the prompt."
+        } else {
+            continue
+        }
+        if there && !started { let _ = pocket.ask("{\"end\":{\"session\":${session}}}") }
+        forget(mut pocket.beginning, i)
+        pocket.settle(number, .Some(problem), if started && there { began } else { .None }, now)
+        return
+    }
+}
+
+fn Pocket.hear_answers(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+    let i = 0u64
+    while i < pocket.awaited.len() {
+        let _ = pocket.awaited[i].link.hear()
+        let answer: Option<std.bytes.Bytes> = .None
+        for frame in move pocket.awaited[i].link.frames(1u64) {
+            let Frame { body, .. } = move frame
+            answer = .Some(move body)
+        }
+        let over = pocket.awaited[i].link.ended || elapsed(pocket.awaited[i].since, now) > TO_START
+        if answer is .None && !over {
+            i += 1u64
+            continue
+        }
+        let problem: Option<str> = if answer is .Some(body) { problem_in(body) } else { .Some(UNSURE) }
+        let Awaited { number, began, link, .. } = move (try { pocket.awaited.remove(i)? } catch { _ => return })
+        hang_up(move link)
+        pocket.settle(number, problem, began, now)
+    }
+}
+
+fn act_in(act: std.json.Cursor, session: u64, ask: u64) -> Acting fails { std.json.Bad } {
+    if act.kind()? is .Str { return Acting { session, ask, act: act.as_str()? } }
+    let typed = act.field("type")?
+    Acting { session, ask, act: "type", text: typed.str_or("text", "")?, secret: typed.bool_or("secret", false)? }
+}
+
+fn Pocket.take(mut pocket: Pocket, line: str, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if line == "\"close\"" {
+        pocket.open = ""
+        pocket.listed = 0u64
+        return
+    }
+    if line == "\"unwatch\"" {
+        pocket.watched = .None
+        return
+    }
+    try {
+        let whole = std.json.Cursor.new(std.bytes.of_str(line).view_of())
+        if whole.opt_field("open")? is .Some(open) {
+            pocket.open = open.as_str()?
+            pocket.listed = 0u64
+            return
+        }
+        if whole.opt_field("rest")? is .Some(rest) {
+            let resting = rest.as_bool()?
+            if pocket.resting && !resting { pocket.sent = "" }
+            pocket.resting = resting
+            pocket.listed = 0u64
+            return
+        }
+        for kind in ["reply", "act", "begin", "end", "shell", "watch", "keys"] {
+            let .Some(inside) = whole.opt_field(kind)? else { continue }
+            if kind == "act" {
+                let session = session_in(inside.str_or("to", "")?)
+                let acting = act_in(inside.field("act")?, session, session_in(inside.str_or("ask", "")?))?
+                pocket.tell(inside.u64_or("number", 0u64)?, session, "{\"act\":${std.json.encode(acting)}}", now)
+                return
+            }
+            let asked = inside.decode<Asked>()?
+            let session = session_in(asked.to)
+            match kind {
+                "reply" => pocket.send_reply(asked.number, session, asked.text, .None, now),
+                "begin" => pocket.begin(asked, now),
+                "end" => pocket.tell(asked.number, session, "{\"end\":{\"session\":${session}}}", now),
+                "shell" => match pocket.start_shell("{\"shell\":${std.json.encode(Size { cols: asked.cols, rows: asked.rows })}}") {
+                    .Ok(id) => pocket.settle(asked.number, .None, .Some("${id}"), now),
+                    .Err(why) => pocket.settle(asked.number, .Some(why.clone()), .None, now),
+                },
+                "watch" => {
+                    pocket.watched = .Some(Glance { session, cols: asked.cols, rows: asked.rows, back: asked.back })
+                    pocket.looked = 0u64
+                }
+                _ => {
+                    let _ = pocket.ask("{\"keys\":${std.json.encode(Wording { session, text: asked.text, paste: asked.paste })}}")
+                    pocket.looked = 0u64
+                    pocket.pause = SOONEST_LOOK
+                }
+            }
+            return
+        }
+    } catch { _ => {} }
+}
+
+fn Pocket.hear(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if read_raw(0i32, mut pocket.arrived) is .None { pocket.closed = true }
+    let from = 0u64
+    for at in 0..pocket.arrived.len() {
+        if pocket.arrived.byte(at) != '\n' { continue }
+        let line = std.bytes.Bytes.new()
+        line.push_bytes(pocket.arrived.view_range(from, at))
+        from = at + 1u64
+        pocket.take(line.into_str_lossy().trim(), now)
+    }
+    drop_front(mut pocket.arrived, from)
+    if pocket.arrived.len() > LONGEST_ASKED { pocket.closed = true }
+}
+
+fn lost_from_sight(id: str, why: str) -> str {
+    "{\"screen\":\"${id}\",\"whole\":true,\"cols\":0,\"tall\":0,\"lines\":{},\"cursor\":null,\"above\":0,\"wheel\":false,\"problem\":${std.json.encode(why)}}"
+}
+
+fn seen_since(id: str, before: Option<Vec<str>>, now: Vec<str>, about: str) -> str {
+    let changed: Vec<str> = []
+    for i in 0..now.len() {
+        if before is .Some(before) && i < before.len() && before[i] == now[i] { continue }
+        changed.push("\"${i}\":${now[i]}")
+    }
+    "{\"screen\":\"${id}\",\"whole\":${before is .None},\"tall\":${now.len()},\"lines\":{${std.text.join(changed, ",")}},${about},\"problem\":null}"
+}
+
+fn Pocket.look(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+    let .Some(glance) = pocket.watched.clone() else { return }
+    if elapsed(pocket.looked, now) < pocket.pause { return }
+    pocket.looked = now
+    let id = "${glance.session}"
+    let size = "${id} ${glance.cols} ${glance.rows}"
+    if !pocket.fitted.starts_with("${id} ") { pocket.shown = .None }
+    glance.fit = size != pocket.fitted
+    pocket.fitted = size
+    let lines: Vec<str> = []
+    let about = ""
+    let problem = "It has ended."
+    if pocket.ask("{\"glance\":${std.json.encode(glance)}}") is .Some(body) {
+        problem = try {
+            let screen = std.json.Cursor.new(body.view_of()).field("screen")?
+            let each = screen.field("lines")?
+            while each.next_elem()? is .Some(line) { lines.push(std.bytes.Bytes.from_vec(line.raw()?.to_vec()).into_str_lossy()) }
+            let parts: Vec<str> = []
+            for name in ["cols", "cursor", "above", "wheel"] {
+                parts.push("\"${name}\":${std.bytes.Bytes.from_vec(screen.field(name)?.raw()?.to_vec()).into_str_lossy()}")
+            }
+            about = std.text.join(parts, ",")
+            ""
+        } catch { _ => problem_in(body) ?? TOO_OLD }
+    }
+    let shown_as = if problem == "" { about.clone() } else { problem.clone() }
+    let same = pocket.shown_as == shown_as && pocket.shown is .Some(before) && before == lines
+    if same {
+        pocket.pause = std.num.min(pocket.pause * 3u64 / 2u64, LATEST_LOOK)
+        return
+    }
+    pocket.pause = SOONEST_LOOK
+    let line = if problem == "" { seen_since(id, pocket.shown, lines, about) } else { lost_from_sight(id, problem) }
+    pocket.shown_as = shown_as
+    pocket.shown = if problem == "" { .Some(lines) } else { .Some([]) }
+    pocket.say(line, now)
+}
+
+fn as_shell(about: About) -> Option<PlainShell> {
+    if about.closing || about.standing.agent is .Some(_) || about.standing.command is .Some(_) { return .None }
+    let first = about.doing.split(" ")[0u64].clone()
+    while first.starts_with("-") { first = first[1u64..first.len()].clone() }
+    let program = last_part(first)
+    .Some(PlainShell {
+        id: "${about.session}", name: about.standing.name.clone(), doing: if program == "" || one_of(SHELLS, program) { .None } else { .Some(program) },
+    })
+}
+
+fn Transcripts.as_agent(mut transcripts: Transcripts, about: About) -> Option<Agent> needs { std.sys.Fs, std.os.Libc } {
+    let standing = about.standing.clone()
+    if about.closing || (standing.agent is .None && standing.command is .None) { return .None }
+    let state = if standing.wants { "wants" } else if standing.working { "working" } else { "quiet" }
+    let said = ""
+    if standing.wants && standing.command is .None && standing.conversation is .Some(conversation) { said = transcripts.said(conversation) }
+    .Some(Agent {
+        id: "${about.session}", name: standing.name.clone(), state, command: standing.command.clone(),
+        said: if said == "" { .None } else { .Some(said) }, ready: standing.ready, suggests: standing.suggests.clone(),
+    })
+}
+
+fn worth_waking_for(agents: Vec<Agent>, typing: bool) -> str {
+    let wanting: Vec<Agent> = []
+    for agent in agents { if agent.state == "wants" { wanting.push(Agent { ready: false, suggests: .None, ..agent.clone() }) } }
+    "${typing}${std.json.encode(wanting)}"
+}
+
+fn last_letters(text: str, most: u64) -> str {
+    let extra = less(letters_in(text), most)
+    if extra == 0u64 { return text.clone() }
+    let rest = ""
+    let at = 0u64
+    for letter in text.chars() {
+        if at >= extra { rest.push(std.text.from_scalar(letter)) }
+        at += 1u64
+    }
+    rest
+}
+
+fn Pocket.inside(mut pocket: Pocket) -> str needs { std.os.Libc, std.sys.Process } {
+    pocket.busy = false
+    let .Some(body) = pocket.ask("{\"box\":{\"session\":${session_in(pocket.open)}}}") else { return "null" }
+    let answer = try { std.json.decode_bytes<BoxNews>(body.view_of())? } catch { _ => BoxNews {} }
+    let .Some(boxed) = answer.box else { return "null" }
+    let request = boxed.offer.request
+    let showing = boxed.showing.clone() ?? Showing {}
+    pocket.busy = boxed.offer.running is .Some(_)
+    std.json.encode(Inside {
+        ask: "${boxed.offer.id}", from: request.from.clone(), command: request.command.clone(), why: request.why.clone(),
+        folder: short_path(request.cwd, pocket.home), running: pocket.busy, shows: last_letters(showing.text, MOST_BOXED),
+        secret: showing.secret, asks: showing.asks,
+    })
+}
+
+fn Pocket.list(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs } {
+    pocket.listed = now
+    let sessions = sessions_at(pocket.own)
+    let (agents, shells): (Vec<Agent>, Vec<PlainShell>) = ([], [])
+    let (typing, conversation) = (false, "")
+    for about in sessions {
+        if about.typing { typing = true }
+        if "${about.session}" == pocket.open { if about.standing.conversation is .Some(id) { conversation = id.clone() } }
+        if pocket.transcripts.as_agent(about) is .Some(agent) { agents.push(agent.clone()) }
+        if as_shell(about) is .Some(shell) { shells.push(shell.clone()) }
+    }
+    let waking = worth_waking_for(agents, typing)
+    let everything = std.json.encode(Agents { machine: pocket.machine.clone(), agents, nearby: pocket.nearby.clone(), typing, begins: true, shells })
+    if if pocket.resting { waking != pocket.sent_at_rest } else { everything != pocket.sent } {
+        pocket.say(everything, now)
+        pocket.sent = everything
+        pocket.sent_at_rest = waking
+    }
+    if pocket.open == "" || pocket.resting {
+        pocket.sent_talk = ""
+        pocket.sent_box = ""
+        pocket.busy = false
+        return
+    }
+    let open = std.json.encode(pocket.open)
+    let turns: Vec<Turn> = if conversation == "" { [] } else { pocket.transcripts.talk(conversation) }
+    let talk = "{\"open\":${open},\"talk\":${std.json.encode(turns)}}"
+    if talk != pocket.sent_talk {
+        pocket.say(talk, now)
+        pocket.sent_talk = talk
+    }
+    let boxed = "{\"open\":${open},\"box\":${pocket.inside()}}"
+    if boxed != pocket.sent_box {
+        pocket.say(boxed, now)
+        pocket.sent_box = boxed
+    }
+}
+
+fn on_tailscale(status: std.bytes.Bytes) -> Vec<Nearby> {
+    let near: Vec<Nearby> = []
+    try {
+        let peers = std.json.Cursor.new(status.view_of()).field("Peer")?
+        while peers.next_field()? is .Some(peer) {
+            let system = peer.value.str_or("OS", "")?
+            if !peer.value.bool_or("Online", false)? || (system != "linux" && system != "macOS") { continue }
+            let address = peer.value.str_or("DNSName", "")?
+            if address.ends_with(".") { address = address[0u64..address.len() - 1u64].clone() }
+            let name = address.split(".")[0u64].clone()
+            if name == "" { continue }
+            let at = 0u64
+            while at < near.len() && std.text.cmp(near[at].name, name) == .Less { at += 1u64 }
+            near.insert(at, Nearby { name, address })?
+        }
+    } catch { _ => {} }
+    near
+}
+
+fn Pocket.look_nearby(mut pocket: Pocket, now: u64) needs { std.sys.Process } {
+    if pocket.asking.len() == 0u64 {
+        if pocket.asked_nearby != 0u64 && elapsed(pocket.asked_nearby, now) < LOOK_NEARBY { return }
+        pocket.asked_nearby = now
+        pocket.status = std.bytes.Bytes.new()
+        let command = std.sys.command("tailscale")
+        for word in ["status", "--json"] { command.args.push(word.clone()) }
+        try {
+            let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+            pocket.asking.push(move child)
+        } catch { _ => {} }
+        return
+    }
+    let quiet = false
+    let length = try { pocket.asking[0u64].read_stdout_within(mut pocket.status, 0u64)? } catch {
+        std.sys.IoError { kind, .. } => {
+            quiet = kind is .TimedOut
+            0u64
+        }
+    }
+    if length > 0u64 || (quiet && elapsed(pocket.asked_nearby, now) < TO_START) { return }
+    if !quiet { pocket.nearby = on_tailscale(pocket.status) }
+    let done = std.mem.replace(mut pocket.asking, Vec.new<std.sys.IoChild>())
+    for one in move done { one.abort() }
+}
+
+fn Pocket.patience(pocket: Pocket, now: u64) -> u64 {
+    let least = less(if pocket.busy { LOOK_CLOSELY } else { LIST_AGAIN }, elapsed(pocket.listed, now))
+    if pocket.watched is .Some(_) && !pocket.resting { least = std.num.min(least, less(pocket.pause, elapsed(pocket.looked, now))) }
+    if pocket.awaited.len() > 0u64 || pocket.beginning.len() > 0u64 || pocket.asking.len() > 0u64 { least = std.num.min(least, SOONEST_LOOK) }
+    least
+}
+
+fn has_more(raw: i32, patience: u64) -> bool needs { std.os.Libc } {
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    let waiting = std.os.poll_batch_fd(fd.borrow(), std.os.POLLIN)
+    try { std.os.Libc.poll(mut waiting, std.ffi.CNfds.from_u64(1u64), (patience / 1_000_000u64 + 1u64).to_i32())? > 0i32 } catch { _ => false }
+}
+
+fn talk_to_phone(own: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    renew(own)
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let folder = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}/.claude"
+    let pocket = Pocket {
+        own: own.clone(), home, machine: machine_name(), arrived: std.bytes.Bytes.new(), closed: false, lost: false, open: "", resting: false,
+        watched: .None, fitted: "", shown: .None, shown_as: "", pause: SOONEST_LOOK, looked: 0u64, listed: 0u64, spoke: std.sys.Clock.now(),
+        busy: false, sent: "", sent_at_rest: "", sent_talk: "", sent_box: "", awaited: [], beginning: [], nearby: [], asking: [],
+        status: std.bytes.Bytes.new(), asked_nearby: 0u64, transcripts: Transcripts { folder, known: [] },
+    }
+    loop {
+        let now = std.sys.Clock.now()
+        pocket.hear_answers(now)
+        pocket.go_on_beginning(now)
+        if (pocket.closed || pocket.lost) && pocket.beginning.len() == 0u64 && pocket.awaited.len() == 0u64 {
+            let Pocket { asking, awaited, .. } = move pocket
+            for one in move asking { one.abort() }
+            for one in move awaited {
+                let Awaited { link, .. } = move one
+                hang_up(move link)
+            }
+            return 0u8
+        }
+        pocket.look_nearby(now)
+        if !pocket.resting && !pocket.closed { pocket.look(now) }
+        if elapsed(pocket.listed, now) >= (if pocket.busy { LOOK_CLOSELY } else { LIST_AGAIN }) { pocket.list(now) }
+        if elapsed(pocket.spoke, now) >= (if pocket.resting { STILL_HERE_AT_REST } else { STILL_HERE }) { pocket.say("", now) }
+        let patience = pocket.patience(std.sys.Clock.now())
+        if pocket.closed {
+            std.sys.Clock.sleep(std.time.millis(50i64))
+        } else if has_more(0i32, patience) {
+            pocket.hear(std.sys.Clock.now())
+        }
+    }
+}
+
+test "a name stays inside the projects folder" {
+    for name in ["blog", "blog-2", "a.b_c"] { assert sound_project(name) }
+    for name in ["", ".", "..", "../x", "a/b", "-rf", ".git", "a b", "a\nb", "é"] { assert !sound_project(name) }
+}
+
+test "machines that are on can be added from the phone" {
+    let status = "{\"Self\":{\"DNSName\":\"x1.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},\"Peer\":{
+        \"a\":{\"DNSName\":\"zero.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},\"b\":{\"DNSName\":\"mini.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},
+        \"c\":{\"DNSName\":\"pi.t.ts.net.\",\"OS\":\"linux\",\"Online\":false},\"d\":{\"DNSName\":\"phone.t.ts.net.\",\"OS\":\"android\",\"Online\":true}}}"
+    let near = on_tailscale(std.bytes.Bytes.from_vec(std.bytes.of_str(status)))
+    assert near == [Nearby { name: "mini", address: "mini.t.ts.net" }, Nearby { name: "zero", address: "zero.t.ts.net" }]
+    assert on_tailscale(std.bytes.Bytes.from_vec(std.bytes.of_str("not running"))).len() == 0u64
+}
+
+test "a resting phone is only woken for what wants someone" {
+    let agent = Agent { id: "7", name: "blog", state: "quiet", command: .None, said: .None, ready: true, suggests: .None }
+    let quiet = worth_waking_for([agent.clone()], false)
+    assert quiet == worth_waking_for([Agent { state: "working", ..agent.clone() }], false)
+    assert quiet != worth_waking_for([Agent { state: "wants", ..agent.clone() }], false)
+    assert quiet != worth_waking_for([agent.clone()], true)
+}
+
+test "a screen is sent whole and then only where it changed" {
+    let about = "\"cols\":4"
+    assert seen_since("7", .None, ["[1]", "[2]"], about) == "{\"screen\":\"7\",\"whole\":true,\"tall\":2,\"lines\":{\"0\":[1],\"1\":[2]},\"cols\":4,\"problem\":null}"
+    assert seen_since("7", .Some(["[1]", "[2]"]), ["[1]", "[3]", "[4]"], about).contains("\"whole\":false,\"tall\":3,\"lines\":{\"1\":[3],\"2\":[4]}")
+}
+
+test "shells say what they are running" {
+    let about = About { session: 7u64, doing: "-zsh", standing: Standing { name: "blog" } }
+    assert as_shell(about) is .Some(shell) && shell.doing is .None && shell.name == "blog"
+    assert as_shell(About { doing: "/usr/bin/vim notes", ..about.clone() }) is .Some(shell) && shell.doing == .Some("vim")
+    assert as_shell(About { standing: Standing { agent: .Some("claude") }, ..about.clone() }) is .None
+}

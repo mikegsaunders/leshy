@@ -21,6 +21,10 @@ keep details there, not here.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
+- `leshy phone` (`phone.blood`) is for a phone app over ssh, in lines of JSON the felicitty app also reads: add
+  fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
+  Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so
+  a key that may run it is as good as a login.
 - In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
   `carry_out` in `main.blood` does them, through `Wires`, which owns every connection.
 - A panic in the server ends every shell, so nothing a program prints or a client sends may cause one.

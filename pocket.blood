@@ -1,0 +1,144 @@
+namespace leshy
+
+const NOT_THERE: str = "That agent has gone."
+
+@derive(std.Json)
+struct Acting {
+    session: u64 = 0u64,
+    ask: u64 = 0u64,
+    act: str = "",
+    text: str = "",
+    secret: bool = false,
+}
+
+@derive(std.Json)
+struct Wording {
+    session: u64 = 0u64,
+    text: str = "",
+    paste: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+struct Showing {
+    text: str = "",
+    secret: bool = false,
+    asks: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+struct Boxed {
+    offer: Ask,
+    showing: Option<Showing> = .None,
+}
+
+fn Held.showing(held: Held) -> Showing needs { Kernel } {
+    let text = last_part_of(everything_said(held.term))
+    let asks = held.code is .None && !held.silent && held.term.cursor().col > 0u64
+    Showing { secret: asks && is_secret(typing_in(held.shell.terminal), text), asks, text }
+}
+
+fn Server.boxed(server: Server, session: u64) -> str needs { Kernel } {
+    let s = server.at(session)
+    if s == NOTHING || server.sessions[s].asks.len() == 0u64 { return "{\"box\":null}" }
+    let offer = server.sessions[s].asks[0u64].ask.clone()
+    let child = server.at(offer.running ?? 0u64)
+    let showing: Option<Showing> = if child == NOTHING { .None } else { .Some(server.sessions[child].showing()) }
+    "{\"box\":${std.json.encode(Boxed { offer, showing })}}"
+}
+
+fn Server.act(mut server: Server, wanted: Acting, now: u64) -> str needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+    let s = server.at(wanted.session)
+    let found: Option<Ask> = .None
+    if s != NOTHING {
+        for each in server.sessions[s].asks { if each.ask.id == wanted.ask { found = .Some(each.ask.clone()) } }
+    }
+    let .Some(ask) = found else { return refused("That command is over.") }
+    let Ask { running, .. } = ask.clone()
+    if wanted.act == "run" || wanted.act == "dismiss" {
+        if running is .Some(_) { return refused("It is already running.") }
+        if wanted.act == "run" {
+            server.run_prepared(s, AskWhich { ask: wanted.ask }, now)
+        } else {
+            server.settle_ask(s, wanted.ask, .Dismissed)
+        }
+        return "\"done\""
+    }
+    let .Some(child) = running else { return refused("It isn't running yet.") }
+    let at = server.at(child)
+    if at == NOTHING { return refused("That command is over.") }
+    if wanted.act == "stop" {
+        server.type_into(at, std.bytes.of_str("\x03").view_of())
+        return "\"done\""
+    }
+    if wanted.act != "type" { return refused("this server can't do that") }
+    let showing = server.sessions[at].showing()
+    if !showing.asks || showing.secret != wanted.secret { return refused("It has moved on. Nothing was typed.") }
+    let .Some(line) = as_answer(wanted.text) else { return refused("That can't be typed.") }
+    server.type_into(at, std.bytes.of_str(line).view_of())
+    "\"done\""
+}
+
+fn Server.take_reply(mut server: Server, c: u64, wanted: Wording, now: u64) needs { std.os.Libc } {
+    let s = server.at(wanted.session)
+    let problem = if s == NOTHING {
+        NOT_THERE
+    } else if server.sessions[s].delivery is .Some(_) {
+        "It is still being sent the last one."
+    } else {
+        match read_prompt(server.sessions[s].term) {
+            .Empty(_) => "",
+            .Typed => "Something is already typed there.",
+            .Elsewhere => "It isn't ready for a reply. It may be showing a question of its own.",
+        }
+    }
+    let reply = as_reply(wanted.text)
+    if problem == "" && reply is .None { problem = "That can't be sent." }
+    if problem != "" {
+        server.callers[c].answer(refused(problem))
+        return
+    }
+    server.sessions[s].write(std.bytes.of_str(reply ?? "").view_of())
+    server.sessions[s].delivery = .Some(Delivery { caller: server.callers[c].id, since: now, entered: false })
+}
+
+fn Server.deliver(mut server: Server, s: u64, now: u64) needs { std.os.Libc } {
+    let .Some(delivery) = server.sessions[s].delivery else { return }
+    let (caller, since) = (delivery.caller, delivery.since)
+    match delivery.step(read_prompt(server.sessions[s].term), now) {
+        .Wait => {}
+        .Enter => {
+            server.sessions[s].delivery = .Some(Delivery { caller, since, entered: true })
+            server.sessions[s].unseen = false
+            server.type_into(s, std.bytes.of_str("\r").view_of())
+        }
+        .Sent => {
+            server.sessions[s].delivery = .None
+            server.answer_to(caller, "\"done\"")
+        }
+        .Unsure => {
+            server.sessions[s].delivery = .None
+            server.answer_to(caller, refused(UNSURE))
+        }
+    }
+}
+
+fn Server.open_for_phone(mut server: Server, folder: str, size: Size, offer: Option<str>, now: u64) -> str needs {
+    Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
+} {
+    let id = server.number()
+    let launch = Launch { shell: [], scrollback: 50_000u64, cwd: folder.clone() }
+    if folder != "" && !is_folder(folder) { return refused("${folder} is not a directory") }
+    if server.start(id, launch, size, 0u64, 0u64, now) is .Err(why) { return refused(why) }
+    server.sessions[server.at(id)].offer = offer.clone()
+    "{\"opened\":{\"session\":${id}}}"
+}
+
+fn Server.look_through(mut server: Server, glance: Glance) -> str needs { Kernel } {
+    let s = server.at(glance.session)
+    if s == NOTHING { return refused("It has ended.") }
+    if glance.fit && server.watchers(glance.session) == 0u64 {
+        let size = server.sessions[s].size
+        server.resize(s, Size { cols: sensible(glance.cols), rows: sensible(glance.rows), ..size })
+    }
+    "{\"screen\":${seen_through(mut server.sessions[s].term, glance)}}"
+}

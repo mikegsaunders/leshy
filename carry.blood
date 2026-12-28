@@ -80,7 +80,7 @@ fn Server.packed(mut server: Server, now: u64) -> Estate {
 fn Server.can_move(server: Server, program: Program) -> bool {
     if "${program.version}" != VERSION || program.build == server.build { return false }
     for held in server.sessions {
-        if server.watchers(held.id) > 0u64 || held.asks.len() > 0u64 || held.prepared != 0u64 { return false }
+        if server.watchers(held.id) > 0u64 || held.asks.len() > 0u64 || held.delivery is .Some(_) || held.prepared != 0u64 { return false }
         if held.ended_at is .Some(_) && held.parent == 0u64 { return false }
     }
     true
@@ -157,7 +157,7 @@ fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) ne
         server.sessions.push(Held {
             id: one.id, launch: one.launch.clone(), size: one.size, parent: one.parent, prepared: 0u64, side: one.side.clone(), shell: move shell, term: move term,
             code: one.code, ended_at, silent: one.code is .Some(_), told_parent: one.code is .Some(_), over: false,
-            heard: now, looked: now, typed: 0u64, offer: one.offer.clone(), asks: [], answers: move answers, running: one.running.clone(), front: one.front,
+            heard: now, looked: now, typed: 0u64, offer: one.offer.clone(), delivery: .None, asks: [], answers: move answers, running: one.running.clone(), front: one.front,
             closing, doing: Doing { working: one.working, ended: false, rang: false }, unseen: one.unseen, wants: one.wants, note: one.note.clone(),
         })
     }

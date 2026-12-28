@@ -1,0 +1,141 @@
+namespace leshy
+
+const LEAST_SEEN: u16 = 4u16
+const MOST_SEEN: u16 = 500u16
+
+@derive(std.Json)
+struct Glance {
+    session: u64 = 0u64,
+    cols: u16 = 80u16,
+    rows: u16 = 24u16,
+    back: u64 = 0u64,
+    fit: bool = false,
+}
+
+fn sensible(size: u16) -> u16 { std.num.clamp(size, LEAST_SEEN, MOST_SEEN) }
+
+fn as_number(colour: vt.Rgb) -> str { "${(colour.r.to_u32() << 16u32) | (colour.g.to_u32() << 8u32) | colour.b.to_u32()}" }
+
+fn colour_of(term: vt.Terminal, colour: vt.Color) -> str {
+    match colour {
+        .Default => "null",
+        .Indexed(index) => as_number(term.palette_color(.Palette(index))),
+        .Rgb { r, g, b } => as_number(vt.Rgb { r, g, b }),
+    }
+}
+
+fn is_even(text: str) -> bool {
+    for letter in text.chars() {
+        let letter: u32 = letter
+        if letter > 126u32 && (letter < 0x2500u32 || letter > 0x259fu32) { return false }
+    }
+    true
+}
+
+struct Stretch {
+    at: u64,
+    text: str,
+    fg: str,
+    bg: str,
+    marks: u32,
+    joins: bool,
+}
+
+fn Stretch.fades(stretch: Stretch) -> bool { stretch.bg == "null" && (stretch.marks & 2u32) == 0u32 }
+
+fn line_as_json(term: vt.Terminal, row: u64, cols: u64) -> str {
+    let line: Vec<Stretch> = []
+    for col in 0..cols {
+        let cell = term.cell(row, col)
+        if cell.width() is .WideTail || cell.width() is .WideHead {
+            if line.len() > 0u64 { line[line.len() - 1u64].joins = false }
+            continue
+        }
+        let style = vt.resolve_cell_style(cell, term.style_at(row, col))
+        let (fg, bg) = (colour_of(term, style.fg()), colour_of(term, style.bg()))
+        if style.has_attr(vt.ATTR_REVERSE) {
+            let front = if bg == "null" { as_number(term.palette_color(.Background)) } else { bg }
+            bg = if fg == "null" { as_number(term.palette_color(.Foreground)) } else { fg }
+            fg = front
+        }
+        let marks = 0u32
+        for (attr, mark) in [(vt.ATTR_BOLD, 1u32), (vt.ATTR_DIM, 4u32), (vt.ATTR_STRIKE, 8u32), (vt.ATTR_ITALIC, 16u32)] {
+            if style.has_attr(attr) { marks = marks | mark }
+        }
+        if !(style.underline() is .None) { marks = marks | 2u32 }
+        let text = if style.has_attr(vt.ATTR_HIDDEN) { " " } else { letter_at(term, row, col) }
+        let plain = cell.width() is .Narrow && is_even(text)
+        let last = line.len()
+        if last > 0u64 && plain && line[last - 1u64].joins && line[last - 1u64].fg == fg && line[last - 1u64].bg == bg && line[last - 1u64].marks == marks {
+            line[last - 1u64].text.push(text)
+        } else {
+            line.push(Stretch { at: col, text, fg, bg, marks, joins: plain })
+        }
+    }
+    while line.len() > 0u64 {
+        let last = line.len() - 1u64
+        if !line[last].fades() { break }
+        let kept = line[last].text.trim_end().clone()
+        if kept != "" {
+            line[last].text = kept
+            break
+        }
+        forget(mut line, last)
+    }
+    let runs: Vec<str> = []
+    for each in line { runs.push("[${each.at},${std.json.encode(each.text)},${each.fg},${each.bg},${each.marks}]") }
+    "[${std.text.join(runs, ",")}]"
+}
+
+fn seen_through(mut term: vt.Terminal, glance: Glance) -> str {
+    let (size, history, cursor) = (term.size(), term.scrollback_len(), term.cursor())
+    term.scroll(.Bottom)
+    let filled = cursor.row
+    for row in cursor.row + 1u64..size.rows { if line_as_json(term, row, size.cols) != "[]" { filled = row } }
+    let end = history + filled + 1u64
+    let tall = sensible(glance.rows).to_u64()
+    let above = less(end, tall)
+    let first = less(above, glance.back)
+    let last = std.num.min(first + tall, history + size.rows)
+    let lines: Vec<str> = []
+    let at = first
+    while at < last {
+        let up = less(history, at)
+        term.scroll(.Bottom)
+        term.scroll(.Delta(up.to_i64()))
+        let top = history - up
+        let until = std.num.min(last, top + size.rows)
+        while at < until {
+            lines.push(line_as_json(term, at - top, size.cols))
+            at += 1u64
+        }
+    }
+    term.scroll(.Bottom)
+    let row = history + cursor.row
+    let shown = if cursor.visible && row >= first && row < last { "[${cursor.col},${row - first}]" } else { "null" }
+    let wheel = !(term.modes.mouse_tracking is .None) && term.modes.mouse_encoding is .Sgr
+    "{\"cols\":${size.cols},\"lines\":[${std.text.join(lines, ",")}],\"cursor\":${shown},\"above\":${above},\"wheel\":${wheel}}"
+}
+
+fn small_terminal(cols: u16, rows: u16, shown: str) -> vt.Terminal {
+    let term = dressed_terminal(Size { cols, rows }, 1000u64)
+    term.feed_str(shown)
+    term
+}
+
+test "a line is split where its look changes" {
+    let term = small_terminal(20u16, 5u16, "ab \x1b[1;38;2;1;2;3mred\x1b[0m 漢x")
+    assert line_as_json(term, 0u64, 20u64) == "[[0,\"ab \",null,null,0],[3,\"red\",66051,null,1],[6,\" \",null,null,0],[7,\"漢\",null,null,0],[9,\"x\",null,null,0]]"
+    assert line_as_json(small_terminal(6u16, 5u16, "\x1b[48;2;0;0;9mhi\x1b[K"), 0u64, 6u64) == "[[0,\"hi    \",null,9,0]]"
+}
+
+test "a short view follows what is written and goes back" {
+    let term = small_terminal(10u16, 6u16, "0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11")
+    let words = seen_through(mut term, Glance { rows: 4u16 })
+    assert words.contains("\"lines\":[[[0,\"8\"") && words.contains("[0,\"11\"") && words.contains("\"cursor\":[2,3],\"above\":8")
+    let back = seen_through(mut term, Glance { rows: 4u16, back: 3u64 })
+    assert back.contains("\"lines\":[[[0,\"5\"") && back.contains("\"cursor\":null") && !back.contains("[0,\"9\"")
+    assert seen_through(mut term, Glance { rows: 4u16, back: 99u64 }).contains("\"lines\":[[[0,\"0\"")
+    assert seen_through(mut term, Glance { rows: 0u16, back: std.u64.MAX }).contains("\"lines\":[[[0,\"0\"")
+    assert term.viewport_offset() == 0u64
+}

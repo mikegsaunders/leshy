@@ -669,6 +669,7 @@ pub fn main() -> u8 {
             if command == "server" { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }) }
             if command == "pipe" { return pass_through(own) }
             if command == "ssh" { return go_by_ssh(words) }
+            if command == "phone" { return talk_to_phone(own) }
         }
         if command == "new" { return run(true) }
         if command == "read" { provide { std.sys.Tty.Live } { return read_file(words) } }

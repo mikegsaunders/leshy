@@ -1,0 +1,206 @@
+namespace leshy
+
+const RECENT_TALK: u64 = 4_194_304u64
+const LONGEST_LAST: u64 = 400u64
+const MOST_TURNS: u64 = 60u64
+const MOST_TALK: u64 = 150_000u64
+
+@derive(std.Json, std.Eq)
+struct Turn {
+    mine: bool,
+    text: str,
+}
+
+struct Transcript {
+    conversation: str,
+    path: str,
+    stamp: str,
+    said: str,
+    turns: Option<Vec<Turn>>,
+}
+
+struct Transcripts {
+    folder: str,
+    known: Vec<Transcript>,
+}
+
+fn end_of(path: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        defer { std.os.close_quiet(move file) }
+        let length = std.sys.Fs.size(file)?
+        let _ = std.sys.Fs.read_at(file, less(length, RECENT_TALK), RECENT_TALK, mut bytes)?
+    } catch { _ => {} }
+    bytes.into_str_lossy()
+}
+
+fn transcript_of(folder: str, conversation: str) -> str needs { std.sys.Fs } {
+    if !plain_id(conversation) { return "" }
+    try {
+        for project in std.sys.Fs.list("${folder}/projects")? {
+            let path = "${folder}/projects/${project.name}/${conversation}.jsonl"
+            if std.sys.Fs.exists(path)? { return path }
+        }
+    } catch { _ => {} }
+    ""
+}
+
+fn Transcripts.find(mut transcripts: Transcripts, conversation: str) -> u64 needs { std.sys.Fs, std.os.Libc } {
+    let at = NOTHING
+    for i in 0..transcripts.known.len() { if transcripts.known[i].conversation == conversation { at = i } }
+    if at == NOTHING {
+        let path = transcript_of(transcripts.folder, conversation)
+        if path == "" { return NOTHING }
+        transcripts.known.push(Transcript { conversation: conversation.clone(), path, stamp: "", said: "", turns: .None })
+        at = transcripts.known.len() - 1u64
+    }
+    let stamp = build_of(transcripts.known[at].path)
+    if stamp != transcripts.known[at].stamp {
+        transcripts.known[at].stamp = stamp
+        transcripts.known[at].turns = .None
+        let said = last_said(end_of(transcripts.known[at].path))
+        if said != "" { transcripts.known[at].said = said }
+    }
+    at
+}
+
+fn Transcripts.said(mut transcripts: Transcripts, conversation: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let at = transcripts.find(conversation)
+    if at == NOTHING { "" } else { transcripts.known[at].said.clone() }
+}
+
+fn Transcripts.talk(mut transcripts: Transcripts, conversation: str) -> Vec<Turn> needs { std.sys.Fs, std.os.Libc } {
+    let at = transcripts.find(conversation)
+    if at == NOTHING { return [] }
+    if transcripts.known[at].turns is .Some(turns) { return turns.clone() }
+    let turns = turns_in(end_of(transcripts.known[at].path))
+    transcripts.known[at].turns = .Some(turns.clone())
+    turns
+}
+
+fn words_in(content: std.json.Cursor, between: str) -> str fails { std.json.Bad } {
+    if content.kind()? is .Str { return content.as_str()? }
+    if !(content.kind()? is .Array) { return "" }
+    let words = ""
+    let parts = content
+    while parts.next_elem()? is .Some(part) {
+        if !(part.kind()? is .Object) { continue }
+        let .Some(text) = part.opt_field("text")? else { continue }
+        if !(text.kind()? is .Str) { continue }
+        if between == "" { words = "" } else if words != "" { words.push(between) }
+        words.push(text.as_str()?)
+    }
+    words
+}
+
+fn turn_in(line: str, between: str) -> Option<Turn> {
+    if !line.contains("\"assistant\"") && !line.contains("\"user\"") && !line.contains("\"queued_command\"") { return .None }
+    try {
+        let entry = std.json.Cursor.new(std.bytes.of_str(line).view_of())
+        for aside in ["isSidechain", "isMeta", "isCompactSummary"] { if entry.bool_or(aside, false)? { return .None } }
+        let kind = entry.str_or("type", "")?
+        let mine = kind != "assistant"
+        let content = if kind == "assistant" || kind == "user" {
+            entry.field("message")?.field("content")?
+        } else if kind == "attachment" && entry.field("attachment")?.str_or("type", "")? == "queued_command" {
+            entry.field("attachment")?.field("prompt")?
+        } else {
+            return .None
+        }
+        let text = words_in(content, between)?
+        if mine { text = without_paste_marks(text) }
+        text = text.trim().clone()
+        if text == "" || (mine && text.starts_with("<")) { .None } else { .Some(Turn { mine, text }) }
+    } catch { _ => .None }
+}
+
+fn without_paste_marks(text: str) -> str {
+    let kept: Vec<str> = []
+    for line in text.split("\n") {
+        let bare = line.trim()
+        let mark = (bare.starts_with("<pasted_content") || bare.starts_with("</pasted_content")) && bare.ends_with(">")
+        if !mark { kept.push(line.clone()) }
+    }
+    std.text.join(kept, "\n")
+}
+
+fn turns_in(transcript: str) -> Vec<Turn> {
+    let lines = transcript.split("\n")
+    let found: Vec<Turn> = []
+    let left = MOST_TALK
+    for i in 0..lines.len() {
+        if found.len() >= MOST_TURNS { break }
+        let .Some(turn) = turn_in(lines[lines.len() - 1u64 - i], "\n\n") else { continue }
+        if turn.text.len() > left { break }
+        left -= turn.text.len()
+        found.push(turn.clone())
+    }
+    let turns: Vec<Turn> = []
+    for i in 0..found.len() { turns.push(found[found.len() - 1u64 - i].clone()) }
+    turns
+}
+
+fn last_said(transcript: str) -> str {
+    let lines = transcript.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[lines.len() - 1u64 - i]
+        if !line.contains("\"assistant\"") { continue }
+        if turn_in(line, "") is .Some(turn) && !turn.mine {
+            let closing = closing_line(turn.text)
+            if closing != "" { return closing }
+        }
+    }
+    ""
+}
+
+fn closing_line(text: str) -> str {
+    let last = ""
+    for line in text.lines() {
+        let plain = ""
+        let begun = false
+        let telling = false
+        for letter in line.trim().chars() {
+            let mark = std.text.from_scalar(letter)
+            if !begun && "#>-* ".contains(mark) { continue }
+            begun = true
+            if is_control(letter) || mark == "*" || mark == "`" { continue }
+            if letter > 127u32 || is_word_letter(mark.lower().byte(0u64)) { telling = true }
+            plain.push(mark)
+        }
+        if telling { last = plain }
+    }
+    shorten(last, LONGEST_LAST)
+}
+
+fn entry_of(kind: str, aside: bool, content: str) -> str {
+    "{\"type\":\"${kind}\",\"isSidechain\":${aside},\"message\":{\"content\":${content}}}"
+}
+
+test "the last words are the closing line of the last reply" {
+    let lines: Vec<str> = [
+        entry_of("assistant", false, "[{\"type\":\"text\",\"text\":\"Earlier\"}]"),
+        entry_of("assistant", false, "[{\"type\":\"text\",\"text\":\"It works.\\n\\n**Shall I delete `old.rs`?**\\n\"}]"),
+        entry_of("assistant", true, "[{\"type\":\"text\",\"text\":\"A helper\"}]"),
+        entry_of("assistant", false, "[{\"type\":\"tool_use\",\"name\":\"Bash\"}]"),
+        entry_of("user", false, "\"assistant\""),
+    ]
+    assert last_said(std.text.join(lines, "\n")) == "Shall I delete old.rs?"
+    assert last_said("half a li\n{\"type\":\"assistant\"") == ""
+    assert closing_line("Done:\n---\n") == "Done:"
+}
+
+test "a conversation is what was said and nothing else" {
+    let lines: Vec<str> = [
+        entry_of("user", false, "\"<pasted_content id=\\\"a\\\">\\nmove it over\\n</pasted_content id=\\\"a\\\">\""),
+        entry_of("user", false, "\"<task-notification>done</task-notification>\""),
+        entry_of("user", false, "[{\"type\":\"tool_result\",\"content\":\"\\\"user\\\"\"}]"),
+        entry_of("assistant", false, "[{\"type\":\"tool_use\",\"name\":\"Bash\"}]"),
+        entry_of("assistant", true, "[{\"type\":\"text\",\"text\":\"A helper\"}]"),
+        "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"and this\"}}",
+        entry_of("assistant", false, "[{\"type\":\"text\",\"text\":\"**Done.**\"}]"),
+    ]
+    assert turns_in(std.text.join(lines, "\n")) == [
+        Turn { mine: true, text: "move it over" }, Turn { mine: true, text: "and this" }, Turn { mine: false, text: "**Done.**" },
+    ]
+}
