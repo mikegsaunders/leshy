@@ -189,20 +189,20 @@ test "a tab is named after what runs in it" {
     assert called(["bash", "./build.sh"], "/home/me", "") == "build.sh"
     assert called(["node", "/opt/claude"], "/home/me/dev/leshy", "Claude Code") == "leshy"
     assert called(["claude"], "/home/me/dev/leshy", "tabs and boxes") == "tabs and boxes"
-    assert called(["ssh", "x1"], "/home/me", "mike@x1: ~/dev/blog") == "blog"
-    assert called(["ssh", "x1"], "/home/me", "0") == "tmux"
+    assert called(["ssh", "s1"], "/home/me", "anna@s1: ~/dev/blog") == "blog"
+    assert called(["ssh", "s1"], "/home/me", "0") == "tmux"
     assert called(["a-very-long-program-name-indeed"], "/", "") == "a-very-long-program-name-in…"
 }
 
 test "ssh is followed to the machine it names" {
-    assert ssh_alias(["ssh", "x1"]) == .Some("x1")
-    assert ssh_alias(["/usr/bin/ssh", "-p", "22", "-tt", "mike@x1", "ls"]) == .Some("x1")
-    assert ssh_alias(["ssh", "-p22", "ssh://mike@x1:2222/"]) == .Some("x1")
+    assert ssh_alias(["ssh", "s1"]) == .Some("s1")
+    assert ssh_alias(["/usr/bin/ssh", "-p", "22", "-tt", "anna@s1", "ls"]) == .Some("s1")
+    assert ssh_alias(["ssh", "-p22", "ssh://anna@s1:2222/"]) == .Some("s1")
     assert ssh_alias(["ssh"]) is .None
-    assert ssh_alias(["sshd", "x1"]) is .None
+    assert ssh_alias(["sshd", "s1"]) is .None
 }
 
 test "a command is written as it could be typed" {
-    assert command_line(["ssh", "-p", "22", "x1"]) == "ssh -p 22 x1"
+    assert command_line(["ssh", "-p", "22", "s1"]) == "ssh -p 22 s1"
     assert command_line(["echo", "it's here", ""]) == "echo 'it'\\''s here' ''"
 }

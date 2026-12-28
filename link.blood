@@ -418,7 +418,7 @@ test "a new session is asked for the way the server reads it" {
 
 test "whatever a machine says before leshy answers is passed over" {
     let arrived = std.bytes.Bytes.new()
-    arrived.push_str("Welcome to x1\n\x01leshy 6")
+    arrived.push_str("Welcome to s1\n\x01leshy 6")
     assert after_greeting(arrived) is .None
     arrived.push_str("\nrest")
     assert after_greeting(arrived) is .Some((end, version)) && version == "6" && arrived.len() - end == 4u64

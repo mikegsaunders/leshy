@@ -338,7 +338,7 @@ private fun Machines(home: Home, done: () -> Unit) {
         ) { Words("• ${near.name}", color = Dim) }
     }
     Spacer(Modifier.height(20.dp))
-    Field("machine, such as mike@x1", typed, false, ImeAction.Next, Modifier.focusRequester(first), {}) { typed = it }
+    Field("machine, such as anna@s1", typed, false, ImeAction.Next, Modifier.focusRequester(first), {}) { typed = it }
     Spacer(Modifier.height(20.dp))
     Field("what to call it, if not ${readMachine(typed)?.name ?: "its own name"}", called, false, ImeAction.Next, Modifier, {}) { called = it }
     Spacer(Modifier.height(20.dp))

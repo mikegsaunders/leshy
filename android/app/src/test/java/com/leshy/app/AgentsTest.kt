@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AgentsTest {
-    private val line = """{"machine":"x1","agents":[
+    private val line = """{"machine":"s1","agents":[
         {"id":"1","name":"blog","state":"quiet"},
         {"id":"2","name":"scans","state":"wants","command":"sudo dnf upgrade"},
         {"id":"3","name":"import","state":"working"},
@@ -66,18 +66,18 @@ class AgentsTest {
 
     @Test
     fun whatWantsYouComesFirstAndAwayComesLast() {
-        val rows = readAgents(line).map { Row(it, "x1", away = it.name == "odd", Place("x1", it.id)) }
+        val rows = readAgents(line).map { Row(it, "s1", away = it.name == "odd", Place("s1", it.id)) }
         assertEquals(listOf("scans", "import", "blog", "odd"), inOrder(rows).map { it.agent.name })
     }
 
     @Test
     fun machinesAreTypedAsForSsh() {
-        assertEquals(Machine("mike", "x1.tail.ts.net"), readMachine(" mike@x1.tail.ts.net "))
-        assertEquals("x1", readMachine("mike@x1.tail.ts.net")?.name)
-        assertEquals("100.64.0.7", readMachine("mike@100.64.0.7")?.name)
-        listOf("x1", "@x1", "mike@", "mike@x1; rm", "-o@x1", "mike@x1:0").forEach { assertNull(it, readMachine(it)) }
-        val machines = listOf(Machine("mike", "x1", "ssh-ed25519 AAAA", called = "laptop"), Machine("mike", "mini", port = 2222))
-        assertEquals(machines[1], readMachine("mike@mini:2222"))
+        assertEquals(Machine("anna", "s1.tail.ts.net"), readMachine(" anna@s1.tail.ts.net "))
+        assertEquals("s1", readMachine("anna@s1.tail.ts.net")?.name)
+        assertEquals("100.64.0.7", readMachine("anna@100.64.0.7")?.name)
+        listOf("s1", "@s1", "anna@", "anna@s1; rm", "-o@s1", "anna@s1:0").forEach { assertNull(it, readMachine(it)) }
+        val machines = listOf(Machine("anna", "s1", "ssh-ed25519 AAAA", called = "laptop"), Machine("anna", "mini", port = 2222))
+        assertEquals(machines[1], readMachine("anna@mini:2222"))
         assertEquals(machines, readMachines(writeMachines(machines)))
     }
 }

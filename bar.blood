@@ -371,31 +371,31 @@ fn drawn(bar: Bar, cols: u64, rows: u64) -> (Vec<str>, Vec<Hit>) {
 }
 
 test "one machine shows its name, then its tabs when there are several" {
-    let alone = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet)] }
+    let alone = Group { name: "desk", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet)] }
     let (lines, _) = drawn(a_bar([alone.clone()], .Bottom), 40u64, 1u64)
-    assert lines[0u64] == "fw16"
+    assert lines[0u64] == "desk"
     alone.labels.push(a_label("blog", 1u64, false, .Wanted))
     let (lines, hits) = drawn(a_bar([move alone], .Bottom), 40u64, 1u64)
-    assert lines[0u64] == "fw16   leshy  blog"
+    assert lines[0u64] == "desk   leshy  blog"
     assert hits.len() == 3u64 && hits[2u64].tab == 1u64 && hits[2u64].area.x == 14u64
 }
 
 test "several machines go under the current one's tabs" {
-    let here = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, false, .Quiet)] }
-    let there = Group { name: "x1", remote: true, away: false, labels: [a_label("blog", 1u64, true, .Quiet), a_label("api", 2u64, false, .Quiet)] }
+    let here = Group { name: "desk", remote: false, away: false, labels: [a_label("leshy", 0u64, false, .Quiet)] }
+    let there = Group { name: "s1", remote: true, away: false, labels: [a_label("blog", 1u64, true, .Quiet), a_label("api", 2u64, false, .Quiet)] }
     let bar = a_bar([move here, move there], .Bottom)
     let (lines, _) = drawn(bar, 40u64, 2u64)
     assert lines[0u64] == "blog  api"
-    assert lines[1u64] == "fw16  \u{f048b}  x1"
+    assert lines[1u64] == "desk  \u{f048b}  s1"
     assert bar.pane(80u64, 30u64) == Area { x: 0u64, y: 0u64, cols: 80u64, rows: 28u64 }
 }
 
 test "a note stays on the right and the tabs keep clear of it" {
-    let group = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("a-long-name-for-a-tab", 1u64, false, .Quiet)] }
+    let group = Group { name: "desk", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("a-long-name-for-a-tab", 1u64, false, .Quiet)] }
     let bar = a_bar([move group], .Bottom)
     bar.note = "copied"
     let (lines, _) = drawn(bar, 30u64, 1u64)
-    assert lines[0u64] == "fw16   leshy  a-long-na  copied"[0u64..14u64].clone() || lines[0u64].ends_with("  copied")
+    assert lines[0u64] == "desk   leshy  a-long-na  copied"[0u64..14u64].clone() || lines[0u64].ends_with("  copied")
     assert width_of(lines[0u64]) == 30u64
 }
 
@@ -406,7 +406,7 @@ test "the current tab is always in view" {
 }
 
 test "tabs down the side leave the terminal the rest" {
-    let group = Group { name: "fw16", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("blog", 1u64, false, .Quiet)] }
+    let group = Group { name: "desk", remote: false, away: false, labels: [a_label("leshy", 0u64, true, .Quiet), a_label("blog", 1u64, false, .Quiet)] }
     let bar = a_bar([move group], .Left)
     assert bar.pane(100u64, 30u64) == Area { x: 24u64, y: 0u64, cols: 76u64, rows: 29u64 }
     let (lines, _) = drawn(bar, 100u64, 5u64)
@@ -415,9 +415,9 @@ test "tabs down the side leave the terminal the rest" {
 }
 
 test "a machine's name settles from dots" {
-    assert settled_name("fw16", 0u64) == ".   "
-    assert settled_name("fw16", 2u64 * STEP_NS) == "+:. "
-    assert settled_name("fw16", settle_time("fw16")) == "fw16"
+    assert settled_name("desk", 0u64) == ".   "
+    assert settled_name("desk", 2u64 * STEP_NS) == "+:. "
+    assert settled_name("desk", settle_time("desk")) == "desk"
 }
 
 test "tabs with the same name are told apart" {

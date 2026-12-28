@@ -5,8 +5,8 @@ shot asked
 xdotool key Return
 sleep 0.8
 shot running
-run mike
-soon "a prepared command runs in its box" says named mike
+run anna
+soon "a prepared command runs in its box" says named anna
 soon "and says how it went" says code 0
 sleep 0.8
 run "leshy prepare 'touch wrong' --why 'to test'; echo \$? > code"

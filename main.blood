@@ -732,7 +732,7 @@ fn on_windows(words: Vec<str>) -> u8 needs {
     let machine = words.clone()
     if words.len() == 0u64 {
         let known = known_machines(home_folder())
-        if known.len() == 0u64 { return complain("${NO_SHELLS_YET}, so name another machine: leshy ssh x1") }
+        if known.len() == 0u64 { return complain("${NO_SHELLS_YET}, so name another machine: leshy ssh s1") }
         machine = ["ssh", known[0u64].clone()]
     }
     if ssh_alias(machine) is .None { return complain("which machine?") }

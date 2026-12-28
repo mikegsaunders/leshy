@@ -226,7 +226,7 @@ test "links end where a reader would end them" {
 }
 
 test "a link an agent wrapped comes back whole" {
-    assert address_in(["  https://github.com/mike/a-long-name-h", "  ere/pull/12", "  and more"], 5u64, 1u64) == "https://github.com/mike/a-long-name-here/pull/12"
+    assert address_in(["  https://github.com/anna/a-long-name-h", "  ere/pull/12", "  and more"], 5u64, 1u64) == "https://github.com/anna/a-long-name-here/pull/12"
 }
 
 test "addresses that only work on the other machine are found" {

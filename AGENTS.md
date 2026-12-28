@@ -1,11 +1,20 @@
 # leshy
 
-felicitty tried again in Blood, to learn the language. felicitty (`~/dev/felicitty`) is the daily
-terminal and the reference for how things look and behave: read its `AGENTS.md` for the design rules,
-which apply here too, including no code comments. The two never talk to each other: leshy needs nothing
-of felicitty's to build, run or be tested, and has its own settings, sockets and commands. What is done
-and what is next is on the helical board, project `leshy` (LSH): read a task before starting it, and
-keep details there, not here.
+A terminal written in Blood: a window, and a server that keeps the shells. How to use it is in `docs/using.md`.
+
+Rules for changing it:
+
+- No code comments. Names and tests say what the code is for.
+- Red means something wants the person, so nothing else that stays on screen is red.
+- Programs may write the clipboard but never read it, since any machine reached by ssh could ask.
+- Another machine is never trusted. It can't choose a command, an ssh option, a file name or an address used
+  on the computer with the window without the person agreeing to exactly that.
+- Never write screens, history or the environment to disk, as they can hold secrets. Never write to `init.lua`.
+- A prepared command never opens over typing, and Enter does nothing until its box has drawn and the whole command
+  is visible. What is shown must be what runs. The pane beside never takes the keyboard by itself.
+- Default keys must be free on Windows too. Tests never start a real agent.
+
+How it is built:
 
 - `./build.sh --dev` builds quickly, `./build.sh` makes the optimised one. `blood test` runs the unit
   tests. `tests/window.sh` types into real windows on unseen screens, one file in `tests/cases` each,
@@ -35,11 +44,11 @@ keep details there, not here.
   sent as the terminal would send them. Ladybird takes one connection at a time, so the page's own helper
   (`leshy follow`, for the pointer's shape and where the page has got to) steps aside while an agent looks.
   Ladybird's own bottom line is hidden: `foot.blood` writes three lines in its place. The scripts run in the page are in `scripts.blood`.
-- `leshy phone` (`phone.blood`) is for a phone app over ssh, in lines of JSON the felicitty app also reads: add
+- `leshy phone` (`phone.blood`) is for a phone app over ssh, in lines of JSON: phones are updated separately, so add
   fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
   Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so
   a key that may run it is as good as a login.
-- `android/` is leshy's own phone app, begun as a copy of felicitty's, with its own key. `./phone.sh` tests it,
+- `android/` is the phone app, with its own key. `./phone.sh` tests it,
   builds it and puts it on a connected phone.
 - In the window, `App` (`app.blood`, `hear.blood`) only decides, and queues what should happen as `Todo`s.
   `carry_out` in `main.blood` does them, through `Wires`, which owns every connection.
@@ -53,7 +62,5 @@ keep details there, not here.
   lives in `/usr/local`.
 - `ui.terminal` depends on Blood's `http`, which needs network access granted in `package.blood`.
   `main` never provides a network, so leshy cannot use one. Keep it that way: use ssh.
-- Mike works on this as a design engineer. Explain what changes on screen, not the code.
-- Wherever felicitty is orange, leshy is red, so the two can be told apart. It means the same thing.
 - Only the server answers a program's questions, so the window drops replies made while showing its output.
 - Every letter is pinned to its cell. Blood spaces out whole runs otherwise, and long lines drift.

@@ -606,7 +606,7 @@ test "a name stays inside the projects folder" {
 }
 
 test "machines that are on can be added from the phone" {
-    let status = "{\"Self\":{\"DNSName\":\"x1.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},\"Peer\":{
+    let status = "{\"Self\":{\"DNSName\":\"s1.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},\"Peer\":{
         \"a\":{\"DNSName\":\"zero.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},\"b\":{\"DNSName\":\"mini.t.ts.net.\",\"OS\":\"linux\",\"Online\":true},
         \"c\":{\"DNSName\":\"pi.t.ts.net.\",\"OS\":\"linux\",\"Online\":false},\"d\":{\"DNSName\":\"phone.t.ts.net.\",\"OS\":\"android\",\"Online\":true}}}"
     let near = on_tailscale(std.bytes.Bytes.from_vec(std.bytes.of_str(status)))

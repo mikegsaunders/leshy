@@ -1,11 +1,11 @@
 namespace leshy
 
-const WINDOWS_USAGE: str = "leshy            open the first machine in .ssh/config\nleshy ssh x1     open another machine, which needs leshy too"
+const WINDOWS_USAGE: str = "leshy            open the first machine in .ssh/config\nleshy ssh s1     open another machine, which needs leshy too"
 const NOT_YET: u8 = 75u8
 const DISMISSED: u8 = 130u8
 const USAGE: str = "leshy             open a window on the tabs you left, or a new one
 leshy new         open a window on a new session
-leshy ssh x1      open a tab on another machine
+leshy ssh s1      open a tab on another machine
 leshy open URL    open a link in the browser of whoever is at the window
 leshy read        print a Markdown file, laid out to fit
 leshy show        show a picture

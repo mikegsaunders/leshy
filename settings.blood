@@ -295,9 +295,9 @@ fn known_machines(home: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 test "init.lua changes what it names and leaves the rest" {
-    let read = read_settings("return { font_size = machine == \"fw16\" and 18 or 14, tabs = \"left\", hosts = { x1 = \"laptop\" }, keys = { [\"ctrl+0\"] = false, [\"ctrl+shift+p\"] = \"pick\", [\"ctrl+g\"] = { type = \"git status\" } } }", "fw16")
+    let read = read_settings("return { font_size = machine == \"desk\" and 18 or 14, tabs = \"left\", hosts = { s1 = \"laptop\" }, keys = { [\"ctrl+0\"] = false, [\"ctrl+shift+p\"] = \"pick\", [\"ctrl+g\"] = { type = \"git status\" } } }", "desk")
     assert read is .Ok(settings)
-        && settings.font_size == 18.0 && settings.tabs == .Left && settings.host("x1") == "laptop" && settings.host("pi") == "pi"
+        && settings.font_size == 18.0 && settings.tabs == .Left && settings.host("s1") == "laptop" && settings.host("pi") == "pi"
         && bound(settings.keys, Chord { ctrl: true, key: "0" }) is .None
         && bound(settings.keys, Chord { ctrl: true, shift: true, key: "p" }) == .Some(Action.Pick)
         && bound(settings.keys, Chord { ctrl: true, key: "g" }) == .Some(Action.Type(0u64)) && settings.texts[0u64] == "git status"
@@ -328,5 +328,5 @@ test "what was chosen lasts until init.lua says something else" {
 }
 
 test "another tab on the same machine leaves out what can only happen once" {
-    assert ssh_again(["ssh", "-t", "-L", "3000:localhost:3000", "-p", "22", "x1", "htop"]) == ["ssh", "-p", "22", "x1"]
+    assert ssh_again(["ssh", "-t", "-L", "3000:localhost:3000", "-p", "22", "s1", "htop"]) == ["ssh", "-p", "22", "s1"]
 }

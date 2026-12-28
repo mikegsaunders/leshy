@@ -4,14 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NewsTest {
-    private val place = Place("x1", "1")
+    private val place = Place("s1", "1")
     private val done = row(Standing.Wants, said = "Done.")
 
     private fun row(standing: Standing, command: String? = null, said: String? = null, away: Boolean = false) =
-        Row(Agent("1", "blog", standing, command, said), "x1", away, place)
+        Row(Agent("1", "blog", standing, command, said), "s1", away, place)
 
     private fun after(before: Map<Place, Told>, row: Row, looking: Boolean = false, typing: Boolean = false) =
-        news(before, listOf(row), if (row.away) emptySet() else setOf("x1"), looking, typing)
+        news(before, listOf(row), if (row.away) emptySet() else setOf("s1"), looking, typing)
 
     @Test
     fun anAgentIsAnnouncedOnce() {

@@ -12,5 +12,8 @@ if [ "$(readlink "$bin/lsy")" = leshy ] || ! command -v lsy > /dev/null; then
 else
   echo "left lsy alone, as it is another command here"
 fi
-install -Dm 644 skills/leshy/SKILL.md "$HOME/.claude/skills/leshy/SKILL.md"
+if [ -d "$HOME/.claude" ]; then
+  install -Dm 644 skills/leshy/SKILL.md "$HOME/.claude/skills/leshy/SKILL.md"
+  echo "told Claude Code how to use it, in ~/.claude/skills/leshy"
+fi
 echo "installed $bin/leshy from $(git describe --always --dirty)"

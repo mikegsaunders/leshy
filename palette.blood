@@ -287,9 +287,9 @@ fn Palette.draw(palette: Palette, since: Option<u64>) -> Sheet {
 
 fn a_palette(recent: Vec<str>) -> Palette {
     let entries: Vec<Entry> = [
-        Entry { alert: true, ..entry("• blog", "x1", .Go(7u64)) },
-        machine_entry("x1", "x1"),
-        machine_entry("fw16", "framework"),
+        Entry { alert: true, ..entry("• blog", "s1", .Go(7u64)) },
+        machine_entry("s1", "s1"),
+        machine_entry("desk", "framework"),
     ]
     for each in move standard_entries(default_keys(), .Bottom, true) { entries.push(move each) }
     open_palette(move entries, recent, 0u64)
@@ -303,10 +303,10 @@ fn first_for(typed: str) -> str {
 
 test "typing finds the obvious thing first" {
     assert first_for("blog") == "• blog"
-    assert first_for("fw16") == "framework"
+    assert first_for("desk") == "framework"
     assert first_for("next") == "next tab"
     assert first_for("animation") == "turn animation off"
-    assert first_for("ssh mike@pi") == "ssh mike@pi"
+    assert first_for("ssh anna@pi") == "ssh anna@pi"
     assert first_for("zzzz") == ""
 }
 
@@ -340,6 +340,6 @@ test "the palette shows where it is and takes clicks" {
     let sheet = palette.draw(.None)
     assert sheet.line(3u64).contains("• blog")
     assert sheet.look_at(5u64, 3u64).bg == ALERT
-    assert palette.click(palette.area.x + 4u64, palette.area.y + 4u64) is .Chose(entry) && entry.name == "x1"
+    assert palette.click(palette.area.x + 4u64, palette.area.y + 4u64) is .Chose(entry) && entry.name == "s1"
     assert palette.click(0u64, 0u64) is .Closed
 }

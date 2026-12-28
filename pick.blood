@@ -5,7 +5,7 @@ const BULLETS: str = "│┃┆▎▌•●⏺◦⎿└├─*-+"
 const QUOTES: str = "\"'`()<>[]{},|│┃"
 const WRAP_SLACK: u64 = 4u64
 const LONGEST_COMMAND: u64 = 8u64
-const COMMANDS: str = " ansible apt apt-get awk aws bash blood brew bun bunx cargo fe felicitty leshy cd chmod chown claude clang cmake code cp curl deno dig dnf docker docker-compose export ffmpeg flatpak fnm gcc gh git grep gsettings hc helical helm journalctl jq kubectl ln ls mkdir mv nano nmcli node npm npx nvim pip pip3 pipx pkill pnpm podman psql pwsh python python3 rg rm rmdir rpm rsync ruff rustc rustup scp sed sh ssh ssh-keygen sudo systemctl tailscale tar tmux uv uvx vim wezterm wget winget wrangler yarn zig zsh "
+const COMMANDS: str = " ansible apt apt-get awk aws bash blood brew bun bunx cargo leshy lsy cd chmod chown claude clang cmake code cp curl deno dig dnf docker docker-compose export ffmpeg flatpak fnm gcc gh git grep gsettings hc helical helm journalctl jq kubectl ln ls mkdir mv nano nmcli node npm npx nvim pip pip3 pipx pkill pnpm podman psql pwsh python python3 rg rm rmdir rpm rsync ruff rustc rustup scp sed sh ssh ssh-keygen sudo systemctl tailscale tar tmux uv uvx vim wezterm wget winget wrangler yarn zig zsh "
 const ALSO_ENGLISH: str = " cat echo find go head install just kill less make open sort source tail test time touch watch which "
 
 struct Letter {

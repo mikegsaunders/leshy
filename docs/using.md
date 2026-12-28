@@ -44,7 +44,7 @@ return {
   tabs = "bottom",
   scrollback = 50000,
   shell = { "zsh", "-l" },
-  hosts = { x1 = "laptop" },
+  hosts = { s1 = "laptop" },
   keys = {
     ["ctrl+shift+p"] = "pick",
     ["ctrl+0"] = false,
