@@ -296,22 +296,29 @@ private fun Machines(home: Home, done: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var met by remember { mutableStateOf<Machine?>(null) }
     val scope = rememberCoroutineScope()
-    val machine = readMachine(typed)?.copy(called = called.trim().ifEmpty { null })
+    val asked = readMachine(typed)?.copy(called = called.trim().ifEmpty { null })
+    val machine = met?.takeIf { asked != null && it.id == asked.id }?.let { asked?.copy(hostKey = it.hostKey) } ?: asked
     val add = {
         if (machine != null && password.isNotEmpty() && !busy) {
             busy = true
             problem = null
             scope.launch {
                 try {
-                    home.introduce(machine, password)
-                    done()
+                    if (machine.hostKey == null) {
+                        met = home.meet(machine)
+                    } else {
+                        home.introduce(machine, password)
+                        password = ""
+                        done()
+                    }
                 } catch (e: Refused) {
+                    password = ""
                     problem = e.message
                 } catch (e: IOException) {
                     problem = "Can't reach ${machine.name}. Is Tailscale on?"
                 }
-                password = ""
                 busy = false
             }
         }
@@ -345,7 +352,12 @@ private fun Machines(home: Home, done: () -> Unit) {
     Field("its password, needed just this once", password, true, ImeAction.Done, Modifier.focusRequester(last), add) { password = it }
     Spacer(Modifier.height(28.dp))
     problem?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
-    Action(if (busy) "adding…" else "add", machine != null && password.isNotEmpty() && !busy, act = add)
+    machine?.hostKey?.let {
+        Words("${machine.name} says its key is", Modifier, Dim, small = true)
+        Words(fingerprint(it), Modifier.padding(vertical = 8.dp))
+        Words("Add it only if that machine shows the same for: ssh-keygen -lf /etc/ssh/ssh_host_${keyKind(it)}_key.pub", Modifier.padding(bottom = 20.dp), Dim, small = true)
+    }
+    Action(if (busy) "one moment…" else if (machine?.hostKey == null) "check it" else "it matches, add it", machine != null && password.isNotEmpty() && !busy, act = add)
 }
 
 @Composable

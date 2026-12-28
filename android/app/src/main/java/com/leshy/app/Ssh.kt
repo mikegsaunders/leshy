@@ -9,6 +9,7 @@ import com.trilead.ssh2.Session
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.security.MessageDigest
 
 private const val PATIENCE = 8_000
 private const val GLANCE = 5_000L
@@ -55,6 +56,24 @@ private fun reach(machine: Machine): Pair<Connection, String> {
 private fun Session.finish(): Int? {
     waitForCondition(ChannelCondition.EXIT_STATUS, PATIENCE.toLong())
     return exitStatus
+}
+
+fun meet(machine: Machine): Machine {
+    val (connection, hostKey) = reach(machine)
+    connection.close()
+    return machine.copy(hostKey = hostKey)
+}
+
+fun keyKind(hostKey: String) = when {
+    hostKey.startsWith("ssh-ed25519") -> "ed25519"
+    hostKey.startsWith("ecdsa") -> "ecdsa"
+    else -> "rsa"
+}
+
+fun fingerprint(hostKey: String): String {
+    val key = Base64.decode(hostKey.substringAfter(' '), Base64.NO_WRAP)
+    val digest = MessageDigest.getInstance("SHA-256").digest(key)
+    return "SHA256:" + Base64.encodeToString(digest, Base64.NO_WRAP or Base64.NO_PADDING)
 }
 
 fun introduce(machine: Machine, password: String, key: Key): Machine {

@@ -60,8 +60,8 @@ class AgentsTest {
     @Test
     fun nearbyMachinesAreOptional() {
         assertEquals(emptyList<Nearby>(), readNearby(line))
-        val near = """{"agents":[],"nearby":[{"name":"mini","address":"mini.t.ts.net"}]}"""
-        assertEquals(listOf(Nearby("mini", "mini.t.ts.net")), readNearby(near))
+        val near = """{"agents":[],"nearby":[{"name":"pine","address":"pine.t.ts.net"}]}"""
+        assertEquals(listOf(Nearby("pine", "pine.t.ts.net")), readNearby(near))
     }
 
     @Test
@@ -76,8 +76,8 @@ class AgentsTest {
         assertEquals("s1", readMachine("anna@s1.tail.ts.net")?.name)
         assertEquals("100.64.0.7", readMachine("anna@100.64.0.7")?.name)
         listOf("s1", "@s1", "anna@", "anna@s1; rm", "-o@s1", "anna@s1:0").forEach { assertNull(it, readMachine(it)) }
-        val machines = listOf(Machine("anna", "s1", "ssh-ed25519 AAAA", called = "laptop"), Machine("anna", "mini", port = 2222))
-        assertEquals(machines[1], readMachine("anna@mini:2222"))
+        val machines = listOf(Machine("anna", "s1", "ssh-ed25519 AAAA", called = "laptop"), Machine("anna", "pine", port = 2222))
+        assertEquals(machines[1], readMachine("anna@pine:2222"))
         assertEquals(machines, readMachines(writeMachines(machines)))
     }
 }

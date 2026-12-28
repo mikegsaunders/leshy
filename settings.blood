@@ -204,9 +204,9 @@ fn ssh_again(argv: Vec<str>) -> Vec<str> {
         let takes = false
         let once = false
         for at in 1u64..arg.len() {
-            let flag = arg[at..at + 1u64]
-            if "DLRWNfnTsOt".contains(flag) { once = true }
-            if SSH_VALUE_OPTIONS.contains(flag) {
+            let flag = arg.byte(at)
+            if holds_byte("DLRWNfnTsOt", flag) { once = true }
+            if holds_byte(SSH_VALUE_OPTIONS, flag) {
                 takes = at + 1u64 == arg.len()
                 break
             }

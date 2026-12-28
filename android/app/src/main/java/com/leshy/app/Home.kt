@@ -358,6 +358,8 @@ class Home(private val app: Application) {
         open?.takeIf { it.machine == machine.id }?.let { ask(it.machine, askToOpen(it.agent)) }
     }
 
+    suspend fun meet(machine: Machine) = withContext(Dispatchers.IO) { com.leshy.app.meet(machine) }
+
     suspend fun introduce(machine: Machine, password: String) {
         val known = withContext(Dispatchers.IO) { introduce(machine, password, Key.mine) }
         machines = machines.filter { it.id != machine.id } + known

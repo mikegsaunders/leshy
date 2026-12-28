@@ -49,7 +49,7 @@ fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, th
         return
     }
     let command = over_shared(machine, wires.folder)
-    for word in ["-O", "forward", "-L", "${here}:localhost:${there}"] { command.args.push(word.clone()) }
+    for word in ["-O", "forward", "-L", "127.0.0.1:${here}:localhost:${there}"] { command.args.push(word.clone()) }
     for i in 1u64..machine.len() { command.args.push(machine[i].clone()) }
     wires.begin(mut app, command, .Forward { url: url.clone(), machine: machine.clone(), there, here, page, tried }, now)
 }
@@ -129,10 +129,17 @@ fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: 
         }
         .Forward { url, machine, there, here, page, tried } => {
             if worked {
+                let place = ssh_alias(machine) ?? ""
+                for i in 0..wires.shared.len() {
+                    if wires.shared[i].place == place && wires.shared[i].there == there {
+                        forget(mut wires.shared, i)
+                        break
+                    }
+                }
                 wires.shared.push(Shared { place: ssh_alias(machine) ?? "", there, here })
                 app.brought(url, here, page, now)
             } else if !tried {
-                wires.forward(mut app, machine, url, there, 20_000u64 + (there * 7u64 + now % 9_973u64) % 40_000u64, page, true, now)
+                wires.forward(mut app, machine, url, there, spare_port(there, now), page, true, now)
             } else {
                 app.tell("${ssh_alias(machine) ?? "it"} would not share port ${there}", now)
             }
@@ -146,14 +153,34 @@ struct Shared {
     here: u64,
 }
 
-fn Wires.open_through(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, page: u64, now: u64) needs { std.sys.Process } {
+fn spare_port(there: u64, now: u64) -> u64 { 20_000u64 + (there * 7u64 + now % 9_973u64) % 40_000u64 }
+
+fn in_use(table: str, port: u64) -> bool {
+    for line in table.lines() {
+        let words: Vec<str> = []
+        for word in line.split(" ") { if word != "" { words.push(word.clone()) } }
+        if words.len() < 4u64 || words[3u64] != "0A" { continue }
+        let parts = words[1u64].split(":")
+        if (try { std.num.parse_u64_radix(parts[parts.len() - 1u64], 16u8)? } catch { _ => 0u64 }) == port { return true }
+    }
+    false
+}
+
+test "a port something here listens on is not taken for another machine" {
+    let table = "  sl  local_address rem_address   st\n   0: 0100007F:0BB8 00000000:0000 0A 0\n   1: 0100007F:0BB9 00000000:0000 01 0"
+    assert in_use(table, 3000u64) && !in_use(table, 3001u64) && !in_use("", 3000u64)
+}
+
+fn Wires.open_through(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, page: u64, now: u64) needs { std.sys.Process, std.sys.Fs } {
     for shared in wires.shared {
         if shared.place == (ssh_alias(machine) ?? "") && shared.there == there {
-            app.brought(url, shared.here, page, now)
+            wires.forward(mut app, machine, url, there, shared.here, page, false, now)
             return
         }
     }
-    wires.forward(mut app, machine, url, there, if there >= 1024u64 { there } else { there + 8000u64 }, page, false, now)
+    let here = if there >= 1024u64 { there } else { there + 8000u64 }
+    let taken = in_use(file_text("/proc/net/tcp"), here) || in_use(file_text("/proc/net/tcp6"), here)
+    wires.forward(mut app, machine, url, there, if taken { spare_port(there, now) } else { here }, page, taken, now)
 }
 
 fn App.brought(mut app: App, url: str, here: u64, page: u64, now: u64) {

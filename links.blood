@@ -163,10 +163,21 @@ fn address_at(snap: vt.Snapshot, x: u64, y: u64) -> Option<Address> {
             letters.push(Spot { y, x: col })
             shown.push(rows[y][col].text)
         }
-        let hidden = !link.uri.contains(shown.trim().replace("https://", "")) || shown.trim().len() < 8u64
+        let hidden = !says_where(shown.trim(), link.uri)
         return .Some(Address { url: link.uri.clone(), letters, hidden })
     }
     written
+}
+
+fn says_where(shown: str, url: str) -> bool {
+    let (shown, real) = (shown[after_scheme(shown)..shown.len()].clone(), url[after_scheme(url)..url.len()].clone())
+    shown.len() >= 8u64 && real.starts_with(shown) && lowercase(site_of("http://${shown}")) == lowercase(site_of(url))
+}
+
+test "a link is only trusted to say where it goes when it does" {
+    assert says_where("https://example.org/a", "https://example.org/a/b") && says_where("example.org", "https://example.org/")
+    assert !says_where("https://example.org/", "https://bad.test/?example.org/") && !says_where("https://example.org", "https://example.org.bad.test/")
+    assert !says_where("https://example.org", "https://example.org@bad.test/") && !says_where("here", "https://here.test")
 }
 
 fn after_scheme(url: str) -> u64 ensures { at => at <= url.len() } {

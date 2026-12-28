@@ -57,6 +57,11 @@ fn host_part(wanted: str) -> Option<str> {
     if host == "" { .None } else { .Some(host) }
 }
 
+fn holds_byte(set: str, wanted: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == wanted { return true } }
+    false
+}
+
 fn ssh_alias(argv: Vec<str>) -> Option<str> {
     if argv.len() == 0u64 || last_part(argv[0u64]) != "ssh" { return .None }
     let i = 1u64
@@ -66,7 +71,7 @@ fn ssh_alias(argv: Vec<str>) -> Option<str> {
         if !arg.starts_with("-") || arg == "-" { return host_part(arg) }
         let takes = 0u64
         for at in 1u64..arg.len() {
-            if SSH_VALUE_OPTIONS.contains(arg[at..at + 1u64]) {
+            if holds_byte(SSH_VALUE_OPTIONS, arg.byte(at)) {
                 takes = if at + 1u64 == arg.len() { 1u64 } else { 0u64 }
                 break
             }
@@ -200,6 +205,8 @@ test "ssh is followed to the machine it names" {
     assert ssh_alias(["ssh", "-p22", "ssh://anna@s1:2222/"]) == .Some("s1")
     assert ssh_alias(["ssh"]) is .None
     assert ssh_alias(["sshd", "s1"]) is .None
+    assert ssh_alias(["ssh", "-é漢", "s1"]) == .Some("s1") && ssh_alias(["ssh", "-é"]) is .None
+    assert ssh_again(["ssh", "-é漢", "s1"]).len() == 3u64
 }
 
 test "a command is written as it could be typed" {

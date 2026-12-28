@@ -34,7 +34,8 @@ android {
     }
 
     packaging {
-        resources.excludes += setOf("META-INF/versions/**", "META-INF/*.md", "META-INF/LICENSE*")
+        resources.excludes += setOf("META-INF/versions/**", "META-INF/*.md")
+        resources.merges += "META-INF/LICENSE*"
     }
 }
 

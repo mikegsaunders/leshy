@@ -46,7 +46,11 @@ Keys, commands and settings are in [docs/using.md](docs/using.md).
 ## Phone app
 
 `android/` is an Android app that lists your agents and answers them over ssh. `./phone.sh` tests it,
-builds it and puts it on a connected phone. It needs Java 21 and the Android SDK.
+builds it and puts it on a connected phone. It needs Java 21 and the Android SDK. It signs with your
+own debug key, so don't hand that build out.
+
+To add a machine, type its login and its password, once. The app shows the machine's key before the
+password is sent: check that it matches. New projects are started in `~/dev`.
 
 The app's key can only start `leshy phone`, but that can open shells, so treat it like a login: if you
 lose the phone, remove its line from `~/.ssh/authorized_keys` on each machine.
@@ -56,10 +60,22 @@ lose the phone, remove its line from `~/.ssh/authorized_keys` on each machine.
 leshy opens no network connections and listens on none. It reaches other machines by running your
 `ssh`, and web pages by running Ladybird. It has not been audited by anyone else.
 
+While a web page is open beside a session, Ladybird can be controlled through a port on this computer,
+with no password. On a computer you share with people you don't trust, don't open pages that matter.
+A page another machine asks for needs your yes. It is kept to its own site, and private networks are
+refused, but a site that changes its address between the check and the load could still get past that.
+
 Please report a security problem privately, with "Report a vulnerability" on the repository's
 Security tab.
 
+## Tests
+
+`blood test` runs the unit tests and `python3 tests/server.py target/leshy` tries the server. `tests/window.sh`
+opens real windows on an unseen screen, and needs KWin (`kwin_wayland`), Xwayland, xdotool, ImageMagick,
+`dbus-run-session` and Ladybird.
+
 ## Licence
 
-MIT, in [LICENSE](LICENSE). The phone app carries a build of Cascadia Code under the SIL Open Font
-License, in [android/OFL.txt](android/OFL.txt).
+MIT, in [LICENSE](LICENSE). The phone app carries CaskaydiaCove Nerd Font, whose licences are in
+[android/FONT-LICENCES.txt](android/FONT-LICENCES.txt). The colours are the Spacedust scheme, as collected in
+[iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes).

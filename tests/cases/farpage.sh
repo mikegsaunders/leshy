@@ -11,7 +11,11 @@ printf 'Host far\n  HostName 10.0.0.1\n' > .ssh/config
 cat > bin/ssh <<S
 #!/bin/bash
 echo "\$*" >> "$HOME/called"
-case " \$* " in *" -O "*) exit 0;; esac
+case " \$* " in *" -O "*)
+  while [ "\$1" != -L ]; do shift; done
+  setsid python3 "$here/relay.py" "\$2" < /dev/null > /dev/null 2>&1 &
+  sleep 0.3
+  exit 0;; esac
 export HOME=$far XDG_RUNTIME_DIR=$far/run PATH=$far/.local/bin:\$PATH
 unset LESHY_SOCKET LESHY_SESSION
 cd "$far"
@@ -39,7 +43,8 @@ sleep 2
 shot asked
 soon "nothing is loaded before a yes" test ! -e "$PLACE/port.seen"
 xdotool key Return
-soon "a yes brings the port here" grep -q -- "-O forward -L $port:localhost:$port far" called
+soon "a yes brings the port here" grep -q -- "-O forward -L 127.0.0.1:[0-9]*:localhost:$port far" called
+soon "by another number, as something here has that one" eval '! grep -q -- "-L 127.0.0.1:$port:" called'
 soon "and loads the page" seen /framed
 sleep 2
 shot framed

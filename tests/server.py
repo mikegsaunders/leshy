@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import random
@@ -309,6 +310,30 @@ def a_picture_is_read_from_a_file():
     window.type("stty -echo -icanon min 1 time 5; printf '\\033_Gi=7,a=q,f=32,s=1,v=1,t=f;%s\\033\\\\' $(printf %s $PWD/dot | base64 -w0); dd bs=64 count=1 2>/dev/null | od -c | head -3; stty sane\r")
     window.sees("O   K")
     window.type("exit\r")
+
+
+def a_picture_cannot_be_used_to_reach_further():
+    before = pid()
+    with open(f"{home}/work/huge", "wb") as f:
+        f.truncate(1 << 42)
+    os.makedirs("/tmp/tty-graphics-protocol-test", exist_ok=True)
+    kept = "/tmp/tty-graphics-protocol-test/kept.rgba"
+    with open(kept, "wb") as f:
+        f.write(b"\xff\x00\x00\xff")
+    asks = [(f"{home}/work/huge", "t=f,S=4"), (f"{home}/work/huge", "t=f,S=4,O=99"), (f"{home}/work/huge", "t=f"), ("/tmp/../proc/self/environ", "t=f"), (kept, "t=t")]
+    script = "".join(f"\x1b_Gi=9,a=T,f=32,s=1,v=1,{how};{base64.b64encode(path.encode()).decode()}\x1b\\" for path, how in asks)
+    with open(f"{home}/work/asks", "w") as f:
+        f.write(script)
+    hidden, session = create(shell=["/bin/sh", "-c", "sleep 1; cat asks; echo still-$((40+2)); exec sleep 30"])
+    hidden.close()
+    time.sleep(2.5)
+    follow(session).sees("still-42")
+    assert os.path.exists(kept)
+    os.unlink(kept)
+    os.rmdir("/tmp/tty-graphics-protocol-test")
+    with open(f"/proc/{before}/status") as f:
+        peak = next(int(line.split()[1]) for line in f if line.startswith("VmHWM"))
+    assert pid() == before and peak < 1_000_000, peak
 
 
 def sessions_come_back_after_a_restart():
@@ -695,7 +720,7 @@ start()
 CASES = [
     a_shell_outlives_its_window, it_knows_where_it_is, questions_are_answered_once, a_full_screen_program_is_put_back,
     closing_can_be_undone, a_command_is_put_in_front, something_runs_beside, a_link_goes_to_the_window, work_that_ends_wants_you,
-    a_slow_window_catches_up, a_picture_is_read_from_a_file, sessions_come_back_after_a_restart, an_agent_is_offered_again,
+    a_slow_window_catches_up, a_picture_is_read_from_a_file, a_picture_cannot_be_used_to_reach_further, sessions_come_back_after_a_restart, an_agent_is_offered_again,
     it_rests, a_page_is_laid_out, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
     it_can_be_reached_over_ssh, an_agent_is_answered_from_the_phone, a_command_is_answered_from_the_phone,
     a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, a_flood_arrives_whole, nothing_is_left_when_it_stops,

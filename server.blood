@@ -268,22 +268,31 @@ fn folder_of(path: str) -> str {
     if path.len() > name.len() + 1u64 { path[0u64..path.len() - name.len() - 1u64].clone() } else { "" }
 }
 
-fn picture_file(request: vt.KittyTransferRequest) -> Result<Vec<u8>, vt.KittyTransferError> needs { std.sys.Fs } {
+fn picture_file(request: vt.KittyTransferRequest) -> Result<Vec<u8>, vt.KittyTransferError> needs { std.sys.Fs, std.os.Libc } {
     let path = if request.medium is .SharedMem { "/dev/shm/${last_part(request.path)}" } else { request.path.clone() }
-    if !path.starts_with("/") || path.starts_with("/proc/") || path.starts_with("/sys/") { return .Err(.InvalidPath) }
+    if !path.starts_with("/") || path.split("/").contains("..") || path.starts_with("/proc/") || path.starts_with("/sys/") { return .Err(.InvalidPath) }
     if path.starts_with("/dev/") && !(request.medium is .SharedMem) { return .Err(.InvalidPath) }
     try {
-        let about = std.sys.Fs.stat(path)?
-        if !(about.kind is .File) { return .Err(.InvalidPath) }
-        if request.offset > about.len { return .Err(.InvalidOffset) }
+        let about = std.sys.Fs.lstat(path)?
+        if !(about.kind is .File) || request.offset > about.len { return .Err(.NotFound) }
         let length = if request.size > 0u64 { request.size } else { about.len - request.offset }
-        if length > request.max_bytes || request.offset + length > about.len { return .Err(.TooLarge) }
-        let whole = std.sys.Fs.read(path)?
-        let part: Vec<u8> = []
-        for i in request.offset..request.offset + length { part.push(whole[i]) }
-        .Ok(move part)
-    } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound { .Err(.NotFound) } else { .Err(.IoFailed) }
+        if length > about.len - request.offset { return .Err(.NotFound) }
+        if length > request.max_bytes { return .Err(.TooLarge) }
+        let file = std.sys.Fs.open(path, .Read)?
+        defer { std.os.close_quiet(move file) }
+        .Ok(std.sys.Fs.read_exact_at(file, request.offset, length)?)
+    } catch { _ => .Err(.NotFound) }
+}
+
+fn may_tidy(path: str) -> bool {
+    let name = last_part(path)
+    path == "/tmp/${name}" && name.contains("tty-graphics-protocol")
+}
+
+test "only a picture left straight in the temporary folder is tidied away" {
+    assert may_tidy("/tmp/tty-graphics-protocol-1.png")
+    for path in ["/tmp/tty-graphics-protocol/../../home/a", "/tmp/tty-graphics-protocol-x/a.png", "/tmp/a.png", "/home/a/tty-graphics-protocol"] {
+        assert !may_tidy(path)
     }
 }
 
@@ -297,7 +306,7 @@ fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u
         at += step.consumed
         if step.request is .Some(request) {
             server.sessions[s].term.complete_kitty_transfer(picture_file(request))
-            if !watched && request.medium is .TempFile && request.path.starts_with("/tmp/") && request.path.contains("tty-graphics-protocol") {
+            if !watched && request.medium is .TempFile && may_tidy(request.path) {
                 try { std.sys.Fs.remove(request.path)? } catch { _ => {} }
             }
         } else if step.consumed == 0u64 {

@@ -459,15 +459,14 @@ fn Reach.carry_out(mut hand: Reach, pane: Pane, words: Vec<str>) -> Seen needs {
 fn port_of(folder: str) -> str needs { std.sys.Fs } {
     let browser = file_text("${folder}/pid").trim().clone()
     if !all_digits(browser) { return "" }
-    let names = try { std.sys.Fs.list("/tmp")? } catch { _ => return "" }
-    for entry in names {
-        if !entry.name.starts_with("ladybird-terminal-${browser}-") { continue }
-        for line in file_text("/tmp/${entry.name}").lines() {
-            if !line.contains("listening on port ") { continue }
-            let words = line.trim().split(" ")
-            let port = words[words.len() - 1u64].clone()
-            if all_digits(port) { return port }
-        }
+    let said = "/proc/${browser}/fd/1"
+    let place = try { std.sys.Fs.read_link(said)? } catch { _ => "" }
+    if !place.starts_with("/tmp/ladybird-terminal-${browser}-") { return "" }
+    for line in file_text(said).lines() {
+        if !line.contains("listening on port ") { continue }
+        let words = line.trim().split(" ")
+        let port = words[words.len() - 1u64].clone()
+        if all_digits(port) { return port }
     }
     ""
 }

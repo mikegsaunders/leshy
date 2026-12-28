@@ -7,7 +7,7 @@ bin=$HOME/.local/bin
 mkdir -p "$bin"
 install -m 755 target/leshy "$bin/leshy.new"
 mv "$bin/leshy.new" "$bin/leshy"
-if [ "$(readlink "$bin/lsy")" = leshy ] || ! command -v lsy > /dev/null; then
+if [ "$(readlink "$bin/lsy")" = leshy ] || { [ ! -e "$bin/lsy" ] && ! command -v lsy > /dev/null; }; then
   ln -sfn leshy "$bin/lsy"
 else
   echo "left lsy alone, as it is another command here"

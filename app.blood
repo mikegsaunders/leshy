@@ -521,13 +521,15 @@ fn App.act(mut app: App, at: u64, move actions: Vec<ui.terminal.PaneAction>, typ
             .SendBytes(bytes) => {
                 if typed { app.todo.push(.Type { wire, bytes: move bytes }) }
             }
-            .CopyText(text) => app.todo.push(.Copy(text)),
+            .CopyText(text) => {
+                if typed || (app.at < app.tabs.len() && app.tab_with(wire) == app.at) { app.todo.push(.Copy(text)) }
+            }
             .Bell => {
                 app.screens[at].rang = true
                 app.changed = true
             }
             .OpenLink(target) => {
-                if typed && target is .Url(address) { app.todo.push(.Open(address)) }
+                if typed && target is .Url(address) && is_web(address) { app.todo.push(.Open(address)) }
             }
             .RequestPaste => {
                 if typed { app.todo.push(.Paste) }
@@ -1225,6 +1227,10 @@ fn App.follow_link(mut app: App, url: str, now: u64) {
     }
     let document = kind is .Document
     let folder = app.folder_of(tab)
+    if reached && ends_with_one(url, [".svg"]) {
+        app.tell("an SVG from another machine can run scripts, so open it yourself", now)
+        return
+    }
     if reached {
         let path = if url.starts_with("~/") || url.starts_with("/") { url.clone() } else { "${folder}/${url}" }
         app.todo.push(.Fetch { tab: tab.id, machine: tab.machine.clone(), path, document })

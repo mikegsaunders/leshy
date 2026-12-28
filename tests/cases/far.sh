@@ -55,7 +55,7 @@ shot document
 xdotool key alt+w
 sleep 0.4
 xdotool mousemove --window "$W" 60 28 click 1
-soon "a port on the other machine is brought here" grep -q -- '-O forward -L 3999:localhost:3999 far' called
+soon "a port on the other machine is brought here" grep -q -- '-O forward -L 127.0.0.1:3999:localhost:3999 far' called
 soon "and the link opens through it" grep -q 'http://localhost:3999/x' opened
 xdotool key ctrl+Tab
 sleep 0.4
