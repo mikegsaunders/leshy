@@ -63,7 +63,7 @@ fn Wires.is_looking(wires: Wires, id: u64) -> bool {
     false
 }
 
-fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { Windows, std.sys.Process, std.sys.Fs, std.os.Libc } {
     let at = 0u64
     while at < wires.jobs.len() {
         let ended = false
@@ -92,7 +92,7 @@ fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { std.sys.P
     }
 }
 
-fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs } {
+fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: std.bytes.Bytes, worked: bool, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs } {
     match move errand {
         .Look { wire, pane, ask, acts } => {
             let seen = try { std.json.decode_bytes<Seen>(out.view_of())? } catch { _ => Seen { problem: "the page did not answer" } }

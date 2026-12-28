@@ -88,6 +88,8 @@ fn Server.can_move(server: Server, program: Program) -> bool {
 }
 
 fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs {
+    pty.PtySys,
+    Windows,
     Kernel, std.os.Libc, std.sys.Env, std.sys.Poll, std.sys.ProcSys,
 } {
     let finished: Vec<u64> = []
@@ -139,7 +141,7 @@ fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) ne
         let shell = if one.code is .None {
             shell_at(one.terminal, one.pid)
         } else {
-            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new() }
+            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new(), console: [] }
         }
         if one.code is .Some(_) {
             let unused = one.terminal

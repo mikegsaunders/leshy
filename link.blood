@@ -116,7 +116,7 @@ struct Frame {
 }
 
 struct Link {
-    socket: Vec<std.os.Fd>,
+    socket: Vec<i32>,
     ssh: Vec<std.sys.IoChild>,
     arrived: std.bytes.Bytes,
     unsent: std.bytes.Bytes,
@@ -125,11 +125,11 @@ struct Link {
     trouble: str,
 }
 
-fn over_socket(move socket: std.os.Fd) -> Link {
+fn over_socket(socket: i32) -> Link {
     let link = Link {
         socket: [], ssh: [], arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), greeted: true, ended: false, trouble: "",
     }
-    link.socket.push(move socket)
+    link.socket.push(socket)
     link
 }
 
@@ -188,10 +188,14 @@ fn is_only(body: std.bytes.Bytes, message: str) -> bool {
     body.len() == message.len() && body.view_of() == std.bytes.of_str(message).view_of()
 }
 
-fn dial(path: str) -> Option<Link> needs { std.os.Libc } {
+fn dial(path: str) -> Option<Link> needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows {
+        let .Some(socket) = dial_on_windows(path) else { return .None }
+        return .Some(over_socket(socket))
+    }
     try {
         let socket = std.os.unix_connect(path)?
-        .Some(over_socket(move socket))
+        .Some(over_socket(std.os.into_raw(move socket)))
     } catch {
         _ => .None,
     }
@@ -239,29 +243,41 @@ fn after_greeting(arrived: std.bytes.Bytes) -> Option<(u64, str)> {
     .None
 }
 
-fn Link.push(mut link: Link, bytes: [u8]) needs { std.os.Libc } {
+fn send_everything(raw: i32, bytes: [u8]) -> bool needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return send_on_windows(raw, bytes) == .Some(bytes.len()) }
+    let fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    try {
+        std.os.send_all(fd, bytes)?
+        true
+    } catch { _ => false }
+}
+
+fn Link.push(mut link: Link, bytes: [u8]) needs { Windows, std.os.Libc } {
     for i in 0..link.socket.len() {
-        try { std.os.send_all(link.socket[i], bytes)? } catch { _ => { link.ended = true } }
+        if !send_everything(link.socket[i], bytes) { link.ended = true }
     }
     for i in 0..link.ssh.len() {
         try { link.ssh[i].write_all(bytes)? } catch { _ => { link.ended = true } }
     }
 }
 
-fn Link.tell(mut link: Link, kind: u8, body: [u8]) needs { std.os.Libc } {
+fn Link.tell(mut link: Link, kind: u8, body: [u8]) needs { Windows, std.os.Libc } {
     if link.ended { return }
     let frame = framed(kind, body)
     if link.greeted { link.push(frame.view_of()) } else { link.unsent.push_bytes(frame.view_of()) }
 }
 
-fn Link.say(mut link: Link, message: str) needs { std.os.Libc } {
+fn Link.say(mut link: Link, message: str) needs { Windows, std.os.Libc } {
     link.tell(MESSAGE, std.bytes.of_str(message).view_of())
 }
 
-fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
-    if std.os.target() is .Windows { return false }
+fn Link.wait(link: Link, patience: i32) -> bool needs { Windows, std.os.Libc } {
     if link.socket.len() == 0u64 { return false }
-    let sockets = std.os.poll_batch_fd(link.socket[0u64].borrow(), std.os.POLLIN)
+    if std.os.target() is .Windows { return heard_on_windows([(link.socket[0u64], false)], patience).len() > 0u64 }
+    let fd = std.os.from_raw(link.socket[0u64])
+    defer { let _ = std.os.into_raw(move fd) }
+    let sockets = std.os.poll_batch_fd(fd.borrow(), std.os.POLLIN)
     try {
         std.os.Libc.poll(mut sockets, std.ffi.CNfds.from_u64(1u64), patience)? > 0i32
     } catch {
@@ -269,16 +285,16 @@ fn Link.wait(link: Link, patience: i32) -> bool needs { std.os.Libc } {
     }
 }
 
-fn Link.hear(mut link: Link) -> u64 needs { std.os.Libc } {
+fn Link.hear(mut link: Link) -> u64 needs { Windows, std.os.Libc } {
     if link.ended { return 0u64 }
     if link.ssh.len() > 0u64 { return link.hear_ssh() }
     if !link.wait(0i32) { return 0u64 }
-    let length = try { link.arrived.read_from_fd_upto(link.socket[0u64], 262_144u64)? } catch { _ => 0u64 }
+    let length = read_raw(link.socket[0u64], mut link.arrived) ?? 0u64
     if length == 0u64 { link.ended = true }
     length
 }
 
-fn Link.hear_ssh(mut link: Link) -> u64 needs { std.os.Libc } {
+fn Link.hear_ssh(mut link: Link) -> u64 needs { Windows, std.os.Libc } {
     let quiet = false
     let length = try { link.ssh[0u64].read_stdout_within(mut link.arrived, 0u64)? } catch {
         std.sys.IoError { kind, .. } => {
@@ -334,7 +350,7 @@ fn Link.frames(mut link: Link, most: u64) -> Vec<Frame> {
     whole
 }
 
-fn Link.first_news(mut link: Link, patience: i32) -> News needs { std.os.Libc } {
+fn Link.first_news(mut link: Link, patience: i32) -> News needs { Windows, std.os.Libc } {
     while !link.ended && link.wait(patience) {
         let _ = link.hear()
         for frame in link.frames(1u64) {
@@ -344,13 +360,13 @@ fn Link.first_news(mut link: Link, patience: i32) -> News needs { std.os.Libc } 
     News {}
 }
 
-fn hang_up(move link: Link) needs { std.os.Libc, std.sys.Process } {
+fn hang_up(move link: Link) needs { Windows, std.os.Libc, std.sys.Process } {
     let Link { socket, ssh, .. } = move link
-    for one in move socket { std.os.close_quiet(move one) }
+    for one in socket { close_socket(one) }
     for one in move ssh { one.abort() }
 }
 
-fn sessions_at(path: str) -> Vec<About> needs { std.os.Libc, std.sys.Process } {
+fn sessions_at(path: str) -> Vec<About> needs { Windows, std.os.Libc, std.sys.Process } {
     let .Some(link) = dial(path) else { return [] }
     link.say("\"list\"")
     let answer = link.first_news(2000i32)
@@ -381,11 +397,11 @@ fn read(text: str) -> News {
 
 test "taking the first message leaves the others waiting" {
     if std.os.target() is .Windows { return }
-    provide { std.os.Libc, std.sys.SystemProcess } {
+    provide { std.os.Libc, std.sys.SystemProcess, Windows } {
         let ends: Option<(std.os.Fd, std.os.Fd)> = try { .Some(std.os.unix_pair()?) } catch { _ => .None }
         let .Some((near, far)) = move ends else { assert false; return }
-        let link = over_socket(move near)
-        let server = over_socket(move far)
+        let link = over_socket(std.os.into_raw(move near))
+        let server = over_socket(std.os.into_raw(move far))
         server.say("{\"opened\":{\"session\":7}}")
         server.say("{\"resized\":{\"cols\":100,\"rows\":30,\"cell_width\":9,\"cell_height\":19}}")
         server.tell(SCREEN, std.bytes.of_str("hello").view_of())

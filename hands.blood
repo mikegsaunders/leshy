@@ -345,14 +345,14 @@ fn Reach.find(mut hand: Reach, kind: str, wanted: str, which: str) -> Found need
     hand.ask(FIND_ON_PAGE, [("WHICH", std.json.encode(kind)), ("NTH", which.clone())], wanted)?
 }
 
-fn Pane.input(pane: Pane, codes: str) needs { std.os.Libc, std.sys.Process } fails { Stuck } {
+fn Pane.input(pane: Pane, codes: str) needs { Windows, std.os.Libc, std.sys.Process } fails { Stuck } {
     let answer = ask_server(pane.socket, "{\"feed\":{\"session\":${pane.session},\"text\":${std.json.encode(codes)}}}")
     if !(answer is .Some(body) && is_only(body, "\"done\"")) { fail Stuck { why: HUNG_UP } }
 }
 
 fn rest_for(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis((ns / 1_000_000u64).to_i64())) }
 
-fn Reach.fill(mut hand: Reach, pane: Pane, text: str, into: str) -> str needs { std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
+fn Reach.fill(mut hand: Reach, pane: Pane, text: str, into: str) -> str needs { Windows, std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
     let place = ""
     if into != "" {
         let found = hand.find("field", into, "0")?
@@ -371,7 +371,7 @@ fn Reach.fill(mut hand: Reach, pane: Pane, text: str, into: str) -> str needs { 
     "typed${place}, which now reads “${reads}”"
 }
 
-fn Pane.drawn(pane: Pane) -> str needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { Stuck } {
+fn Pane.drawn(pane: Pane) -> str needs { Windows, std.os.Libc, std.sys.Process, std.sys.Clock } fails { Stuck } {
     rest_for(TO_DRAW_NS)
     let .Some(body) = ask_server(pane.socket, "{\"drawn\":{\"session\":${pane.session}}}") else { fail Stuck { why: HUNG_UP } }
     let reply = try { std.json.decode_bytes<DrawnReply>(body.view_of())? } catch { _ => DrawnReply {} }
@@ -400,7 +400,7 @@ fn Pane.wide(pane: Pane, url: str) -> str needs { std.sys.Process } fails { Stuc
     png
 }
 
-fn Reach.carry_out(mut hand: Reach, pane: Pane, words: Vec<str>) -> Seen needs { std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
+fn Reach.carry_out(mut hand: Reach, pane: Pane, words: Vec<str>) -> Seen needs { Windows, std.sys.Clock, std.os.Libc, std.sys.Process } fails { Stuck } {
     hand.settle()?
     if words[0u64] == "--reload" {
         hand.reload()?
@@ -524,7 +524,7 @@ fn Reach.whereabouts(mut hand: Reach) -> Followed needs { std.sys.Clock } fails 
     Followed { url: answer[0u64..at].clone(), title }
 }
 
-fn follow_page(folder: str) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio } {
+fn follow_page(folder: str) -> u8 needs { Windows, std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio } {
     try {
         let pane = Pane { folder: folder.clone(), socket: "", session: 0u64, scale: 1.0, agreed: "" }
         let hand = take_hold(pane, false)?
@@ -581,7 +581,7 @@ fn first_free(pane: Pane) -> Reach needs { std.sys.Clock, std.sys.Fs, std.sys.Pr
     }
 }
 
-fn look_at_page(words: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio } {
+fn look_at_page(words: Vec<str>) -> u8 needs { Windows, std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio } {
     if words.len() < 6u64 { return 2u8 }
     let session = try { std.num.parse_u64(words[2u64])? } catch { _ => return 2u8 }
     let scale = try { std.num.parse_f64(words[3u64])? } catch { _ => 1.0 }

@@ -91,7 +91,7 @@ fn Server.write_notes(mut server: Server, now: u64) needs { std.os.Libc, std.sys
     server.notes.keep(move open, now)
 }
 
-fn Server.bring_back(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.bring_back(mut server: Server, now: u64) needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     let left = server.notes.written.clone()
     for each in left { server.next = std.num.max(server.next, std.num.max(each.session, each.note.seen) + 1u64) }
     for each in left {

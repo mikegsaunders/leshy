@@ -193,7 +193,7 @@ fn remember(app: App, path: str) needs { std.sys.Fs } {
     }
 }
 
-fn palette_entries(app: App, path: str) -> Vec<Entry> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+fn palette_entries(app: App, path: str) -> Vec<Entry> needs { Windows, std.sys.Fs, std.os.Libc, std.sys.Process } {
     let entries: Vec<Entry> = []
     for group in app.groups() {
         for label in group.labels {
@@ -218,6 +218,7 @@ fn palette_entries(app: App, path: str) -> Vec<Entry> needs { std.sys.Fs, std.os
 }
 
 fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str, now: u64) needs {
+    Windows,
     ui.WindowHost, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock,
 } {
     while app.todo.len() > 0u64 {
@@ -295,7 +296,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
 
 fn page_folder(folder: str, wire: u64) -> str needs { std.sys.Process } { "${folder}/pages/${std.sys.Process.pid()}-${wire}" }
 
-fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env } {
     let best = 0u64
     if !afresh {
         for each in sessions_at(wires.path) {
@@ -512,6 +513,7 @@ fn App.take_event(
 }
 
 fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
+    Windows,
     Kernel,
     ui.WindowHost,
     ui.terminal.KittyTransferSys,
@@ -725,20 +727,26 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
 }
 
 fn on_windows(words: Vec<str>) -> u8 needs {
-    Kernel, ui.WindowHost, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio,
+    Windows, pty.PtySys, Kernel, ui.WindowHost, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio,
+    std.sys.Poll, std.sys.ProcSys, std.tasks.Tasks,
 } {
-    if words.len() > 0u64 && words[0u64] != "ssh" {
-        show(WINDOWS_USAGE)
-        return if asks_for_help(words) { 0u8 } else { 1u8 }
+    if words.len() == 0u64 { return run(false, []) }
+    let own = "${own_folder(home_folder())}/${VERSION}.sock"
+    let rest = words.clone()
+    forget(mut rest, 0u64)
+    match words[0u64] {
+        "new" => run(true, []),
+        "server" => serve(.None),
+        "prepare" => prepare(rest),
+        "beside" => beside(rest),
+        "ls" => list_sessions(own),
+        "stop" => stop_server(own),
+        "ssh" => if ssh_alias(words) is .None { complain("which machine?") } else { run(true, ssh_again(words)) },
+        _ => {
+            show(WINDOWS_USAGE)
+            if asks_for_help(words) { 0u8 } else { 1u8 }
+        }
     }
-    let machine = words.clone()
-    if words.len() == 0u64 {
-        let known = known_machines(home_folder())
-        if known.len() == 0u64 { return complain("${NO_SHELLS_YET}, so name another machine: leshy ssh s1") }
-        machine = ["ssh", known[0u64].clone()]
-    }
-    if ssh_alias(machine) is .None { return complain("which machine?") }
-    run(true, ssh_again(machine))
 }
 
 pub fn main() -> u8 {
@@ -751,10 +759,12 @@ pub fn main() -> u8 {
         std.os.Libc,
         ui.terminal.KittyTransferSys,
         ui.WindowHost,
+        Windows,
+        pty.PtySys,
     } {
         std.sys.Process.ignore_sigpipe()
         let words = std.os.args()
-        if std.os.target() is .Windows { provide { Kernel } { return on_windows(words) } }
+        if std.os.target() is .Windows { provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys, std.tasks.PoolTasks } { return on_windows(words) } }
         if last_part(file_text("/proc/self/cmdline").split("\0")[0u64]).ends_with(".browser") { return open_address(words) }
         if words.len() == 0u64 { provide { Kernel } { return run(false, []) } }
         let command = words[0u64].clone()

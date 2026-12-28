@@ -40,4 +40,45 @@ Shot 'typed'
 Check 'it is still running' { -not $leshy.HasExited }
 if (-not $leshy.HasExited) { Stop-Process -Id $leshy.Id }
 Get-Content "$out/errors.txt", "$out/said.txt"
+
+$program = (Resolve-Path "$here/../../target/leshy.exe").Path
+$told = "$far/told"
+
+function Open($name) {
+    $window = Start-Process $program -PassThru -RedirectStandardError "$out/$name-errors.txt" -RedirectStandardOutput "$out/$name-said.txt"
+    Check "$name opens" { $window.Refresh(); $window.MainWindowHandle -ne 0 }
+    Start-Sleep 4
+    $null = (New-Object -ComObject WScript.Shell).AppActivate($window.Id)
+    Start-Sleep -Milliseconds 500
+    $window
+}
+
+function Type($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
+
+$window = Open 'powershell'
+Type 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
+Check 'PowerShell runs what is typed' { (Test-Path $told) -and (Get-Content $told) -match '^[57]' }
+Type '$kept = 42~'
+Type 'Set-Content $env:TEMP/leshy-far/size $Host.UI.RawUI.WindowSize.Width~'
+Check 'the shell knows its width' { (Test-Path "$far/size") -and [int](Get-Content "$far/size") -gt 60 }
+Type 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
+Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Content "$far/socket") -match '^[0-9]+$' }
+Type 'Get-ChildItem C:/Windows | Select-Object -First 15~'
+Start-Sleep 2
+Shot 'powershell'
+Check 'the session is listed' { (& $program ls | Out-String).Trim().Length -gt 0 }
+& $program ls
+$null = $window.CloseMainWindow()
+Check 'the window closes' { $window.HasExited }
+Start-Sleep 2
+$window = Open 'again'
+Type 'Set-Content $env:TEMP/leshy-far/kept $kept~'
+Check 'the shell outlives the window' { (Test-Path "$far/kept") -and (Get-Content "$far/kept") -eq '42' }
+Shot 'again'
+Type 'exit~'
+Check 'the last shell to end closes the window' { $window.HasExited }
+if (-not $window.HasExited) { Stop-Process -Id $window.Id }
+& $program stop
+Check 'nothing is left when it stops' { -not (Get-Process leshy -ErrorAction SilentlyContinue) }
+Get-Content "$out/powershell-errors.txt", "$out/powershell-said.txt", "$out/again-errors.txt", "$out/again-said.txt"
 exit $failed

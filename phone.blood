@@ -142,7 +142,7 @@ fn Pocket.say(mut pocket: Pocket, line: str, now: u64) needs { std.os.Libc } {
     pocket.spoke = now
 }
 
-fn Pocket.ask(pocket: Pocket, message: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Process } {
+fn Pocket.ask(pocket: Pocket, message: str) -> Option<std.bytes.Bytes> needs { Windows, std.os.Libc, std.sys.Process } {
     let .Some(link) = dial(pocket.own) else { return .None }
     link.say(message)
     let answer = link.next_message(ANSWER_MS)
@@ -162,13 +162,13 @@ fn Pocket.settle(mut pocket: Pocket, number: u64, problem: Option<str>, began: O
     pocket.listed = 0u64
 }
 
-fn Pocket.tell(mut pocket: Pocket, number: u64, session: u64, message: str, now: u64) needs { std.os.Libc, std.sys.Process } {
+fn Pocket.tell(mut pocket: Pocket, number: u64, session: u64, message: str, now: u64) needs { Windows, std.os.Libc, std.sys.Process } {
     let answer: Option<std.bytes.Bytes> = if session == 0u64 { .None } else { pocket.ask(message) }
     let problem: Option<str> = if answer is .Some(body) { problem_in(body) } else { .Some(NOT_THERE) }
     pocket.settle(number, problem, .None, now)
 }
 
-fn Pocket.send_reply(mut pocket: Pocket, number: u64, session: u64, text: str, began: Option<str>, now: u64) needs { std.os.Libc } {
+fn Pocket.send_reply(mut pocket: Pocket, number: u64, session: u64, text: str, began: Option<str>, now: u64) needs { Windows, std.os.Libc } {
     match move dial(pocket.own) {
         .Some(link) => {
             link.say("{\"reply\":${std.json.encode(Wording { session, text: text.clone() })}}")
@@ -178,7 +178,7 @@ fn Pocket.send_reply(mut pocket: Pocket, number: u64, session: u64, text: str, b
     }
 }
 
-fn Pocket.start_shell(pocket: Pocket, message: str) -> Result<u64, str> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Pocket.start_shell(pocket: Pocket, message: str) -> Result<u64, str> needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     match move reach_own(pocket.own) {
         .Some(link) => hang_up(move link),
         .None => return .Err("Couldn't start leshy there."),
@@ -198,7 +198,7 @@ fn sound_project(name: str) -> bool {
     true
 }
 
-fn Pocket.begin(mut pocket: Pocket, asked: Asked, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Pocket.begin(mut pocket: Pocket, asked: Asked, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let projects = "${pocket.home}/dev"
     let folder = "${projects}/${asked.name}"
     let problem = if as_reply(asked.prompt) is .None {
@@ -227,7 +227,7 @@ fn Pocket.begin(mut pocket: Pocket, asked: Asked, now: u64) needs { std.os.Libc,
     }
 }
 
-fn Pocket.go_on_beginning(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+fn Pocket.go_on_beginning(mut pocket: Pocket, now: u64) needs { Windows, std.os.Libc, std.sys.Process } {
     for i in 0..pocket.beginning.len() {
         if elapsed(pocket.beginning[i].looked, now) < LOOK_NS { continue }
         pocket.beginning[i].looked = now
@@ -263,7 +263,7 @@ fn Pocket.go_on_beginning(mut pocket: Pocket, now: u64) needs { std.os.Libc, std
     }
 }
 
-fn Pocket.hear_answers(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+fn Pocket.hear_answers(mut pocket: Pocket, now: u64) needs { Windows, std.os.Libc, std.sys.Process } {
     let i = 0u64
     while i < pocket.awaited.len() {
         let _ = pocket.awaited[i].link.hear()
@@ -290,7 +290,7 @@ fn act_in(act: std.json.Cursor, session: u64, ask: u64) -> Acting fails { std.js
     Acting { session, ask, act: "type", text: typed.str_or("text", "")?, secret: typed.bool_or("secret", false)? }
 }
 
-fn Pocket.take(mut pocket: Pocket, line: str, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Pocket.take(mut pocket: Pocket, line: str, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if line == "\"close\"" {
         pocket.open = ""
         pocket.listed = 0u64
@@ -347,7 +347,7 @@ fn Pocket.take(mut pocket: Pocket, line: str, now: u64) needs { std.os.Libc, std
     } catch { _ => {} }
 }
 
-fn Pocket.hear(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Pocket.hear(mut pocket: Pocket, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if read_raw(0i32, mut pocket.arrived) is .None { pocket.closed = true }
     let from = 0u64
     for at in 0..pocket.arrived.len() {
@@ -374,7 +374,7 @@ fn seen_since(id: str, before: Option<Vec<str>>, now: Vec<str>, about: str) -> s
     "{\"screen\":\"${id}\",\"whole\":${before is .None},\"tall\":${now.len()},\"lines\":{${std.text.join(changed, ",")}},${about},\"problem\":null}"
 }
 
-fn Pocket.look(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process } {
+fn Pocket.look(mut pocket: Pocket, now: u64) needs { Windows, std.os.Libc, std.sys.Process } {
     let .Some(glance) = pocket.watched.clone() else { return }
     if elapsed(pocket.looked, now) < pocket.pause { return }
     pocket.looked = now
@@ -452,7 +452,7 @@ fn last_letters(text: str, most: u64) -> str {
     rest
 }
 
-fn Pocket.inside(mut pocket: Pocket) -> str needs { std.os.Libc, std.sys.Process } {
+fn Pocket.inside(mut pocket: Pocket) -> str needs { Windows, std.os.Libc, std.sys.Process } {
     pocket.busy = false
     let .Some(body) = pocket.ask("{\"box\":{\"session\":${session_in(pocket.open)}}}") else { return "null" }
     let answer = try { std.json.decode_bytes<BoxNews>(body.view_of())? } catch { _ => BoxNews {} }
@@ -467,7 +467,7 @@ fn Pocket.inside(mut pocket: Pocket) -> str needs { std.os.Libc, std.sys.Process
     })
 }
 
-fn Pocket.list(mut pocket: Pocket, now: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs } {
+fn Pocket.list(mut pocket: Pocket, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs } {
     pocket.listed = now
     let sessions = sessions_at(pocket.own)
     let (agents, shells): (Vec<Agent>, Vec<PlainShell>) = ([], [])
@@ -564,7 +564,7 @@ fn has_more(raw: i32, patience: u64) -> bool needs { std.os.Libc } {
     try { std.os.Libc.poll(mut waiting, std.ffi.CNfds.from_u64(1u64), (patience / 1_000_000u64 + 1u64).to_i32())? > 0i32 } catch { _ => false }
 }
 
-fn talk_to_phone(own: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+fn talk_to_phone(own: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     renew(own)
     let home = home_folder()
     let folder = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${home}/.claude"

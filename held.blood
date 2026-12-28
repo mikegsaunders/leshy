@@ -101,7 +101,7 @@ fn Held.progress(held: Held) -> str {
     if held.doing.working { WORKING_CODE } else if held.unseen { "${WORKING_CODE}${STOPPED_CODE}" } else { STOPPED_CODE }
 }
 
-fn Held.write(mut held: Held, bytes: [u8]) needs { std.os.Libc } {
+fn Held.write(mut held: Held, bytes: [u8]) needs { Windows, pty.PtySys, std.os.Libc } {
     held.shell.unsent.push_bytes(bytes)
     held.shell.flush()
 }
@@ -196,16 +196,20 @@ fn last_part_of(output: str) -> str {
     "(earlier output left out)\n${output[start..end]}"
 }
 
+fn same_name(a: str, b: str) -> bool {
+    if std.os.target() is .Windows { std.text.eq_ignore_ascii_case(a, b) } else { a == b }
+}
+
 fn value_in(variables: Vec<(str, str)>, name: str) -> str {
     for (key, value) in variables {
-        if key == name { return value.clone() }
+        if same_name(key, name) { return value.clone() }
     }
     ""
 }
 
 fn put_in(mut variables: Vec<(str, str)>, name: str, value: str) {
     for i in 0..variables.len() {
-        if variables[i].0 == name {
+        if same_name(variables[i].0, name) {
             variables[i] = (name.clone(), value.clone())
             return
         }
@@ -214,10 +218,11 @@ fn put_in(mut variables: Vec<(str, str)>, name: str, value: str) {
 }
 
 fn with_folder(path: str, folder: str) -> str {
-    for each in path.split(":") {
+    let between = if std.os.target() is .Windows { ";" } else { ":" }
+    for each in path.split(between) {
         if each == folder { return path.clone() }
     }
-    if path == "" { folder.clone() } else { "${folder}:${path}" }
+    if path == "" { folder.clone() } else { "${folder}${between}${path}" }
 }
 
 fn surroundings(launch: Launch, own: Vec<(str, str)>, socket: str, asker: u64, folder: str, browser: str) -> Vec<(str, str)> {
@@ -248,6 +253,7 @@ fn surroundings(launch: Launch, own: Vec<(str, str)>, socket: str, asker: u64, f
 }
 
 fn words_to_start(launch: Launch, shell: str) -> Vec<str> {
+    if std.os.target() is .Windows { return windows_shell(if launch.shell.len() > 0u64 { launch.shell.clone() } else { [shell.clone()] }, launch.run, launch.shell.len() > 0u64) }
     let words = launch.shell.clone()
     let shell = if shell == "" { "/bin/sh" } else { shell.clone() }
     if words.len() == 0u64 { words = if launch.run is .Some(_) { [shell] } else { [shell, "-l"] } }
@@ -307,6 +313,7 @@ test "only the end of a long output is kept, in whole lines" {
 }
 
 test "a session is told where it is, and not where the server was started" {
+    if std.os.target() is .Windows { return }
     let launch = Launch { shell: [], scrollback: 1u64, cwd: "/", env: [["PATH", "/bin"], ["TMUX", "x"], ["DISPLAY", ":1"]], run: .None }
     let told = surroundings(launch, [("SECRET", "of the server")], "/run/sock", 7u64, "/opt/leshy", "/run/browser")
     assert value_in(told, "LESHY_SESSION") == "7"
@@ -317,6 +324,7 @@ test "a session is told where it is, and not where the server was started" {
 }
 
 test "a command runs in the shell that was asked for" {
+    if std.os.target() is .Windows { return }
     let launch = Launch { shell: [], scrollback: 1u64, cwd: "/", env: [], run: .None }
     assert words_to_start(launch, "/bin/zsh") == ["/bin/zsh", "-l"]
     assert words_to_start(Launch { run: .Some("ls"), ..launch.clone() }, "/bin/zsh") == ["/bin/zsh", "-i", "-c", "ls"]

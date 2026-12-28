@@ -241,7 +241,7 @@ fn without_codes(text: str) -> str {
     kept
 }
 
-fn save_picture(picture: str, file: str) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+fn save_picture(picture: str, file: str) -> u8 needs { Windows, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(picture).view_of(), .Standard)? } catch { _ => return complain("the picture was damaged") }
     if file != "" {
         let path = if file.starts_with("/") { file.clone() } else { "${here()}/${file}" }
@@ -268,7 +268,7 @@ fn save_picture(picture: str, file: str) -> u8 needs { std.os.Libc, std.sys.Fs, 
     complain("nowhere to save the picture")
 }
 
-fn glance(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn glance(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let (wanted, file): (Vec<str>, str) = ([], "")
     for i in 0..words.len() {
         if i > 0u64 && words[0u64] == "--shot" && !words[i].starts_with("--") && file == "" { file = words[i].clone() } else { wanted.push(words[i].clone()) }
@@ -285,7 +285,7 @@ fn glance(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.E
     0u8
 }
 
-fn browse(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn browse(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if asks_for_help(words) {
         show(HOW_TO_BROWSE)
         return 0u8

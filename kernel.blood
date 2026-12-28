@@ -34,6 +34,7 @@ struct Shell {
     pid: i32,
     watch: i32,
     unsent: std.bytes.Bytes,
+    console: Vec<pty.Pty>,
 }
 
 fn typing_in(terminal: i32) -> Typing needs { Kernel } {
@@ -43,7 +44,8 @@ fn typing_in(terminal: i32) -> Typing needs { Kernel } {
     if modes.local & BY_LINE != 0u32 { .Hidden } else { .Raw }
 }
 
-fn read_raw(raw: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.os.Libc } {
+fn read_raw(raw: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return receive_on_windows(raw, mut into) }
     let fd = std.os.from_raw(raw)
     defer { let _ = std.os.into_raw(move fd) }
     try {
@@ -54,7 +56,8 @@ fn read_raw(raw: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.os.L
     }
 }
 
-fn write_raw(raw: i32, bytes: [u8]) -> Option<u64> needs { std.os.Libc } {
+fn write_raw(raw: i32, bytes: [u8]) -> Option<u64> needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return send_on_windows(raw, bytes) }
     let sent = 0u64
     while sent < bytes.len() {
         let end = std.num.min(bytes.len(), sent + 65_536u64)
@@ -89,6 +92,10 @@ fn without_waiting(raw: i32) needs { std.os.Libc } {
     try { std.os.fcntl_nonblocking(raw, true)? } catch { _ => {} }
 }
 
+fn close_socket(raw: i32) needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { close_on_windows(raw) } else if raw >= 0i32 { std.os.close_quiet(move std.os.from_raw(raw)) }
+}
+
 fn return_memory() needs { Kernel } {
     if std.os.target() is .Linux { let _ = Kernel.give_back(0u64) }
 }
@@ -119,7 +126,8 @@ fn ended_by_nul(words: Vec<str>) -> std.bytes.Bytes {
     all
 }
 
-fn open_shell(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size: Size) -> Result<Shell, str> needs { Kernel, std.os.Libc } {
+fn open_shell(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size: Size) -> Result<Shell, str> needs { pty.PtySys, Kernel, std.os.Libc } {
+    if std.os.target() is .Windows { return open_console(words, folder, environment, size) }
     let entries: Vec<str> = []
     for (name, value) in environment {
         if name != "" && !name.contains("=") && !name.contains("\0") && !value.contains("\0") { entries.push("${name}=${value}") }
@@ -143,7 +151,7 @@ fn shell_at(terminal: i32, pid: i32) -> Shell needs { Kernel, std.os.Libc } {
     without_waiting(terminal)
     let watch = Kernel.watch(pid, 0u32)
     if watch >= 0i32 { keep_through_exec(watch, false) }
-    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new() }
+    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new(), console: [] }
 }
 
 fn exit_code(pid: i32) -> Option<u32> needs { Kernel } {
@@ -152,14 +160,40 @@ fn exit_code(pid: i32) -> Option<u32> needs { Kernel } {
     .Some(if kind == 1i32 { value } else if kind == 2i32 { 128u32 + value } else { 1u32 })
 }
 
+fn Shell.exit_code(mut shell: Shell) -> Option<u32> needs { pty.PtySys, Kernel } {
+    if std.os.target() is .Windows { return shell.console_code() }
+    exit_code(shell.pid)
+}
+
+fn Shell.fit(shell: Shell, size: Size) needs { pty.PtySys, Kernel } {
+    if std.os.target() is .Windows {
+        shell.fit_console(size)
+        return
+    }
+    let _ = Kernel.resize(shell.terminal, cells_of(size), pixels_of(size))
+}
+
+fn close_shell(move shell: Shell) needs { pty.PtySys, std.os.Libc } {
+    let Shell { terminal, watch, console, .. } = move shell
+    close_consoles(move console)
+    if std.os.target() is .Windows { return }
+    close_raw(mut terminal)
+    close_raw(mut watch)
+}
+
 fn Shell.hang_up(shell: Shell) needs { Kernel } {
+    if std.os.target() is .Windows { return }
     let front = if shell.terminal >= 0i32 { Kernel.front_of(shell.terminal) } else { GONE }
     if front > 1i32 && front != shell.pid { let _ = Kernel.signal_group(front, HANG_UP) }
     if shell.pid > 1i32 { let _ = Kernel.signal_group(shell.pid, HANG_UP) }
 }
 
-fn Shell.flush(mut shell: Shell) needs { std.os.Libc } {
+fn Shell.flush(mut shell: Shell) needs { Windows, pty.PtySys, std.os.Libc } {
     if shell.unsent.len() == 0u64 { return }
+    if std.os.target() is .Windows {
+        shell.flush_console()
+        return
+    }
     if shell.terminal < 0i32 {
         shell.unsent.clear()
         return

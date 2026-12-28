@@ -8,7 +8,7 @@ struct Heard {
     silent: bool,
 }
 
-fn hear_shell(terminal: i32) -> Heard needs { std.os.Libc } {
+fn hear_shell(terminal: i32) -> Heard needs { Windows, std.os.Libc } {
     let bytes = std.bytes.Bytes.with_capacity(65_536u64)
     while bytes.len() < MOST_READ {
         let before = bytes.len()
@@ -18,7 +18,7 @@ fn hear_shell(terminal: i32) -> Heard needs { std.os.Libc } {
     Heard { bytes: move bytes, silent: false }
 }
 
-fn hear_meanwhile(terminal: i32, busy: std.sync.Atomic<bool>) -> Heard needs { std.os.Libc } {
+fn hear_meanwhile(terminal: i32, busy: std.sync.Atomic<bool>) -> Heard needs { Windows, std.os.Libc } {
     let bytes = std.bytes.Bytes.with_capacity(MOST_READ * 2u64)
     while bytes.len() < MOST_READ {
         let before = bytes.len()

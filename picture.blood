@@ -204,6 +204,7 @@ fn picture_codes(path: str, room: Room, still: bool) -> Result<str, str> needs {
 }
 
 fn show_picture(words: Vec<str>) -> u8 needs {
+    Windows,
     std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Env,
 } {
     if asks_for_help(words) {

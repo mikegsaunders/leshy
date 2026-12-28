@@ -3,7 +3,8 @@ namespace leshy
 const STARTING: u64 = 250u64
 const CREATE_LOCK: i32 = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC
 
-fn this_program() -> str needs { std.sys.Fs } {
+fn this_program() -> str needs { Windows, std.sys.Fs } {
+    if std.os.target() is .Windows { return program_on_windows() }
     let path = try { std.sys.Fs.read_link("/proc/self/exe")? } catch { _ => "" }
     path.replace(" (deleted)", "")
 }
@@ -20,7 +21,8 @@ fn make_folder(path: str) needs { std.sys.Fs } {
     try { std.sys.Fs.create_dir_mode(path, 0o700u32)? } catch { _ => {} }
 }
 
-fn take_lock(path: str) -> i32 needs { std.os.Libc } {
+fn take_lock(path: str) -> i32 needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return lock_on_windows(path) }
     try {
         let file = std.os.open(path, CREATE_LOCK, 0o600u32)?
         let raw = std.os.into_raw(move file)
@@ -33,7 +35,14 @@ fn take_lock(path: str) -> i32 needs { std.os.Libc } {
     } catch { _ => GONE }
 }
 
+fn listen_at(path: str) -> Option<i32> needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return listen_on_windows(path) }
+    try { .Some(std.os.into_raw(move std.os.unix_listen_with_mode(path, 64i32, 0o600u32)?)) } catch { _ => .None }
+}
+
 fn serve(handed: Option<i32>) -> u8 needs {
+    pty.PtySys,
+    Windows,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     let home = home_folder()
@@ -41,13 +50,13 @@ fn serve(handed: Option<i32>) -> u8 needs {
     let state = state_folder(home)
     let estate: Option<Estate> = if handed is .Some(raw) { handed_over(raw) } else { .None }
     if handed is .None {
-        let _ = Kernel.leave_terminal()
+        if !(std.os.target() is .Windows) { let _ = Kernel.leave_terminal() }
         make_folder(folder)
     }
     let lock = if estate is .Some(estate) { estate.lock } else { take_lock("${folder}/${VERSION}.lock") }
     if lock < 0i32 { return 0u8 }
     keep_through_exec(lock, false)
-    let _ = Kernel.go_to(c"/")
+    if !(std.os.target() is .Windows) { let _ = Kernel.go_to(c"/") }
     let program = this_program()
     let socket = "${folder}/${VERSION}.sock"
     let browser = "${folder}/${VERSION}.browser"
@@ -55,7 +64,7 @@ fn serve(handed: Option<i32>) -> u8 needs {
     try { std.sys.Fs.remove(socket)? } catch { _ => {} }
     try { std.sys.Fs.remove(browser)? } catch { _ => {} }
     try { std.sys.Fs.symlink(program, browser)? } catch { _ => {} }
-    let listener = try { std.os.into_raw(move std.os.unix_listen_with_mode(socket, 64i32, 0o600u32)?) } catch { _ => return 1u8 }
+    let .Some(listener) = listen_at(socket) else { return 1u8 }
     keep_through_exec(listener, false)
     without_waiting(listener)
     let poller = try { std.sys.Poll.open()? } catch { _ => return 1u8 }
@@ -81,12 +90,17 @@ fn serve(handed: Option<i32>) -> u8 needs {
         for s in 0..server.sessions.len() { server.sessions[s].shell.hang_up() }
         write_privately(notes, "[]")
     }
-    try { std.sys.Fs.remove(server.socket)? } catch { _ => {} }
-    try { std.sys.Fs.remove("${server.folder}/${VERSION}.browser")? } catch { _ => {} }
+    let Server { sessions, socket, folder, .. } = move server
+    try { std.sys.Fs.remove(socket)? } catch { _ => {} }
+    try { std.sys.Fs.remove("${folder}/${VERSION}.browser")? } catch { _ => {} }
+    for held in move sessions {
+        let Held { shell, .. } = move held
+        close_shell(move shell)
+    }
     0u8
 }
 
-fn reach_own(path: str) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn reach_own(path: str) -> Option<Link> needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     match move dial(path) {
         .Some(link) => return .Some(move link),
         .None => {}
@@ -94,7 +108,7 @@ fn reach_own(path: str) -> Option<Link> needs { std.os.Libc, std.sys.Process, st
     let command = std.sys.command(this_program())
     command.args.push("server")
     try {
-        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: std.os.target() is .Windows })?
         match move child.detach() {
             .Ok(_) => {}
             .Err(kept) => {
@@ -113,7 +127,7 @@ fn reach_own(path: str) -> Option<Link> needs { std.os.Libc, std.sys.Process, st
     .None
 }
 
-fn renew(path: str) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn renew(path: str) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let .Some(link) = dial(path) else { return }
     let program = this_program()
     link.say("{\"renew\":${std.json.encode(Program { path: program, version: 6u64, build: build_of(program) })}}")
@@ -133,7 +147,7 @@ fn renew(path: str) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Cl
     }
 }
 
-fn Link.next_message(mut link: Link, patience: i32) -> Option<std.bytes.Bytes> needs { std.os.Libc } {
+fn Link.next_message(mut link: Link, patience: i32) -> Option<std.bytes.Bytes> needs { Windows, std.os.Libc } {
     loop {
         for frame in move link.frames(1u64) {
             let Frame { kind, body } = move frame

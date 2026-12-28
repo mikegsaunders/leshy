@@ -31,9 +31,8 @@ struct Wires {
     flooded: bool,
 }
 
-fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Wires.reach(wires: Wires, machine: Vec<str>) -> Option<Link> needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if machine.len() > 0u64 { return dial_over_ssh(machine, wires.folder) }
-    if std.os.target() is .Windows { return .None }
     reach_own(wires.path)
 }
 
@@ -59,7 +58,7 @@ fn Trail.ask(mut trail: Trail, asks: str) {
     let _ = try { trail.child.write_all(std.bytes.of_str("${asks}\n").view_of())? } catch { _ => {} }
 }
 
-fn Wires.follow_page(mut wires: Wires, id: u64, asks: str) needs { std.sys.Process, std.sys.Fs } {
+fn Wires.follow_page(mut wires: Wires, id: u64, asks: str) needs { Windows, std.sys.Process, std.sys.Fs } {
     for i in 0..wires.trails.len() {
         if wires.trails[i].wire != id { continue }
         wires.trails[i].ask(asks)
@@ -109,7 +108,7 @@ fn Wires.read_trails(mut wires: Wires, mut app: App) needs { std.sys.Process } {
     for id in gone { wires.end_trail(id) }
 }
 
-fn Wires.drop(mut wires: Wires, id: u64) needs { std.os.Libc, std.sys.Process } {
+fn Wires.drop(mut wires: Wires, id: u64) needs { Windows, std.os.Libc, std.sys.Process } {
     wires.end_trail(id)
     for i in 0..wires.links.len() {
         if wires.links[i].id != id { continue }
@@ -121,7 +120,7 @@ fn Wires.drop(mut wires: Wires, id: u64) needs { std.os.Libc, std.sys.Process } 
     }
 }
 
-fn part(move wire: Wire) needs { std.os.Libc, std.sys.Process } {
+fn part(move wire: Wire) needs { Windows, std.os.Libc, std.sys.Process } {
     let Wire { link, earlier, .. } = move wire
     for one in move earlier { hang_up(move one) }
     link.say("\"detach\"")
@@ -129,13 +128,10 @@ fn part(move wire: Wire) needs { std.os.Libc, std.sys.Process } {
 }
 
 fn Wires.start(mut wires: Wires, mut app: App, id: u64, machine: Vec<str>, message: str, creating: bool, now: u64) needs {
+    Windows,
     std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     wires.drop(id)
-    if std.os.target() is .Windows && machine.len() == 0u64 {
-        app.lost(id, NO_SHELLS_YET, now)
-        return
-    }
     match move wires.reach(machine) {
         .Some(link) => {
             link.say(message)
@@ -153,25 +149,25 @@ fn environment() -> Vec<Vec<str>> needs { std.sys.Env } {
     entries
 }
 
-fn Wires.send(mut wires: Wires, id: u64, bytes: [u8]) needs { std.os.Libc } {
+fn Wires.send(mut wires: Wires, id: u64, bytes: [u8]) needs { Windows, std.os.Libc } {
     for i in 0..wires.links.len() {
         if wires.links[i].id == id { wires.links[i].link.tell(OUTPUT, bytes) }
     }
 }
 
-fn Wires.say(mut wires: Wires, id: u64, text: str) needs { std.os.Libc } {
+fn Wires.say(mut wires: Wires, id: u64, text: str) needs { Windows, std.os.Libc } {
     for i in 0..wires.links.len() {
         if wires.links[i].id == id { wires.links[i].link.say(text) }
     }
 }
 
-fn Wires.wait(wires: Wires) needs { std.os.Libc } {
+fn Wires.wait(wires: Wires) needs { Windows, std.os.Libc } {
     if wires.links.len() > 0u64 {
         let _ = wires.links[0u64].link.wait(1i32)
     }
 }
 
-fn Wires.follow_created(mut wires: Wires, at: u64, session: u64) needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Wires.follow_created(mut wires: Wires, at: u64, session: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let machine = wires.links[at].machine.clone()
     let .Some(link) = wires.reach(machine) else { return }
     link.say(asks_to_follow(session))
@@ -180,7 +176,7 @@ fn Wires.follow_created(mut wires: Wires, at: u64, session: u64) needs { std.os.
     wires.links[at].earlier.push(move before)
 }
 
-fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Kernel, std.os.Libc, std.sys.Process, std.sys.Clock, ui.terminal.KittyTransferSys, std.sys.Fs } {
+fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Windows, Kernel, std.os.Libc, std.sys.Process, std.sys.Clock, ui.terminal.KittyTransferSys, std.sys.Fs } {
     let heard = 0u64
     let read = 0u64
     let patience = if wires.flooded { FLOODED_NS } else { READING_NS }
@@ -225,7 +221,7 @@ fn Wires.read_links(mut wires: Wires, mut app: App, now: u64) -> u64 needs { Ker
     heard
 }
 
-fn Wires.leave(move wires: Wires) needs { std.os.Libc, std.sys.Process } {
+fn Wires.leave(move wires: Wires) needs { Windows, std.os.Libc, std.sys.Process } {
     let Wires { links, jobs, trails, .. } = move wires
     for one in move trails {
         let Trail { child, .. } = move one

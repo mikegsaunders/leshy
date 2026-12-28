@@ -216,6 +216,7 @@ fn Server.answer_to(mut server: Server, caller: u64, message: str) {
 }
 
 fn Server.listen_for(mut server: Server, raw: i32, writing: bool, known: bool) needs { std.sys.Poll } {
+    if std.os.target() is .Windows { return }
     let interest = std.sys.Interest.of(.Readable)
     if writing { interest = interest.with(.Writable) }
     let token = std.sys.Token { raw: raw.to_u64() }
@@ -229,18 +230,19 @@ fn Server.listen_for(mut server: Server, raw: i32, writing: bool, known: bool) n
 }
 
 fn Server.stop_listening(mut server: Server, raw: i32) needs { std.sys.Poll } {
-    if raw < 0i32 { return }
+    if raw < 0i32 || std.os.target() is .Windows { return }
     try { std.sys.Poll.deregister(mut server.poller, raw)? } catch { _ => {} }
 }
 
 fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent: u64, prepared: u64, now: u64) -> Result<(), str> needs {
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
 } {
     let asker = if parent == 0u64 { id } else { parent }
     let launch = Launch { cwd: if launch.cwd == "" { server.home.clone() } else { launch.cwd.clone() }, ..launch.clone() }
     let size = Size { cols: std.num.max(size.cols, 1u16), rows: std.num.max(size.rows, 1u16), ..size }
     let variables = surroundings(launch, server.variables, server.socket, asker, folder_of(server.program), server.browser())
-    let shell = match move open_shell(words_to_start(launch, value_in(variables, "SHELL")), launch.cwd, variables, size) {
+    let shell = match move open_shell(words_to_start(launch, usual_shell(variables)), launch.cwd, variables, size) {
         .Ok(shell) => shell,
         .Err(why) => return .Err("could not start the shell: ${why}"),
     }
@@ -296,7 +298,7 @@ test "only a picture left straight in the temporary folder is tidied away" {
     }
 }
 
-fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u64) needs { std.os.Libc, std.sys.Fs } {
+fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u64) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
     let id = server.sessions[s].id
     server.sessions[s].heard = now
     let watched = server.watchers(id) > 0u64
@@ -334,8 +336,14 @@ fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u
     }
 }
 
-fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
+fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
     let terminal = server.sessions[s].shell.terminal
+    if std.os.target() is .Windows {
+        let heard = server.sessions[s].shell.hear_console()
+        if heard.bytes.len() > 0u64 { server.take_output(s, heard.bytes, now) }
+        if heard.silent { server.sessions[s].silent = true }
+        return
+    }
     let heard = hear_shell(terminal)
     let taken = 0u64
     while !heard.silent && heard.bytes.len() >= PLENTY && taken < MOST_AT_ONCE {
@@ -357,16 +365,16 @@ fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.os.Libc, 
     }
 }
 
-fn Server.see_exit(mut server: Server, s: u64, now: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.see_exit(mut server: Server, s: u64, now: u64) needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Poll } {
     if server.sessions[s].ended_at is .Some(_) { return }
-    let .Some(code) = exit_code(server.sessions[s].shell.pid) else { return }
+    let .Some(code) = server.sessions[s].shell.exit_code() else { return }
     server.sessions[s].ended_at = .Some(now)
     server.sessions[s].code = .Some(code)
     server.stop_listening(server.sessions[s].shell.watch)
     close_raw(mut server.sessions[s].shell.watch)
 }
 
-fn Server.type_into(mut server: Server, s: u64, bytes: [u8]) needs { std.os.Libc } {
+fn Server.type_into(mut server: Server, s: u64, bytes: [u8]) needs { Windows, pty.PtySys, std.os.Libc } {
     server.sessions[s].offer = .None
     let entered = false
     for byte in bytes {
@@ -383,23 +391,23 @@ fn Server.type_into(mut server: Server, s: u64, bytes: [u8]) needs { std.os.Libc
     server.sessions[s].write(bytes)
 }
 
-fn Server.resize(mut server: Server, s: u64, size: Size) needs { Kernel } {
+fn Server.resize(mut server: Server, s: u64, size: Size) needs { pty.PtySys, Kernel } {
     if size == server.sessions[s].size || size.cols == 0u16 || size.rows == 0u16 { return }
     server.sessions[s].size = size
     fit_terminal(mut server.sessions[s].term, size)
     if server.sessions[s].ended_at is .None {
-        let _ = Kernel.resize(server.sessions[s].shell.terminal, cells_of(size), pixels_of(size))
+        server.sessions[s].shell.fit(size)
     }
     server.tell_all(server.sessions[s].id, "{\"resized\":${std.json.encode(size)}}", true)
 }
 
-fn Server.follow_first(mut server: Server, id: u64) needs { Kernel } {
+fn Server.follow_first(mut server: Server, id: u64) needs { pty.PtySys, Kernel } {
     let (s, c) = (server.at(id), server.first_watcher(id))
     if s == NOTHING || c == NOTHING { return }
     if server.callers[c].size is .Some(size) { server.resize(s, size) }
 }
 
-fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { Kernel } {
+fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { pty.PtySys, Kernel } {
     let id = server.sessions[s].id
     server.sessions[s].closing = .None
     if who != "" {
@@ -413,7 +421,7 @@ fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { Kernel } 
     server.follow_first(id)
 }
 
-fn Server.leave(mut server: Server, c: u64) needs { Kernel } {
+fn Server.leave(mut server: Server, c: u64) needs { pty.PtySys, Kernel } {
     let id = server.callers[c].session
     let window = server.callers[c].id
     let waiting: Vec<Glancing> = []
@@ -483,7 +491,7 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
 }
 
-fn Server.run_prepared(mut server: Server, s: u64, wanted: AskWhich, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.run_prepared(mut server: Server, s: u64, wanted: AskWhich, now: u64) needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     for i in 0..server.sessions[s].asks.len() {
         let ask = server.sessions[s].asks[i].ask.clone()
         if ask.id != wanted.ask || ask.running is .Some(_) { continue }
@@ -506,7 +514,7 @@ fn Server.end(mut server: Server, id: u64) {
     if s != NOTHING { server.sessions[s].over = true }
 }
 
-fn Server.grant(mut server: Server, s: u64, wish: Wish, now: u64) -> str needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.grant(mut server: Server, s: u64, wish: Wish, now: u64) -> str needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     let id = server.sessions[s].id
     let side = server.sessions[s].side.clone()
     match wish {
@@ -567,11 +575,13 @@ fn Server.last_closed(server: Server) -> u64 {
     best
 }
 
-fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { Kernel } {
+fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { pty.PtySys, Kernel } {
     if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who) }
 }
 
 fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
+    Windows,
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if is_only(body, "\"list\"") {
@@ -669,6 +679,8 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
 }
 
 fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) needs {
+    Windows,
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
 } {
     let id = server.callers[c].session
@@ -719,6 +731,8 @@ fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) need
 }
 
 fn Server.hear(mut server: Server, c: u64, now: u64) needs {
+    pty.PtySys,
+    Windows,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if read_raw(server.callers[c].socket, mut server.callers[c].arrived) is .None { server.callers[c].gone = true }
@@ -741,17 +755,25 @@ fn Server.hear(mut server: Server, c: u64, now: u64) needs {
     if server.callers[c].gone { server.leave(c) }
 }
 
-fn Server.look_at(mut server: Server, s: u64) needs { Kernel, std.sys.Fs, std.os.Libc } {
-    if server.sessions[s].ended_at is .Some(_) { return }
-    let front = Kernel.front_of(server.sessions[s].shell.terminal)
-    if front <= 0i32 { return }
+fn in_front(shell: Shell, folder: str) -> Option<(i32, Foreground)> needs { Windows, Kernel, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let .Some(front) = front_among(processes_on_windows(), shell.pid.to_u32()) else { return .None }
+        return .Some((front.pid.to_i32(), Foreground { argv: [without_exe(front.name)], folder: folder.clone() }))
+    }
+    let front = Kernel.front_of(shell.terminal)
+    if front <= 0i32 { return .None }
     let argv: Vec<str> = []
     for word in file_text("/proc/${front}/cmdline").split("\0") { argv.push(word.clone()) }
     if argv.len() > 0u64 && argv[argv.len() - 1u64] == "" { forget(mut argv, argv.len() - 1u64) }
-    if argv.len() == 0u64 { return }
+    if argv.len() == 0u64 { return .None }
+    let folder = try { std.sys.Fs.read_link("/proc/${front}/cwd")? } catch { _ => folder.clone() }
+    .Some((front, Foreground { argv, folder }))
+}
+
+fn Server.look_at(mut server: Server, s: u64) needs { pty.PtySys, Windows, Kernel, std.sys.Fs, std.os.Libc } {
+    if server.sessions[s].ended_at is .Some(_) { return }
     let before = server.sessions[s].running.clone()
-    let folder = try { std.sys.Fs.read_link("/proc/${front}/cwd")? } catch { _ => before.folder }
-    let now_running = Foreground { argv, folder }
+    let .Some((front, now_running)) = in_front(server.sessions[s].shell, if before.folder == "" { server.sessions[s].launch.cwd } else { before.folder }) else { return }
     server.sessions[s].front = front
     if now_running == before { return }
     let agent = agent_in(now_running.argv)
@@ -819,7 +841,7 @@ fn Server.catch_up(mut server: Server, s: u64) {
     }
 }
 
-fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.tick(mut server: Server, now: u64) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     for s in 0..server.sessions.len() {
         if server.sessions[s].over { continue }
         let watched = server.watchers(server.sessions[s].id) > 0u64
@@ -864,16 +886,14 @@ fn Server.tick(mut server: Server, now: u64) needs { Kernel, std.os.Libc, std.sy
     }
 }
 
-fn Server.release(mut server: Server, s: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.release(mut server: Server, s: u64) needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Poll } {
     let id = server.sessions[s].id
     if server.sessions[s].ended_at is .None {
         server.sessions[s].shell.hang_up()
-        if exit_code(server.sessions[s].shell.pid) is .None { server.leaving.push(server.sessions[s].shell.pid) }
+        if !(std.os.target() is .Windows) && exit_code(server.sessions[s].shell.pid) is .None { server.leaving.push(server.sessions[s].shell.pid) }
     }
     server.stop_listening(server.sessions[s].shell.terminal)
     server.stop_listening(server.sessions[s].shell.watch)
-    close_raw(mut server.sessions[s].shell.terminal)
-    close_raw(mut server.sessions[s].shell.watch)
     if server.sessions[s].side is .Some(side) { server.end(side.session) }
     let (askers, children): (Vec<u64>, Vec<u64>) = ([], [])
     for each in server.sessions[s].asks {
@@ -885,10 +905,14 @@ fn Server.release(mut server: Server, s: u64) needs { Kernel, std.os.Libc, std.s
     for i in 0..server.callers.len() {
         if server.callers[i].session == id { server.callers[i].leaving = true }
     }
-    forget(mut server.sessions, s)
+    let removed: Option<Held> = try { .Some(server.sessions.remove(s)?) } catch { _ => .None }
+    if move removed is .Some(held) {
+        let Held { shell, .. } = move held
+        close_shell(move shell)
+    }
 }
 
-fn Server.flush(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
+fn Server.flush(mut server: Server) needs { Windows, std.os.Libc, std.sys.Poll } {
     for i in 0..server.callers.len() {
         if server.callers[i].gone || server.callers[i].behind() == 0u64 { continue }
         let end = server.callers[i].unsent.len()
@@ -915,7 +939,7 @@ fn Server.flush(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
     }
 }
 
-fn Server.settle(mut server: Server) needs { Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.settle(mut server: Server) needs { pty.PtySys, Windows, Kernel, std.os.Libc, std.sys.Poll } {
     let s = 0u64
     while s < server.sessions.len() {
         if server.sessions[s].over {
@@ -930,7 +954,7 @@ fn Server.settle(mut server: Server) needs { Kernel, std.os.Libc, std.sys.Poll }
     while c < server.callers.len() {
         if server.callers[c].gone || (server.callers[c].leaving && server.callers[c].behind() == 0u64) {
             server.stop_listening(server.callers[c].socket)
-            close_raw(mut server.callers[c].socket)
+            close_socket(server.callers[c].socket)
             let id = server.callers[c].session
             forget(mut server.callers, c)
             server.follow_first(id)
@@ -940,10 +964,39 @@ fn Server.settle(mut server: Server) needs { Kernel, std.os.Libc, std.sys.Poll }
     }
 }
 
-fn Server.welcome(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
-    let listener = std.os.from_raw(server.listener)
+fn accept_from(listener: i32) -> Option<i32> needs { Windows, std.os.Libc } {
+    if std.os.target() is .Windows { return accept_on_windows(listener) }
+    let listener = std.os.from_raw(listener)
     defer { let _ = std.os.into_raw(move listener) }
-    let raw = try { std.os.into_raw(move std.os.accept_nonblocking(listener)?) } catch { _ => return }
+    try { .Some(std.os.into_raw(move std.os.accept_nonblocking(listener)?)) } catch { _ => .None }
+}
+
+fn Server.listen(mut server: Server, mut events: Vec<std.sys.PollEvent>, patience: u64, now: u64) -> Vec<i32> needs { Windows, std.sys.Poll } {
+    if std.os.target() is .Windows { return server.listen_on_windows(patience, now) }
+    let ready: Vec<i32> = []
+    let _ = try { std.sys.Poll.wait(mut server.poller, mut events, .Some(patience))? } catch { _ => return ready }
+    for event in events { ready.push(event.token.raw.to_i32()) }
+    ready
+}
+
+fn Server.listen_on_windows(server: Server, patience: u64, now: u64) -> Vec<i32> needs { Windows } {
+    let sockets: Vec<(i32, bool)> = [(server.listener, false)]
+    for caller in server.callers { if !caller.gone { sockets.push((caller.socket, caller.held_up)) } }
+    let shells: Vec<i32> = []
+    let least = patience
+    for held in server.sessions {
+        if held.silent || held.shell.terminal < 0i32 { continue }
+        shells.push(held.shell.terminal)
+        let lately = elapsed(std.num.max(held.heard, held.typed), now) < LIVELY_NS
+        least = std.num.min(least, if lately { WHILE_LIVELY_NS } else { WHILE_QUIET_NS })
+    }
+    let ready = heard_on_windows(sockets, (least / 1_000_000u64 + 1u64).to_i32())
+    for shell in shells { ready.push(shell) }
+    ready
+}
+
+fn Server.welcome(mut server: Server) needs { Windows, std.os.Libc, std.sys.Poll } {
+    let .Some(raw) = accept_from(server.listener) else { return }
     keep_through_exec(raw, false)
     server.listen_for(raw, false, false)
     let id = server.number()
@@ -954,6 +1007,8 @@ fn Server.welcome(mut server: Server) needs { std.os.Libc, std.sys.Poll } {
 }
 
 fn Server.take(mut server: Server, raw: i32, now: u64) needs {
+    Windows,
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     if raw == server.listener {
@@ -995,16 +1050,18 @@ fn Server.patience(server: Server, now: u64) -> u64 {
 }
 
 fn Server.run(mut server: Server) needs {
+    Windows,
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
 } {
     let events: Vec<std.sys.PollEvent> = []
     server.busy = std.sys.Clock.now()
     while !server.stopped {
         let patience = server.patience(std.sys.Clock.now())
-        let _ = try { std.sys.Poll.wait(mut server.poller, mut events, .Some(patience))? } catch { _ => 0u64 }
+        let ready = server.listen(mut events, patience, std.sys.Clock.now())
         let now = std.sys.Clock.now()
-        for event in events {
-            server.take(event.token.raw.to_i32(), now)
+        for raw in ready {
+            server.take(raw, now)
             if server.stopped { return }
         }
         for s in 0..server.sessions.len() { server.sessions[s].shell.flush() }

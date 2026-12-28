@@ -46,7 +46,7 @@ fn Server.boxed(server: Server, session: u64) -> str needs { Kernel } {
     "{\"box\":${std.json.encode(Boxed { offer, showing })}}"
 }
 
-fn Server.act(mut server: Server, wanted: Acting, now: u64) -> str needs { Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.act(mut server: Server, wanted: Acting, now: u64) -> str needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     let s = server.at(wanted.session)
     let found: Option<Ask> = .None
     if s != NOTHING {
@@ -78,7 +78,7 @@ fn Server.act(mut server: Server, wanted: Acting, now: u64) -> str needs { Kerne
     "\"done\""
 }
 
-fn Server.take_reply(mut server: Server, c: u64, wanted: Wording, now: u64) needs { std.os.Libc } {
+fn Server.take_reply(mut server: Server, c: u64, wanted: Wording, now: u64) needs { Windows, pty.PtySys, std.os.Libc } {
     let s = server.at(wanted.session)
     let problem = if s == NOTHING {
         NOT_THERE
@@ -101,7 +101,7 @@ fn Server.take_reply(mut server: Server, c: u64, wanted: Wording, now: u64) need
     server.sessions[s].delivery = .Some(Delivery { caller: server.callers[c].id, since: now, entered: false })
 }
 
-fn Server.deliver(mut server: Server, s: u64, now: u64) needs { std.os.Libc } {
+fn Server.deliver(mut server: Server, s: u64, now: u64) needs { Windows, pty.PtySys, std.os.Libc } {
     let .Some(delivery) = server.sessions[s].delivery else { return }
     let (caller, since) = (delivery.caller, delivery.since)
     match delivery.step(read_prompt(server.sessions[s].term), now) {
@@ -123,6 +123,7 @@ fn Server.deliver(mut server: Server, s: u64, now: u64) needs { std.os.Libc } {
 }
 
 fn Server.open_for_phone(mut server: Server, folder: str, size: Size, offer: Option<str>, now: u64) -> str needs {
+    pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll,
 } {
     let id = server.number()
@@ -133,7 +134,7 @@ fn Server.open_for_phone(mut server: Server, folder: str, size: Size, offer: Opt
     "{\"opened\":{\"session\":${id}}}"
 }
 
-fn Server.look_through(mut server: Server, glance: Glance) -> str needs { Kernel } {
+fn Server.look_through(mut server: Server, glance: Glance) -> str needs { pty.PtySys, Kernel } {
     let s = server.at(glance.session)
     if s == NOTHING { return refused("It has ended.") }
     if glance.fit && server.watchers(glance.session) == 0u64 {

@@ -1,0 +1,314 @@
+namespace leshy
+
+const LOCAL_ONLY: i32 = 1i32
+const STREAM: i32 = 1i32
+const NEVER_WAIT: i32 = -2_147_195_266i32
+const WOULD_WAIT: i32 = 10_035i32
+const NO_SOCKET: u64 = 0xffff_ffff_ffff_ffffu64
+const LONGEST_SOCKET_PATH: u64 = 107u64
+const MAY_WRITE: u32 = 0x4000_0000u32
+const OPEN_OR_CREATE: u32 = 4u32
+const EVERY_PROCESS: u32 = 2u32
+const PROCESS_WORDS: u64 = 142u64
+const PROCESS_BYTES: u32 = 568u32
+const LIVELY_NS: u64 = 2_000_000_000u64
+const WHILE_LIVELY_NS: u64 = 2_000_000u64
+const WHILE_QUIET_NS: u64 = 15_000_000u64
+
+@derive(Copy) @repr(transparent)
+struct Place { at: u64 }
+
+shareable extern service Windows {
+    @target(os: "windows")
+    fn open_socket(family: i32, kind: i32, protocol: i32, info: Option<Place>, group: u32, flags: u32) -> u64 = "WSASocketW";
+    @target(os: "windows")
+    fn bind(socket: u64, @ptr address: [u8], length: i32) -> i32 = "bind";
+    @target(os: "windows")
+    fn listen(socket: u64, most: i32) -> i32 = "listen";
+    @target(os: "windows")
+    fn accept(socket: u64, address: Option<Place>, length: Option<Place>) -> u64 = "accept";
+    @target(os: "windows")
+    fn connect(socket: u64, @ptr address: [u8], length: i32) -> i32 = "connect";
+    @target(os: "windows")
+    fn receive(socket: u64, @ptr mut into: [u8], length: i32, flags: i32) -> i32 = "recv";
+    @target(os: "windows")
+    fn send(socket: u64, @ptr bytes: [u8], length: i32, flags: i32) -> i32 = "send";
+    @target(os: "windows")
+    fn close_socket(socket: u64) -> i32 = "closesocket";
+    @target(os: "windows")
+    fn set_waiting(socket: u64, what: i32, mut on: u32) -> i32 = "ioctlsocket";
+    @target(os: "windows")
+    fn wait_for(@ptr mut sockets: [std.sys.WsaPollFd], count: u32, patience: i32) -> i32 = "WSAPoll";
+    @target(os: "windows")
+    fn socket_trouble() -> i32 = "WSAGetLastError";
+    @target(os: "windows")
+    fn open_file(@ptr path: [u16], access: u32, share: u32, security: Option<Place>, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW";
+    @target(os: "windows")
+    fn own_path(module: u64, @ptr mut into: [u16], length: u32) -> u32 = "GetModuleFileNameW";
+    @target(os: "windows")
+    fn own_place(length: u32, @ptr mut into: [u16]) -> u32 = "GetCurrentDirectoryW";
+    @target(os: "windows")
+    fn processes(what: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot";
+    @target(os: "windows")
+    fn first_process(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32FirstW";
+    @target(os: "windows")
+    fn next_process(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW";
+    @target(os: "windows")
+    fn close(handle: u64) -> i32 = "CloseHandle";
+}
+
+struct Running {
+    pid: u32,
+    parent: u32,
+    name: str,
+}
+
+fn socket_address(path: str) -> Option<Vec<u8>> {
+    let name = path.replace("/", "\\")
+    if name.len() == 0u64 || name.len() > LONGEST_SOCKET_PATH { return .None }
+    let address: Vec<u8> = [1u8, 0u8]
+    for i in 0..name.len() { address.push(name.byte(i)) }
+    while address.len() < LONGEST_SOCKET_PATH + 3u64 { address.push(0u8) }
+    .Some(address)
+}
+
+fn new_socket() -> Option<u64> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    try { std.sys.wsa_ensure()? } catch { _ => return .None }
+    let socket = Windows.open_socket(LOCAL_ONLY, STREAM, 0i32, .None, 0u32, std.sys.WIN_WSA_SOCKET_FLAGS)
+    if socket == NO_SOCKET { .None } else { .Some(socket) }
+}
+
+fn dial_on_windows(path: str) -> Option<i32> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let .Some(address) = socket_address(path) else { return .None }
+    let .Some(socket) = new_socket() else { return .None }
+    if Windows.connect(socket, address.view_of(), address.len().to_i32()) == 0i32 { return .Some(socket.to_i32()) }
+    let _ = Windows.close_socket(socket)
+    .None
+}
+
+fn listen_on_windows(path: str) -> Option<i32> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let .Some(address) = socket_address(path) else { return .None }
+    let .Some(socket) = new_socket() else { return .None }
+    if Windows.bind(socket, address.view_of(), address.len().to_i32()) == 0i32 && Windows.listen(socket, 64i32) == 0i32 {
+        return .Some(socket.to_i32())
+    }
+    let _ = Windows.close_socket(socket)
+    .None
+}
+
+fn accept_on_windows(listener: i32) -> Option<i32> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let socket = Windows.accept(listener.to_u64(), .None, .None)
+    if socket == NO_SOCKET { return .None }
+    let on = 1u32
+    let _ = Windows.set_waiting(socket, NEVER_WAIT, mut on)
+    .Some(socket.to_i32())
+}
+
+fn receive_on_windows(socket: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let room: [u8; 65536] = [0u8; 65536]
+    let length = Windows.receive(socket.to_u64(), mut room, 65_536i32, 0i32)
+    if length > 0i32 {
+        into.push_bytes(room[0u64..length.to_u64()])
+        return .Some(length.to_u64())
+    }
+    if length < 0i32 && Windows.socket_trouble() == WOULD_WAIT { .Some(0u64) } else { .None }
+}
+
+fn send_on_windows(socket: i32, bytes: [u8]) -> Option<u64> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let sent = 0u64
+    while sent < bytes.len() {
+        let end = std.num.min(bytes.len(), sent + 65_536u64)
+        let count = Windows.send(socket.to_u64(), bytes[sent..end], (end - sent).to_i32(), 0i32)
+        if count < 0i32 {
+            if Windows.socket_trouble() == WOULD_WAIT { break }
+            return .None
+        }
+        sent += count.to_u64()
+    }
+    .Some(sent)
+}
+
+fn close_on_windows(socket: i32) needs { Windows } {
+    if !(std.os.target() is .Windows) || socket < 0i32 { return }
+    let _ = Windows.close_socket(socket.to_u64())
+}
+
+fn heard_on_windows(sockets: Vec<(i32, bool)>, patience: i32) -> Vec<i32> needs { Windows } {
+    let ready: Vec<i32> = []
+    if !(std.os.target() is .Windows) || sockets.len() == 0u64 { return ready }
+    let waiting: Vec<std.sys.WsaPollFd> = []
+    for (socket, writing) in sockets {
+        let events = if writing { std.sys.WSA_POLLIN | std.sys.WSA_POLLWRNORM } else { std.sys.WSA_POLLIN }
+        waiting.push(std.sys.WsaPollFd.new(socket.to_u64(), events))
+    }
+    let count = waiting.len().to_u32()
+    if Windows.wait_for(mut waiting, count, patience) <= 0i32 { return ready }
+    for one in waiting { if one.revents != 0i16 { ready.push(one.sock.to_i32()) } }
+    ready
+}
+
+fn lock_on_windows(path: str) -> i32 needs { Windows } {
+    if !(std.os.target() is .Windows) { return GONE }
+    let name = std.sys.to_win32_wide_path(path)
+    let file = Windows.open_file(name.view_of(), MAY_WRITE, 0u32, .None, OPEN_OR_CREATE, 0u32, 0u64)
+    if file == NO_SOCKET { GONE } else { file.to_i32() }
+}
+
+fn program_on_windows() -> str needs { Windows } {
+    if !(std.os.target() is .Windows) { return "" }
+    let units: [u16; 1024] = [0u16; 1024]
+    let length = Windows.own_path(0u64, mut units, 1024u32).to_u64()
+    if length == 0u64 || length >= 1024u64 { return "" }
+    try { forward(std.sys.utf16_slice_to_utf8(units[0u64..length])?) } catch { _ => "" }
+}
+
+fn place_on_windows() -> str needs { Windows } {
+    if !(std.os.target() is .Windows) { return "" }
+    let units: [u16; 1024] = [0u16; 1024]
+    let length = Windows.own_place(1024u32, mut units).to_u64()
+    if length == 0u64 || length >= 1024u64 { return "" }
+    try { forward(std.sys.utf16_slice_to_utf8(units[0u64..length])?) } catch { _ => "" }
+}
+
+fn listed(entry: [u32]) -> Running {
+    let units: Vec<u16> = []
+    for i in 0u64..260u64 {
+        let word = entry[11u64 + i / 2u64]
+        let unit = if i % 2u64 == 0u64 { word & 0xffffu32 } else { word >> 16u32 }
+        if unit == 0u32 { break }
+        units.push(unit.to_u16())
+    }
+    Running { pid: entry[2u64], parent: entry[8u64], name: try { std.sys.utf16_to_utf8(units)? } catch { _ => "" } }
+}
+
+fn processes_on_windows() -> Vec<Running> needs { Windows } {
+    let all: Vec<Running> = []
+    if !(std.os.target() is .Windows) { return all }
+    let snapshot = Windows.processes(EVERY_PROCESS, 0u32)
+    if snapshot == NO_SOCKET { return all }
+    let entry: [u32; 142] = [0u32; 142]
+    entry[0u64] = PROCESS_BYTES
+    let more = Windows.first_process(snapshot, mut entry) != 0i32
+    while more {
+        all.push(listed(entry))
+        more = Windows.next_process(snapshot, mut entry) != 0i32
+    }
+    let _ = Windows.close(snapshot)
+    all
+}
+
+fn front_among(all: Vec<Running>, shell: u32) -> Option<Running> {
+    let front = shell
+    let found: Option<Running> = .None
+    for _ in 0u64..32u64 {
+        let next = NOTHING
+        for i in 0..all.len() {
+            if all[i].pid == front && found is .None { found = .Some(Running { pid: all[i].pid, parent: all[i].parent, name: all[i].name.clone() }) }
+            if all[i].parent == front && all[i].pid != front && std.text.lower(all[i].name) != "conhost.exe" { next = i }
+        }
+        if next == NOTHING { break }
+        front = all[next].pid
+        found = .Some(Running { pid: front, parent: all[next].parent, name: all[next].name.clone() })
+    }
+    found
+}
+
+fn without_exe(name: str) -> str {
+    if std.text.lower(name).ends_with(".exe") { name[0u64..name.len() - 4u64].clone() } else { name.clone() }
+}
+
+fn windows_shell(words: Vec<str>, run: Option<str>, asked: bool) -> Vec<str> {
+    let all = words.clone()
+    if !asked { all.push("-NoLogo") }
+    if run is .Some(line) {
+        all.push("-Command")
+        all.push(line.clone())
+    }
+    all
+}
+
+fn open_console(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size: Size) -> Result<Shell, str> needs { pty.PtySys, std.os.Libc } {
+    if !(std.os.target() is .Windows) { return .Err("this is not Windows") }
+    let rest: Vec<str> = []
+    for i in 1u64..words.len() { rest.push(words[i].clone()) }
+    try {
+        let options = pty.SpawnOptions { cwd: folder.clone(), env: .Clear(environment.clone()), size: pty.WinSize.new(size.rows, size.cols) }
+        let console = pty.Pty.spawn(words[0u64], rest.view_of(), options)?
+        let pid = console.process_id().raw().to_i32()
+        let shell = Shell { terminal: pid + 1i32, pid, watch: GONE, unsent: std.bytes.Bytes.new(), console: [] }
+        shell.console.push(move console)
+        .Ok(move shell)
+    } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { "nothing by that name is here" } else { "Windows would not start it" }) }
+}
+
+fn Shell.hear_console(mut shell: Shell) -> Heard needs { pty.PtySys, std.os.Libc } {
+    let bytes = std.bytes.Bytes.new()
+    if shell.console.len() == 0u64 { return Heard { bytes: move bytes, silent: true } }
+    while bytes.len() < MOST_READ {
+        let length = try { shell.console[0u64].read_within(mut bytes, std.time.millis(0i64))? } catch {
+            std.sys.IoError { kind, .. } => return Heard { bytes: move bytes, silent: !(kind is .TimedOut) }
+        }
+        if length == 0u64 { return Heard { bytes: move bytes, silent: true } }
+    }
+    Heard { bytes: move bytes, silent: false }
+}
+
+fn Shell.flush_console(mut shell: Shell) needs { pty.PtySys, std.os.Libc } {
+    if shell.console.len() == 0u64 {
+        shell.unsent.clear()
+        return
+    }
+    let sent = try { shell.console[0u64].write_some(shell.unsent.view_of())? } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock { 0u64 } else { shell.unsent.len() }
+    }
+    drop_front(mut shell.unsent, sent)
+}
+
+fn Shell.fit_console(shell: Shell, size: Size) needs { pty.PtySys } {
+    for i in 0..shell.console.len() { try { shell.console[i].resize(pty.WinSize.new(size.rows, size.cols))? } catch { _ => {} } }
+}
+
+fn Shell.console_code(mut shell: Shell) -> Option<u32> needs { pty.PtySys } {
+    if shell.console.len() == 0u64 { return .Some(1u32) }
+    let .Some(status) = shell.console[0u64].try_wait() else { return .None }
+    .Some(status.code() ?? 1u32)
+}
+
+fn close_consoles(move consoles: Vec<pty.Pty>) needs { pty.PtySys, std.os.Libc } {
+    for console in move consoles { let _ = console.kill_and_close() }
+}
+
+test "a socket's address on Windows is its path in backslashes" {
+    let address = socket_address("C:/Users/anna/6.sock")
+    assert address is .Some(bytes) && bytes.len() == 110u64 && bytes[0u64] == 1u8 && bytes[4u64] == '\\' && bytes[109u64] == 0u8
+    let long = ""
+    for _ in 0u64..120u64 { long.push("a") }
+    assert socket_address(long) is .None && socket_address("") is .None
+}
+
+test "the program in front is the last one started under the shell" {
+    let all: Vec<Running> = [
+        Running { pid: 4u32, parent: 0u32, name: "System" },
+        Running { pid: 8u32, parent: 4u32, name: "pwsh.exe" },
+        Running { pid: 12u32, parent: 8u32, name: "conhost.exe" },
+        Running { pid: 16u32, parent: 8u32, name: "node.exe" },
+        Running { pid: 20u32, parent: 16u32, name: "git.exe" },
+    ]
+    assert front_among(all, 8u32) is .Some(front) && front.pid == 20u32
+    assert front_among(all, 12u32) is .Some(front) && front.name == "conhost.exe"
+    assert front_among(all, 99u32) is .None
+    assert front_among([Running { pid: 8u32, parent: 12u32, name: "a" }, Running { pid: 12u32, parent: 8u32, name: "b" }], 8u32) is .Some(_)
+}
+
+test "a command on Windows runs in PowerShell" {
+    assert windows_shell(["pwsh"], .None, false) == ["pwsh", "-NoLogo"]
+    assert windows_shell(["pwsh"], .Some("ls"), false) == ["pwsh", "-NoLogo", "-Command", "ls"]
+    assert windows_shell(["pwsh", "-NoProfile"], .Some("ls"), true) == ["pwsh", "-NoProfile", "-Command", "ls"]
+    assert without_exe("Node.EXE") == "Node" && without_exe("vim") == "vim"
+}

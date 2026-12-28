@@ -1,6 +1,12 @@
 namespace leshy
 
-const WINDOWS_USAGE: str = "leshy            open the first machine in .ssh/config\nleshy ssh s1     open another machine, which needs leshy too"
+const WINDOWS_USAGE: str = "leshy             open a window on the tabs you left, or a new one
+leshy new         open a window on a new session
+leshy ssh s1      open a tab on another machine, which needs leshy too
+leshy ls          list the sessions
+leshy stop        end every session
+leshy prepare     put a command in front of the person at the terminal
+leshy beside      run a command in a pane beside this session"
 const NOT_YET: u8 = 75u8
 const DISMISSED: u8 = 130u8
 const USAGE: str = "leshy             open a window on the tabs you left, or a new one
@@ -123,7 +129,7 @@ fn own_session() -> Option<(str, u64)> needs { std.sys.Env } {
     if std.sys.Env.var("LESHY_SOCKET") is .Some(socket) { .Some((socket, session)) } else { .None }
 }
 
-fn ask_server(path: str, message: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Process } {
+fn ask_server(path: str, message: str) -> Option<std.bytes.Bytes> needs { Windows, std.os.Libc, std.sys.Process } {
     let .Some(link) = dial(path) else { return .None }
     link.say(message)
     let answer = link.next_message(-1i32)
@@ -157,7 +163,7 @@ fn tell_outcome(reply: std.json.Cursor) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-fn prepare(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn prepare(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if asks_for_help(words) {
         show(HOW_TO_PREPARE)
         return 0u8
@@ -194,11 +200,12 @@ fn prepare(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.
     }
 }
 
-fn here() -> str needs { std.sys.Fs } {
+fn here() -> str needs { Windows, std.sys.Fs } {
+    if std.os.target() is .Windows { return place_on_windows() }
     try { std.sys.Fs.read_link("/proc/self/cwd")? } catch { _ => "/" }
 }
 
-fn beside(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn beside(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if asks_for_help(words) {
         show(HOW_TO_BESIDE)
         return 0u8
@@ -211,11 +218,11 @@ fn beside(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.E
     open_beside(Request { command: word, why: "", cwd: here() })
 }
 
-fn open_beside(request: Request) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+fn open_beside(request: Request) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     ask_beside("{\"open\":${std.json.encode(request)}}")
 }
 
-fn ask_beside(wish: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+fn ask_beside(wish: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     let .Some((socket, session)) = own_session() else {
         return complain("this shell is not inside the terminal, so there is nothing to open it beside")
     }
@@ -230,19 +237,19 @@ fn ask_beside(wish: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env
     complain(why_refused(body))
 }
 
-fn visited(argv: Vec<str>) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+fn visited(argv: Vec<str>) -> bool needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env } {
     let .Some((socket, session)) = own_session() else { return false }
     let answer = ask_server(socket, "{\"visit\":{\"session\":${session},\"argv\":${std.json.encode(argv)}}}")
     answer is .Some(body) && is_only(body, "\"done\"")
 }
 
-fn open_address(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+fn open_address(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     if words.len() != 1u64 { return complain("which address?") }
     if visited(["open", words[0u64].clone()]) { return 0u8 }
     complain("no window is showing this session, so open it yourself:\n${words[0u64]}")
 }
 
-fn go_by_ssh(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Stdio } {
+fn go_by_ssh(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Stdio } {
     let argv: Vec<str> = ["ssh"]
     for word in words { argv.push(word.clone()) }
     if ssh_alias(argv) is .None { return complain("which machine?") }
@@ -253,7 +260,7 @@ fn go_by_ssh(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sy
     complain("could not start ssh")
 }
 
-fn list_sessions(path: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Stdio } {
+fn list_sessions(path: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Stdio } {
     for about in sessions_at(path) {
         let state = if about.open { "open   " } else if about.closing { "closing" } else { "hidden " }
         show("${about.session}  ${state}  ${about.doing}")
@@ -261,19 +268,19 @@ fn list_sessions(path: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.
     0u8
 }
 
-fn stop_server(path: str) -> u8 needs { std.os.Libc, std.sys.Process } {
+fn stop_server(path: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process } {
     let _ = ask_server(path, "\"stop\"")
     0u8
 }
 
-fn pass_through(path: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+fn pass_through(path: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
     try { std.os.write_raw_all(1i32, std.bytes.of_str("${GREETING}${VERSION}\n").view_of())? } catch { _ => return 1u8 }
     renew(path)
     let .Some(link) = reach_own(path) else { return 1u8 }
     let Link { socket, ssh, .. } = move link
     for one in move ssh { one.abort() }
     let raw = GONE
-    for one in move socket { raw = std.os.into_raw(move one) }
+    for one in socket { raw = one }
     defer { close_raw(mut raw) }
     let poller = try { std.sys.Poll.open()? } catch { _ => return 1u8 }
     for one in [0i32, raw] {
