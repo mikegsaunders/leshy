@@ -97,7 +97,7 @@ fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs 
         if held.prepared != 0u64 && held.told_parent && server.watchers(held.id) == 0u64 { finished.push(held.id) }
     }
     for id in finished { server.release(server.at(id)) }
-    if !server.can_move(program) { return }
+    if std.os.target() is .Windows || !server.can_move(program) { return }
     let estate = server.packed(now)
     let memory = Kernel.memory(c"leshy", 0u32)
     if memory < 0i32 { return }
@@ -141,7 +141,7 @@ fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) ne
         let shell = if one.code is .None {
             shell_at(one.terminal, one.pid)
         } else {
-            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new(), console: [] }
+            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
         }
         if one.code is .Some(_) {
             let unused = one.terminal

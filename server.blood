@@ -242,13 +242,17 @@ fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent:
     let launch = Launch { cwd: if launch.cwd == "" { server.home.clone() } else { launch.cwd.clone() }, ..launch.clone() }
     let size = Size { cols: std.num.max(size.cols, 1u16), rows: std.num.max(size.rows, 1u16), ..size }
     let variables = surroundings(launch, server.variables, server.socket, asker, folder_of(server.program), server.browser())
-    let shell = match move open_shell(words_to_start(launch, usual_shell(variables)), launch.cwd, variables, size) {
+    let mark = if std.os.target() is .Windows && launch.shell.len() == 0u64 && launch.run is .None { "${now}" } else { "" }
+    let words = words_to_start(launch, usual_shell(variables))
+    if mark != "" { for word in ["-NoExit", "-Command", tells_folder(mark)] { words.push(word.clone()) } }
+    let shell = match move open_shell(words, launch.cwd, variables, size) {
         .Ok(shell) => shell,
         .Err(why) => return .Err("could not start the shell: ${why}"),
     }
     let note = Noted {
         folder: launch.cwd.clone(), shell: launch.shell.clone(), scrollback: launch.scrollback, run: launch.run.clone(), seen: id,
     }
+    shell.mark = mark
     server.listen_for(shell.terminal, false, false)
     if shell.watch >= 0i32 { server.listen_for(shell.watch, false, false) }
     server.sessions.push(Held {
@@ -773,7 +777,9 @@ fn in_front(shell: Shell, folder: str) -> Option<(i32, Foreground)> needs { Wind
 fn Server.look_at(mut server: Server, s: u64) needs { pty.PtySys, Windows, Kernel, std.sys.Fs, std.os.Libc } {
     if server.sessions[s].ended_at is .Some(_) { return }
     let before = server.sessions[s].running.clone()
-    let .Some((front, now_running)) = in_front(server.sessions[s].shell, if before.folder == "" { server.sessions[s].launch.cwd } else { before.folder }) else { return }
+    let told = told_folder(server.sessions[s].term.cwd(), server.sessions[s].shell.mark)
+    let folder = told ?? (if before.folder == "" { server.sessions[s].launch.cwd.clone() } else { before.folder.clone() })
+    let .Some((front, now_running)) = in_front(server.sessions[s].shell, folder) else { return }
     server.sessions[s].front = front
     if now_running == before { return }
     let agent = agent_in(now_running.argv)

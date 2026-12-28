@@ -66,6 +66,21 @@ Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Conten
 Type 'Get-ChildItem C:/Windows | Select-Object -First 15~'
 Start-Sleep 2
 Shot 'powershell'
+Type 'Set-Location C:/Windows/System32~'
+Start-Sleep 1
+Type '^{]}'
+Start-Sleep 4
+Type 'Set-Content $env:TEMP/leshy-far/folder $PWD.Path~'
+Check 'a new tab opens in the folder of the last' { (Test-Path "$far/folder") -and (Get-Content "$far/folder") -eq 'C:\Windows\System32' }
+Type 'exit~'
+Start-Sleep 2
+Type 'leshy prepare "Set-Content $env:TEMP/leshy-far/asked yes" --why testing~'
+Start-Sleep 3
+Shot 'prepared'
+Check 'a prepared command waits to be agreed' { -not (Test-Path "$far/asked") }
+Type '~'
+Check 'and then runs' { (Test-Path "$far/asked") -and (Get-Content "$far/asked") -eq 'yes' }
+Start-Sleep 2
 Check 'the session is listed' { (& $program ls | Out-String).Trim().Length -gt 0 }
 & $program ls
 $null = $window.CloseMainWindow()

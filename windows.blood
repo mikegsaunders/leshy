@@ -223,6 +223,21 @@ fn without_exe(name: str) -> str {
     if std.text.lower(name).ends_with(".exe") { name[0u64..name.len() - 4u64].clone() } else { name.clone() }
 }
 
+fn tells_folder(mark: str) -> str {
+    "$$global:LeshyPrompt = $$function:prompt; function global:prompt {{ $$said = & $$global:LeshyPrompt; $$at = $$ExecutionContext.SessionState.Path.CurrentLocation; if ($$at.Provider.Name -eq 'FileSystem') {{ [Console]::Write([string][char]27 + ']7;file://${mark}/' + [uri]::EscapeDataString($$at.ProviderPath) + [string][char]7) }}; $$said }}"
+}
+
+fn told_folder(said: str, mark: str) -> Option<str> {
+    let start = "file://${mark}/"
+    if mark == "" || !said.starts_with(start) { return .None }
+    let path = ""
+    try { std.enc.push_percent_decode(mut path, said[start.len()..said.len()])? } catch { _ => return .None }
+    let path = forward(path)
+    if path.len() < 3u64 || path.byte(1u64) != ':' || path.byte(2u64) != '/' || visible(path) != path { return .None }
+    let drive = path.byte(0u64)
+    if (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z') { .Some(path) } else { .None }
+}
+
 fn windows_shell(words: Vec<str>, run: Option<str>, asked: bool) -> Vec<str> {
     let all = words.clone()
     if !asked { all.push("-NoLogo") }
@@ -241,7 +256,7 @@ fn open_console(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size
         let options = pty.SpawnOptions { cwd: folder.clone(), env: .Clear(environment.clone()), size: pty.WinSize.new(size.rows, size.cols) }
         let console = pty.Pty.spawn(words[0u64], rest.view_of(), options)?
         let pid = console.process_id().raw().to_i32()
-        let shell = Shell { terminal: pid + 1i32, pid, watch: GONE, unsent: std.bytes.Bytes.new(), console: [] }
+        let shell = Shell { terminal: pid + 1i32, pid, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
         shell.console.push(move console)
         .Ok(move shell)
     } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { "nothing by that name is here" } else { "Windows would not start it" }) }
@@ -304,6 +319,15 @@ test "the program in front is the last one started under the shell" {
     assert front_among(all, 12u32) is .Some(front) && front.name == "conhost.exe"
     assert front_among(all, 99u32) is .None
     assert front_among([Running { pid: 8u32, parent: 12u32, name: "a" }, Running { pid: 12u32, parent: 8u32, name: "b" }], 8u32) is .Some(_)
+}
+
+test "only the shell itself can say which folder it is in" {
+    assert told_folder("file://77/C%3A%5CUsers%5CAnna%20B", "77") == .Some("C:/Users/Anna B")
+    assert told_folder("file://78/C%3A%5CUsers", "77") is .None
+    assert told_folder("file:///C%3A%5CUsers", "") is .None
+    assert told_folder("file://77/%5C%5Cevil%5Cshare", "77") is .None
+    assert told_folder("file://77/C%3A%5Ca%0Ab", "77") is .None
+    assert tells_folder("77").contains("file://77/") && !tells_folder("77").contains("\"")
 }
 
 test "a command on Windows runs in PowerShell" {

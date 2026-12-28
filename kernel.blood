@@ -7,16 +7,27 @@ const BY_LINE: u32 = 2u32
 const ECHOES: u32 = 8u32
 
 shareable extern service Kernel {
+    @target(os: "linux")
     fn leave_terminal() -> i32 = "setsid";
+    @target(os: "linux")
     fn front_of(terminal: i32) -> i32 = "tcgetpgrp";
+    @target(os: "linux")
     fn signal_group(group: i32, signal: i32) -> i32 = "killpg";
+    @target(os: "linux")
     fn go_to(folder: std.ffi.CStr) -> i32 = "chdir";
+    @target(os: "linux")
     fn memory(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create";
+    @target(os: "linux")
     fn watch(pid: i32, flags: u32) -> i32 = "pidfd_open";
+    @target(os: "linux")
     fn spawn(argv: [u8], cwd: [u8], env: [u8], unset: [u8], clear_env: i32, cells: u32, pixels: u32, mut terminal: i32, mut pid: i32) -> i32 = "blood_pty_spawn";
+    @target(os: "linux")
     fn resize(terminal: i32, cells: u32, pixels: u32) -> i32 = "blood_pty_resize";
+    @target(os: "linux")
     fn ended(pid: i32, mut kind: i32, mut value: u32) -> i32 = "blood_pty_try_wait";
+    @target(os: "linux")
     fn modes(terminal: i32, mut into: Termios) -> i32 = "tcgetattr";
+    @target(os: "linux")
     fn give_back(kept: u64) -> i32 = "malloc_trim";
 }
 
@@ -35,6 +46,7 @@ struct Shell {
     watch: i32,
     unsent: std.bytes.Bytes,
     console: Vec<pty.Pty>,
+    mark: str,
 }
 
 fn typing_in(terminal: i32) -> Typing needs { Kernel } {
@@ -149,12 +161,13 @@ fn open_shell(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size: 
 fn shell_at(terminal: i32, pid: i32) -> Shell needs { Kernel, std.os.Libc } {
     keep_through_exec(terminal, false)
     without_waiting(terminal)
-    let watch = Kernel.watch(pid, 0u32)
+    let watch = if std.os.target() is .Windows { GONE } else { Kernel.watch(pid, 0u32) }
     if watch >= 0i32 { keep_through_exec(watch, false) }
-    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new(), console: [] }
+    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
 }
 
 fn exit_code(pid: i32) -> Option<u32> needs { Kernel } {
+    if std.os.target() is .Windows { return .None }
     let (kind, value) = (0i32, 0u32)
     if Kernel.ended(pid, mut kind, mut value) == 0i32 { return .None }
     .Some(if kind == 1i32 { value } else if kind == 2i32 { 128u32 + value } else { 1u32 })
