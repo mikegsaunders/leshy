@@ -180,6 +180,10 @@ fn App.take_visit(mut app: App, t: u64, argv: Vec<str>, now: u64) {
         return
     }
     if ssh_alias(argv) is .Some(_) {
+        if app.tabs[t].machine.len() > 0u64 {
+            app.tell("another machine can't open ssh from here, so open it yourself", now)
+            return
+        }
         let at = app.open(ssh_again(argv), "", .None)
         app.go_to(at, now)
     }

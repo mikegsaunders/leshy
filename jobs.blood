@@ -40,7 +40,7 @@ fn Wires.fetch(mut wires: Wires, mut app: App, tab: u64, machine: Vec<str>, path
     let there = quoted(if path.starts_with("~/") { path[2u64..path.len()].clone() } else { path.clone() })
     command.args.push("test -f ${there} && head -c ${LARGEST_COPY + 1u64} -- ${there}")
     let place = ssh_alias(machine) ?? ""
-    wires.begin(mut app, command, .Fetch { tab, place, name: last_part(path), document }, now)
+    wires.begin(mut app, command, .Fetch { tab, place, name: safe_name(path), document }, now)
 }
 
 fn Wires.forward(mut wires: Wires, mut app: App, machine: Vec<str>, url: str, there: u64, here: u64, page: u64, tried: bool, now: u64) needs { std.sys.Process } {

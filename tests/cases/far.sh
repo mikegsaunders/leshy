@@ -31,6 +31,11 @@ sleep 2
 run 'echo here > on-far'
 soon "and typed into" says "$far/on-far" here
 shot there
+run 'leshy ssh -oProxyCommand=unwanted pi; echo asked > asked'
+soon "that machine asks for ssh with options" says "$far/asked" asked
+sleep 0.7
+soon "and nothing is run here for it" eval '! grep -q unwanted called'
+shot refused
 touch broken
 kill "$(cat ssh-pid)"
 sleep 1

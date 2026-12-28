@@ -43,6 +43,18 @@ fn opener(address: str) -> std.sys.Command {
     command
 }
 
+fn safe_name(name: str) -> str {
+    let safe = ""
+    for letter in last_part(forward(name)).chars() {
+        safe.push(if letter < 32u32 || letter == 58u32 { "_" } else { std.text.from_scalar(letter) })
+    }
+    if safe == "" || safe == "." || safe == ".." { "copy" } else { safe }
+}
+
+test "a file from another machine cannot choose its folder" {
+    assert safe_name("..\\..\\Documents\\a.pdf") == "a.pdf" && safe_name("..") == "copy" && safe_name("a.md:b.png") == "a.md_b.png"
+}
+
 test "only files that cannot run are opened on Windows" {
     assert opens_safely("C:/Users/mike/Shot.PNG") && !opens_safely("C:/x/setup.exe") && !opens_safely("a.png.lnk")
 }
