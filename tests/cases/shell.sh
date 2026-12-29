@@ -30,5 +30,15 @@ run 'clear'
 sleep 1
 ticks() { awk '{print $14 + $15}' "/proc/$window/stat"; }
 from=$(ticks); sleep 4; echo "ok idle uses $(( ($(ticks) - from) / 4 ))% of a core, $(awk '/VmRSS/{print int($2/1024)}' "/proc/$window/status") MB"
+covers() { shot paper; [ "$(magick "$pictures/paper.png" -fuzz 2% -fill white -opaque "$1" -fill black +opaque white -format '%[fx:int(mean*100)]' info:)" -ge "$2" ]; }
+soon "the window is its own colour" covers '#0a1e24' 90
+run "clear; printf '\\033]11;#304050\\007'"
+soon "a program can change it" covers '#304050' 85
+run "clear; printf '\\033]111\\007'"
+soon "and change it back" covers '#0a1e24' 90
+run "clear; printf '\\033[?5h'"
+soon "or swap ink and paper" covers '#ecf0c1' 85
+run "clear; printf '\\033[?5l'"
+soon "and back" covers '#0a1e24' 90
 run 'exit'
 soon "exit closes the window" gone "$window"

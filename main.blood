@@ -54,6 +54,10 @@ fn underline(app: App, mut v: ui.View<u8>, place: Placed) {
     }
 }
 
+fn on_paper(pane: ui.terminal.PaneState) -> bool {
+    !pane.snap_reverse_video && pane.snap_palette.get(.Background) == vt.Rgb { r: 0x0au8, g: 0x1eu8, b: 0x24u8 }
+}
+
 fn draw(app: App, mut v: ui.View<u8>) {
     let paper = v.style(ui.Style { bg: .Some(colour(PAPER)), clip_children: true })
     v.stack("leshy", ui.Box { style: paper, ..ui.Box.fill() }) { mut v =>
@@ -750,6 +754,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             app.act(at, move actions, true)
             app.screens[at].pane.focused = app.focused && place.wire == app.front()
             app.screens[at].pane.dim_alpha = if place.dim { UNSEEN } else { 0.0 }
+            app.screens[at].pane.bg_alpha = if on_paper(app.screens[at].pane) && !app.boxed(place.wire) { 0.0 } else { 1.0 }
             if app.screens[at].pane.has_pending_media_sync() { app.screens[at].pane.sync_gpu_media(mut window) }
             if app.screens[at].pane.dirty {
                 redraw = true
@@ -758,6 +763,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             if app.boxed(place.wire) && app.used_rows(place.wire) > place.area.rows { app.changed = true }
         }
         refresh(mut app.chrome.pane, app.faces.icons)
+        app.chrome.pane.bg_alpha = 0.0
         refresh(mut app.over.pane, app.faces.icons)
         refresh(mut app.antler.pane, app.faces.icons)
         if redraw || window.has_pending_submit() {
