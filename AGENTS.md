@@ -38,6 +38,7 @@ How it is built:
   reaches from Linux too: it is right when only `d3d12_win.c` fails. GitHub builds and tests it on Windows only when the
   last commit pushed says `[windows]` (`tests/windows/window.ps1`).
 - `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.
+  Windows drops pictures that a program prints, so there `show` hands them to the server, which draws them in the pane beside (`keep_painted`).
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
