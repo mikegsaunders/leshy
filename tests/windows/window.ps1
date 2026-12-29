@@ -150,8 +150,8 @@ Press 'Set-Content $env:TEMP/leshy-far/prompt {(}prompt{)}~'
 Check 'the prompt is the usual one' { (Test-Path "$far/prompt") -and (Get-Content -Raw "$far/prompt") -match '^PS C:.*> ?\s*$' }
 Check 'the shell knows its width' { (Test-Path "$far/size") -and [int](Get-Content "$far/size") -gt 60 }
 Press 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
-Press 'Set-Content $env:TEMP/leshy-far/hidden "{[}$env:LESHY_HIDDEN{]}"~'
-Check 'the shell is not told how leshy started' { (Test-Path "$far/hidden") -and (Get-Content "$far/hidden") -eq '[]' }
+Press 'Test-Path env:LESHY_HIDDEN | Set-Content $env:TEMP/leshy-far/hidden~'
+Check 'the shell is not told how leshy started' { (Test-Path "$far/hidden") -and (Get-Content "$far/hidden") -eq 'False' }
 Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Content "$far/socket") -match '^[0-9]+$' }
 Press 'Get-ChildItem C:/Windows | Select-Object -First 15~'
 Start-Sleep 2
@@ -216,7 +216,10 @@ function Shows($colour) {
 }
 Press 'Set-Location $env:TEMP/leshy-far~'
 Paint 'side one.png' 'Magenta'
-Press 'leshy show "side one.png"~'
+Set-Content "$far/show.ps1" 'leshy show "side one.png"'
+Set-Content "$far/lay.ps1" 'leshy beside "leshy read notes.md"'
+Set-Content "$far/say.ps1" 'cmd /c "leshy beside --read > said.txt"'
+Press './show.ps1~'
 Check 'a picture is shown beside' { Shows 'Magenta' }
 Shot 'picture'
 Paint 'side one.png' 'Lime'
@@ -228,9 +231,9 @@ Press 'Clear-Host~'
 Press 'leshy read notes.md~'
 Start-Sleep 2
 Shot 'read'
-Press 'leshy beside "leshy read notes.md"~'
+Press './lay.ps1~'
 Start-Sleep 3
-Press 'cmd /c "leshy beside --read > said.txt"~'
+Press './say.ps1~'
 Check 'a Markdown file is laid out' { (Test-Path "$far/said.txt") -and (Get-Content -Raw -Encoding utf8 "$far/said.txt") -match "Trees[\s\S]*$([char]0x2022) oak[\s\S]*The end" }
 if (Test-Path "$far/said.txt") { Get-Content -Encoding utf8 "$far/said.txt" }
 Press 'leshy beside --close~'
