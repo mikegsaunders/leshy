@@ -22,7 +22,7 @@ fn Flood.on(flood: Flood, now: u64) -> bool { flood.bytes >= FLOODING && elapsed
 fn Flood.over(flood: Flood, now: u64) -> bool { flood.bytes >= FLOODING && elapsed(flood.at, now) >= CALM_NS }
 
 fn Held.pours(held: Held, now: u64) -> bool {
-    !held.silent && held.flood.on(now) && held.term.modes.screen is .Primary && pictures_as_codes(held.term) == ""
+    !held.silent && held.flood.on(now) && held.term.modes.screen is .Primary && !shows_pictures(held.term)
 }
 
 fn Server.owes_a_screen(server: Server, id: u64) -> bool {

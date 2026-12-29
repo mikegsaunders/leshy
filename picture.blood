@@ -71,6 +71,11 @@ fn pictures_as_codes(term: vt.Terminal) -> str {
     codes
 }
 
+fn shows_pictures(term: vt.Terminal) -> bool {
+    for image in term.sink.kitty.images { if is_placed(term, image.id) { return true } }
+    false
+}
+
 fn drawn_on(term: vt.Terminal) -> str {
     let (best, largest) = (0u32, 0u64)
     for image in term.sink.kitty.images {

@@ -79,22 +79,24 @@ elif kind == "frames":
     how = sys.argv[2]
     wide, tall = 800, 800
     frames = [bytes([shade, 80, 200 - shade, 255]) * (wide * tall) for shade in (0, 60, 120, 180)]
-    coded = [base64.b64encode(frame).decode() for frame in frames]
+    about = f"a=T,f=32,s={wide},v={tall},i=7,p=1,C=1"
+
+    def in_parts(frame):
+        data = base64.b64encode(frame).decode()
+        parts = [data[at:at + 4096] for at in range(0, len(data), 4096)]
+        return ("\x1b[H" + "".join(f"\x1b_G{about + ',' if n == 0 else ''}m={int(n < len(parts) - 1)};{part}\x1b\\" for n, part in enumerate(parts))).encode()
+
+    coded = [in_parts(frame) for frame in frames] if how == "data" else []
     count, slow, until = 0, [], time.monotonic() + 5
     while time.monotonic() < until:
-        about = f"a=T,f=32,s={wide},v={tall},i=7,p=1,C=1"
         if how == "shared":
             name = f"/tty-graphics-protocol-race-{os.getpid()}-{count}"
             with open("/dev/shm" + name, "wb") as f:
                 f.write(frames[count % 4])
-        began = time.monotonic_ns()
-        if how == "shared":
-            whole = f"\x1b_G{about},t=s;{base64.b64encode(name.encode()).decode()}\x1b\\"
+            whole = f"\x1b[H\x1b_G{about},t=s;{base64.b64encode(name.encode()).decode()}\x1b\\".encode()
         else:
-            data = coded[count % 4]
-            parts = [data[at:at + 4096] for at in range(0, len(data), 4096)]
-            whole = "".join(f"\x1b_G{about + ',' if n == 0 else ''}m={int(n < len(parts) - 1)};{part}\x1b\\" for n, part in enumerate(parts))
-        whole = ("\x1b[H" + whole).encode()
+            whole = coded[count % 4]
+        began = time.monotonic_ns()
         at = 0
         while at < len(whole):
             at += os.write(1, whole[at:at + 65536])
@@ -190,9 +192,10 @@ def race(program, out):
 
     def ours():
         found = []
+        names = {program, os.path.realpath(f"/proc/{window.pid}/exe")}
         for path in glob.glob("/proc/[0-9]*/exe"):
             try:
-                if os.readlink(path) == program and f"PLACE={os.environ['PLACE']}".encode() in open(path[:-3] + "environ", "rb").read().split(b"\0"):
+                if os.readlink(path) in names and f"PLACE={os.environ['PLACE']}".encode() in open(path[:-3] + "environ", "rb").read().split(b"\0"):
                     found.append(int(path.split("/")[2]))
             except OSError:
                 pass
@@ -207,7 +210,7 @@ def race(program, out):
 
     def chip():
         engine = {}
-        for path in glob.glob(f"/proc/{window.pid}/fdinfo/*"):
+        for path in [path for pid in ours() for path in glob.glob(f"/proc/{pid}/fdinfo/*")]:
             try:
                 about = dict(line.split(":\t", 1) for line in open(path).read().splitlines() if ":\t" in line)
             except OSError:
@@ -238,9 +241,20 @@ def race(program, out):
         raise AssertionError("no window")
 
     def hide():
-        subprocess.run(["xdotool", "key", "alt+q"])
-        window.wait(timeout=10)
+        nonlocal keeps
+        if keeps:
+            subprocess.run(["xdotool", "key", "alt+q"])
+            try:
+                window.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                keeps = False
+        if not keeps:
+            window.terminate()
+            window.wait(timeout=10)
         time.sleep(0.5)
+
+    def asked(part):
+        return part in os.environ.get("ONLY", "open keys print agent pictures alone").split()
 
     def run(line):
         subprocess.run(["xdotool", "type", "--delay", "6", "--", line])
@@ -255,92 +269,99 @@ def race(program, out):
         time.sleep(0.4)
         return found
 
+    keeps = True
     try:
         window, results["opening, first time (ms)"] = launch()
         focus()
         time.sleep(1)
         results["memory when opened: window (MB)"] = memory().get("window")
         results["memory when opened: server (MB)"] = memory().get("server")
-        again = []
-        for _ in range(3):
+        if asked("open"):
+            again = []
+            for _ in range(3):
+                hide()
+                window, took = launch()
+                again.append(took)
+                focus()
+            results["opening again (ms)"] = statistics.median(again)
+
+        if asked("keys"):
+            run("python3 inside.py keys")
+            wait_for("keys.ready")
+            screen.waits_for(PINK)
+            time.sleep(0.3)
+            pressed, shown = [], []
+            want = GREEN
+            before = busy()
+            random.seed(4)
+            code = screen.x.XKeysymToKeycode(screen.d, ord("a"))
+            for _ in range(100):
+                time.sleep(0.05 + random.random() * 0.05)
+                pressed.append(time.monotonic_ns())
+                screen.key(code)
+                shown.append(screen.waits_for(want, 3))
+                want = PINK if want == GREEN else GREEN
+            results["processor for 100 keys (ms)"] = busy() - before
+            subprocess.run(["xdotool", "key", "q"])
+            heard = [int(n) for n in wait_for("keys.done").split()]
+            delays = sorted((s - p) / 1e6 for s, p in zip(shown, pressed))
+            results["key to program, middle (ms)"] = statistics.median((h - p) / 1e6 for h, p in zip(heard, pressed))
+            results["key to screen, middle (ms)"] = statistics.median(delays)
+            results["key to screen, slowest 5% (ms)"] = delays[94]
+
+            run("clear")
+            time.sleep(1.5)
+            before = busy()
+            time.sleep(5)
+            results["idle (ms of processor a second)"] = (busy() - before) / 5
+
+        if asked("print"):
+            for name, words in (("plain", "50 MB plain"), ("colour", f"{size // 1_000_000} MB colour and symbols")):
+                before = busy()
+                times, seen = [], []
+                for turn in range(3):
+                    run(f"clear; python3 inside.py print {name}")
+                    screen.waits_for(GREEN)
+                    shown = screen.waits_for(PINK)
+                    took, began = map(int, wait_for(f"{name}.done").split())
+                    times.append(took / 1e6)
+                    seen.append((shown - began) / 1e6)
+                    os.remove(f"{name}.done")
+                    time.sleep(0.4)
+                results[f"printing {words} (ms)"] = statistics.median(times)
+                results[f"until {words} is on screen (ms)"] = statistics.median(seen)
+                results[f"processor for {words} (ms)"] = (busy() - before) / 3
+            time.sleep(3)
+            results["memory after printing: window (MB)"] = memory().get("window")
+            results["memory after printing: server (MB)"] = memory().get("server")
+
+        if asked("agent"):
+            run("clear")
+            time.sleep(0.5)
+            before, lit = busy(), chip()
+            run("python3 inside.py agent")
+            wait_for("agent.done")
+            results["an agent working (ms of graphics chip a second)"] = (chip() - lit) / 8
+            results["an agent working (ms of processor a second)"] = (busy() - before) / 8
+
+        if asked("pictures"):
+            for how, words in (("data", "sent as data"), ("shared", "in shared memory")):
+                run(f"clear; python3 inside.py frames {how}")
+                before = busy()
+                said = wait_for(f"{how}.done")
+                subprocess.run(["import", "-window", "root", f"{out}-{how}.png"], stderr=subprocess.DEVNULL)
+                if said.startswith("refused"):
+                    results[f"pictures {words}, a second"] = "refused"
+                    continue
+                results[f"pictures {words}, a second"], results[f"each picture {words} (ms)"] = map(float, said.split())
+                results[f"processor for pictures {words} (ms a second)"] = (busy() - before) / 5
+        if asked("alone") and keeps:
+            run("clear; sleep 2; python3 inside.py print plain")
             hide()
-            window, took = launch()
-            again.append(took)
-            focus()
-        results["opening again, shell still there (ms)"] = statistics.median(again)
-
-        run("python3 inside.py keys")
-        wait_for("keys.ready")
-        screen.waits_for(PINK)
-        time.sleep(0.3)
-        pressed, shown = [], []
-        want = GREEN
-        before = busy()
-        random.seed(4)
-        code = screen.x.XKeysymToKeycode(screen.d, ord("a"))
-        for _ in range(100):
-            time.sleep(0.05 + random.random() * 0.05)
-            pressed.append(time.monotonic_ns())
-            screen.key(code)
-            shown.append(screen.waits_for(want, 3))
-            want = PINK if want == GREEN else GREEN
-        results["processor for 100 keys (ms)"] = busy() - before
-        subprocess.run(["xdotool", "key", "q"])
-        heard = [int(n) for n in wait_for("keys.done").split()]
-        delays = sorted((s - p) / 1e6 for s, p in zip(shown, pressed))
-        results["key to program, middle (ms)"] = statistics.median((h - p) / 1e6 for h, p in zip(heard, pressed))
-        results["key to screen, middle (ms)"] = statistics.median(delays)
-        results["key to screen, slowest 5% (ms)"] = delays[94]
-
-        run("clear")
-        time.sleep(1.5)
-        before = busy()
-        time.sleep(5)
-        results["idle (ms of processor a second)"] = (busy() - before) / 5
-
-        for name, words in (("plain", "50 MB plain"), ("colour", f"{size // 1_000_000} MB colour and symbols")):
             before = busy()
-            times, seen = [], []
-            for turn in range(3):
-                run(f"clear; python3 inside.py print {name}")
-                screen.waits_for(GREEN)
-                shown = screen.waits_for(PINK)
-                took, began = map(int, wait_for(f"{name}.done").split())
-                times.append(took / 1e6)
-                seen.append((shown - began) / 1e6)
-                os.remove(f"{name}.done")
-                time.sleep(0.4)
-            results[f"printing {words} (ms)"] = statistics.median(times)
-            results[f"until {words} is on screen (ms)"] = statistics.median(seen)
-            results[f"processor for {words} (ms)"] = (busy() - before) / 3
-        time.sleep(3)
-        results["memory after printing: window (MB)"] = memory().get("window")
-        results["memory after printing: server (MB)"] = memory().get("server")
-
-        run("clear")
-        time.sleep(0.5)
-        before, lit = busy(), chip()
-        run("python3 inside.py agent")
-        wait_for("agent.done")
-        results["an agent working (ms of graphics chip a second)"] = (chip() - lit) / 8
-        results["an agent working (ms of processor a second)"] = (busy() - before) / 8
-
-        for how, words in (("data", "sent as data"), ("shared", "in shared memory")):
-            run(f"clear; python3 inside.py frames {how}")
-            before = busy()
-            said = wait_for(f"{how}.done")
-            subprocess.run(["import", "-window", "root", f"{out}-{how}.png"], stderr=subprocess.DEVNULL)
-            if said.startswith("refused"):
-                results[f"pictures {words}, a second"] = "refused"
-                continue
-            results[f"pictures {words}, a second"], results[f"each picture {words} (ms)"] = map(float, said.split())
-            results[f"processor for pictures {words} (ms a second)"] = (busy() - before) / 5
-        run("clear; sleep 2; python3 inside.py print plain")
-        hide()
-        before = busy()
-        results["server alone, 50 MB plain (ms)"] = int(wait_for("plain.done").split()[0]) / 1e6
-        results["server alone, processor for it (ms)"] = busy() - before
-        window, results["opening again after that (ms)"] = launch()
+            results["server alone, 50 MB plain (ms)"] = int(wait_for("plain.done").split()[0]) / 1e6
+            results["server alone, processor for it (ms)"] = busy() - before
+            window, results["opening again after that (ms)"] = launch()
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -348,7 +369,8 @@ def race(program, out):
         results["failed"] = f"{type(e).__name__}: {e}"
     with open(f"{out}.json", "w") as f:
         json.dump(results, f, indent=1)
-    subprocess.run([program, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if keeps:
+        subprocess.run([program, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if window.poll() is None:
         window.kill()
     display.send_signal(signal.SIGTERM)

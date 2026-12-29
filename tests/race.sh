@@ -13,7 +13,7 @@ for round in $(seq "${ROUNDS:-2}"); do
     mkdir -p "$place/home/.local/share" "$place/config" "$place/state"
     printf '[Wallet]\nEnabled=false\nFirst Use=false\n' > "$place/config/kwalletrc"
     [ ! -d "$HOME/.local/share/fonts" ] || ln -s "$HOME/.local/share/fonts" "$place/home/.local/share/fonts"
-    env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" PLACE="$place" \
+    env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" PLACE="$place" ONLY="${ONLY:-open keys print agent pictures alone}" \
       XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" XDG_STATE_HOME="$place/state" \
       timeout 90 dbus-run-session kwin_wayland --virtual --no-lockscreen --width 1412 --height 950 \
       --exit-with-session "python3 $PWD/tests/race.py $(realpath "$terminal") $out/$name-$round" \
