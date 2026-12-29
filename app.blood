@@ -152,6 +152,8 @@ struct App {
     held_paste: str,
     focused: bool,
     glass: bool,
+    clear: bool,
+    solid: bool,
     typed: u64,
     arrived: u64,
     glide: Glide,
@@ -220,9 +222,15 @@ fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, 
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces), antler: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
-        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, glass: false,
+        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, glass: false, clear: false, solid: false,
         typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
     }
+}
+
+fn App.sees_through(app: App) -> bool { app.clear || app.glass }
+
+fn App.strength(app: App) -> f32 {
+    if app.solid || !app.sees_through() { 1.0 } else { app.settings.opacity }
 }
 
 fn App.cols(app: App) -> u64 {
@@ -847,6 +855,14 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
             return app.focus_side(!side.focused, now)
         }
         .Fullscreen => app.todo.push(.Fullscreen),
+        .Opacity => {
+            if !app.sees_through() {
+                app.tell("the window can't be see-through here", now)
+                return true
+            }
+            app.solid = !app.solid
+            app.changed = true
+        }
         .Type(which) => app.type_text(app.settings.texts[which].clone()),
         .Call(which) => return app.call(which, now),
     }

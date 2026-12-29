@@ -12,6 +12,8 @@ struct Settings {
     font_size: f32,
     motion: bool,
     glass: bool,
+    opacity: f32,
+    decorations: bool,
     tabs: Side,
     scrollback: u64,
     shell: Vec<str>,
@@ -36,7 +38,7 @@ const SIDES: [(str, Side); 4] = [("bottom", .Bottom), ("left", .Left), ("right",
 
 fn standard_settings(machine: str) -> Settings {
     Settings {
-        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, glass: false, tabs: .Bottom, scrollback: 50_000u64,
+        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, glass: false, opacity: 0.7, decorations: false, tabs: .Bottom, scrollback: 50_000u64,
         shell: [], hosts: [], keys: default_keys(), texts: [], calls: [], source: "", machine: machine.clone(),
     }
 }
@@ -130,6 +132,14 @@ fn read_settings(source: str, machine: str) -> Result<Settings, str> {
             "glass" => {
                 let .Some(glass) = value.as_bool() else { return .Err(wrong) }
                 settings.glass = glass
+            }
+            "opacity" => {
+                let .Some(opacity) = value.as_num() else { return .Err(wrong) }
+                settings.opacity = std.num.clamp(opacity, 0.0, 1.0).to_f32()
+            }
+            "decorations" => {
+                let .Some(decorations) = value.as_bool() else { return .Err(wrong) }
+                settings.decorations = decorations
             }
             "tabs" => {
                 let .Some(side) = side_named(value.to_str() ?? "") else { return .Err("init.lua: tabs is bottom, left, right or machines") }
@@ -308,6 +318,13 @@ test "init.lua changes what it names and leaves the rest" {
         && bound(settings.keys, Chord { ctrl: true, shift: true, key: "p" }) == .Some(Action.Pick)
         && bound(settings.keys, Chord { ctrl: true, key: "g" }) == .Some(Action.Type(0u64)) && settings.texts[0u64] == "git status"
         && settings.motion
+}
+
+test "how solid the window is stays between nothing and all of it" {
+    assert read_settings("return {}", "a") is .Ok(settings) && settings.opacity == 0.7 && !settings.decorations
+    assert read_settings("return { opacity = 3, decorations = true }", "a") is .Ok(settings) && settings.opacity == 1.0 && settings.decorations
+    assert read_settings("return { opacity = -1 }", "a") is .Ok(settings) && settings.opacity == 0.0
+    assert read_settings("return { opacity = \"half\" }", "a") is .Err(_)
 }
 
 test "glass is off until init.lua asks, and can depend on the system" {

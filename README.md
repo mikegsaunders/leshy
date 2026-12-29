@@ -90,7 +90,7 @@ Security tab.
 `blood test` runs the unit tests and `python3 tests/server.py target/leshy` tries the server.
 `python3 tests/wall.py` tries what a web page can reach. `tests/window.sh`
 opens real windows on an unseen screen, and needs KWin (`kwin_wayland`), Xwayland, xdotool, ImageMagick,
-`dbus-run-session` and Ladybird.
+`dbus-run-session`, Python's `dbus` module and Ladybird.
 
 ## Licence
 

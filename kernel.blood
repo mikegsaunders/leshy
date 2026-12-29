@@ -8,6 +8,10 @@ const ECHOES: u32 = 8u32
 
 shareable extern service Kernel {
     @target(os: "linux")
+    fn border(wanted: i32) = "leshy_border";
+    @target(os: "linux")
+    fn clear() -> i32 = "leshy_clear";
+    @target(os: "linux")
     fn leave_terminal() -> i32 = "setsid";
     @target(os: "linux")
     fn front_of(terminal: i32) -> i32 = "tcgetpgrp";

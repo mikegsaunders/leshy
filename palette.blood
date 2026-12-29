@@ -6,7 +6,7 @@ const AROUND: u64 = 5u64
 const AT_THE_TOP: u64 = 3u64
 const NOTHING: u64 = std.u64.MAX
 
-const ACTIONS: [(str, Action); 21] = [
+const ACTIONS: [(str, Action); 22] = [
     ("new tab on this machine", .NewTab),
     ("new tab on this computer", .NewLocalTab),
     ("close the pane beside, or this tab", .Close),
@@ -27,6 +27,7 @@ const ACTIONS: [(str, Action); 21] = [
     ("smaller text", .ZoomOut),
     ("normal text size", .ZoomReset),
     ("full screen", .Fullscreen),
+    ("see through the window, or not", .Opacity),
     ("hide the window, everything keeps running", .Hide),
 ]
 

@@ -14,6 +14,7 @@
 - Alt+W: close the pane beside, or the tab if there is none. Alt+Shift+W: bring a tab back.
 - Ctrl+Alt+, and Ctrl+Alt+.: move between the session and the pane beside it.
 - Ctrl+Shift+C and V: copy and paste. Ctrl with +, - and 0: zoom. Ctrl+Enter: full screen.
+  Ctrl+Shift+O: see through the window, or not.
 - Click a link to open it, or a Markdown file to read it beside. When a program has the mouse,
   use Ctrl+click.
 
@@ -39,8 +40,8 @@
 
 ## Settings
 
-`~/.config/leshy/init.lua` returns a table, all optional. Saving applies it, except `font`,
-which needs a new window, and `scrollback` and `shell`, which need a new tab. A mistake shows
+`~/.config/leshy/init.lua` returns a table, all optional. Saving applies it, except `font` and
+`decorations`, which need a new window, and `scrollback` and `shell`, which need a new tab. A mistake shows
 in the bottom line, and the last working settings stay.
 
 ```lua
@@ -48,6 +49,8 @@ return {
   font = "CaskaydiaCove Nerd Font",
   font_size = machine == "framework" and 16 or 14,
   motion = true,
+  opacity = 0.7,
+  decorations = false,
   glass = false,
   tabs = "bottom",
   scrollback = 50000,
@@ -64,9 +67,13 @@ return {
 ```
 
 - `tabs` is `bottom`, `left`, `right` or `machines`.
-- `glass` lets what is behind the window show through, blurred. It needs Windows 11, and does nothing elsewhere.
+- `opacity` is how solid the background is, from 0 to 1. `Ctrl+Shift+O` switches between that and solid. On Linux it needs
+  Wayland, and on Windows it needs `glass`.
+- `decorations = true` brings back the title bar and border on Wayland. Without them, move and resize the window with
+  your desktop's own shortcuts, such as holding Meta and dragging with the left or right button on KDE.
+- `glass` blurs what is behind the window. It needs Windows 11, and does nothing elsewhere.
 - `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
-  `next_waiting`, `other_pane`, `fullscreen`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
+  `next_waiting`, `other_pane`, `fullscreen`, `opacity`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
   `pane.name`, `pane.remote` and `pane.selection`, and returns an action or nothing.

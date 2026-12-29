@@ -20,7 +20,6 @@ const LAYERS: [str; 4] = ["first", "second", "third", "fourth"]
 const WITHOUT_ICONS: [(str, str); 3] = [("\u{f048b}", "@"), ("\u{f048f}", "×"), ("\u{f04c}", "‖")]
 const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
-const THROUGH_GLASS: f32 = 0.75
 
 fn colour(value: u32) -> ui.Color { ui.terminal.srgb_to_ui(hex(value), 1.0) }
 
@@ -61,7 +60,7 @@ fn on_paper(pane: ui.terminal.PaneState) -> bool {
 }
 
 fn draw(app: App, mut v: ui.View<u8>) {
-    let ground = ui.terminal.srgb_to_ui(hex(PAPER), if app.glass { THROUGH_GLASS } else { 1.0 })
+    let ground = ui.terminal.srgb_to_ui(hex(PAPER), app.strength())
     let paper = v.style(ui.Style { bg: .Some(ground), clip_children: true })
     v.stack("leshy", ui.Box { style: paper, ..ui.Box.fill() }) { mut v =>
         if app.chrome.shown { layer(app, mut v, "chrome", app.chrome.pane, app.chrome.area) }
@@ -620,6 +619,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         limits: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")),
         flooded: false,
     }
+    if !(std.os.target() is .Windows) { Kernel.border(if settings.decorations { 1i32 } else { 0i32 }) }
     let window = ui.Window.open(
         WIDTH, HEIGHT, "leshy", ui.tokens.Theme.Dark,
         ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 },
@@ -650,6 +650,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     if mistake != "" { app.tell(mistake, began) }
     if machine.len() > 0u64 { let _ = app.open(machine, "", .None) } else { first_tab(mut app, wires, afresh) }
     if app.settings.glass { app.todo.push(.Glass) }
+    if !(std.os.target() is .Windows) { app.clear = Kernel.clear() != 0i32 }
     app.look_here(began)
     app.arrange(began)
     carry_out(mut app, mut wires, mut window, choices, began)

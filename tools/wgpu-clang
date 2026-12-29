@@ -1,2 +1,5 @@
 #!/bin/sh
+case " $* " in
+  *"/linux/shell_linux.c "*) set -- -Dstrcmp=leshy_offered -Dui_gpu_create=leshy_gpu "$@" ;;
+esac
 exec clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
