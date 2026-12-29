@@ -61,7 +61,7 @@ fn on_paper(pane: ui.terminal.PaneState) -> bool {
 
 fn draw(app: App, mut v: ui.View<u8>) {
     let ground = ui.terminal.srgb_to_ui(hex(PAPER), app.strength())
-    let paper = v.style(ui.Style { bg: .Some(ground), clip_children: true })
+    let paper = v.style(if std.os.target() is .Windows { ui.Style { bg: .Some(ground), clip_children: true } } else { ui.Style { clip_children: true } })
     v.stack("leshy", ui.Box { style: paper, ..ui.Box.fill() }) { mut v =>
         if app.chrome.shown { layer(app, mut v, "chrome", app.chrome.pane, app.chrome.area) }
         for i in 0..app.places.len() {
@@ -784,6 +784,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         if redraw || window.has_pending_submit() {
             first = false
             scene.invalidate()
+            if !(std.os.target() is .Windows) { Kernel.ground(PAPER, app.strength()) }
             let frame = scene.step_host_with(app, mut window, draw)
             let _ = window.present(mut scene, frame, scene.wants_frame())
             for place in app.places {
