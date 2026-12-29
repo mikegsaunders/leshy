@@ -14,29 +14,45 @@ A Windows version is being tried out: it has only run on GitHub's Windows machin
 You need:
 
 - [Blood](https://blood-lang.org) 0.0.26. Newer versions often break older code.
+
+  ```sh
+  curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+  export PATH="$HOME/.blood/bin:$PATH"
+  ```
+
 - clang and lld, and the development files for a few libraries. On Fedora:
 
   ```sh
-  sudo dnf install clang lld wayland-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel \
+  sudo dnf install git unzip clang lld wayland-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel \
     freetype-devel harfbuzz-devel fontconfig-devel
   ```
 
-- [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) v29.0.1.1, from
-  `wgpu-linux-x86_64-release.zip`: `webgpu.h` and `wgpu.h` go in `/usr/local/include/webgpu`, and
-  `libwgpu_native.so` in `/usr/local/lib`. Blood only accepts headers from system folders.
+- [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) v29.0.1.1, in `/usr/local`,
+  as Blood only accepts headers from system folders:
+
+  ```sh
+  curl -LO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+  unzip wgpu-linux-x86_64-release.zip -d wgpu
+  sudo install -Dm 644 -t /usr/local/include/webgpu wgpu/include/webgpu/*.h
+  sudo install -Dm 755 -t /usr/local/lib wgpu/lib/libwgpu_native.so
+  ```
+
 - For the icons, a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
-  [choose another](docs/using.md#settings).
+  [choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
 
 Then:
 
 ```sh
-blood pkg fetch     # once, after cloning
+git clone https://github.com/mikegsaunders/leshy
+cd leshy
+blood pkg fetch     # once
 ./install.sh
 leshy               # the tabs you left, or a new one
 leshy --help
 ```
 
-`install.sh` puts `leshy` in `~/.local/bin`. If you use Claude Code, it also
+Blood says it "cannot verify Clang default config" while building: that is harmless. `install.sh` puts
+`leshy` in `~/.local/bin`. If you use Claude Code, it also
 adds a skill to `~/.claude/skills/leshy` that tells Claude what it can do inside leshy.
 
 ### Windows

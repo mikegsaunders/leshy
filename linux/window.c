@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <fontconfig/fontconfig.h>
 #include <webgpu/webgpu.h>
 
 enum { WAYLAND = 1 };
@@ -33,6 +34,24 @@ WGPURenderPassEncoder leshy_begin(WGPUCommandEncoder encoder, const WGPURenderPa
     first.clearValue = ground;
     pass.colorAttachments = &first;
     return wgpuCommandEncoderBeginRenderPass(encoder, &pass);
+}
+
+int32_t leshy_has_letter(uint32_t letter) {
+    FcPattern *wanted = FcPatternCreate();
+    FcCharSet *letters = FcCharSetCreate();
+    FcObjectSet *told = FcObjectSetBuild(FC_FAMILY, (char *)0);
+    int32_t found = 0;
+    if (wanted && letters && told && FcCharSetAddChar(letters, letter) && FcPatternAddCharSet(wanted, FC_CHARSET, letters)) {
+        FcFontSet *fonts = FcFontList(NULL, wanted, told);
+        if (fonts) {
+            found = fonts->nfont > 0;
+            FcFontSetDestroy(fonts);
+        }
+    }
+    if (told) FcObjectSetDestroy(told);
+    if (letters) FcCharSetDestroy(letters);
+    if (wanted) FcPatternDestroy(wanted);
+    return found;
 }
 
 int leshy_offered(const char *offer, const char *wanted) {

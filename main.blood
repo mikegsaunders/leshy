@@ -17,6 +17,7 @@ const BUSY_NS: u64 = 50_000_000u64
 const RESTING_NS: u64 = 1_000_000_000u64
 const MOVING_NS: u64 = 30_000_000u64
 const LAYERS: [str; 4] = ["first", "second", "third", "fourth"]
+const MACHINE_ICON: u32 = 0xf048bu32
 const WITHOUT_ICONS: [(str, str); 3] = [("\u{f048b}", "@"), ("\u{f048f}", "×"), ("\u{f04c}", "‖")]
 const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
@@ -98,6 +99,10 @@ fn drawable(text: str, icons: bool) -> Option<str> {
 }
 
 fn has_icons(font: str) -> bool { font.contains("Nerd Font") || font.ends_with(" NF") || font.ends_with(" NFM") || font.ends_with(" NFP") }
+
+fn finds_icons(face: u8, font: str) -> bool needs { Kernel } {
+    if std.os.target() is .Windows { face == REGULAR && has_icons(font) } else { Kernel.has_letter(MACHINE_ICON) != 0i32 }
+}
 
 fn refresh(mut pane: ui.terminal.PaneState, icons: bool) {
     if !pane.has_pending_snapshot() { return }
@@ -632,7 +637,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let face = if window.font(REGULAR, settings.font, 0u8) { REGULAR } else { ui.FACE_MONO }
     let bold = if window.font(BOLD, settings.font, 3u8) { BOLD } else { face }
     let (metrics, font_size) = cell(window, face, settings.font_size)
-    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS), icons: !(std.os.target() is .Windows) || (face == REGULAR && has_icons(settings.font)) }
+    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS), icons: finds_icons(face, settings.font) }
     let began = std.sys.Clock.now()
     let app = new_app(metrics, font_size, move faces, move settings, here, home, began)
     app.recent = chosen.recent.clone()
