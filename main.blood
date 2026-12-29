@@ -595,8 +595,8 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let folder = own_folder(home)
     let path = "${folder}/${VERSION}.sock"
     make_folder(folder)
+    renew(path)
     if !(std.os.target() is .Windows) {
-        renew(path)
         match move reach_own(path) {
             .Some(link) => hang_up(move link),
             .None => return complain("could not start the server"),
@@ -791,7 +791,7 @@ fn on_windows(words: Vec<str>) -> u8 needs {
     forget(mut rest, 0u64)
     match words[0u64] {
         "new" => run(true, []),
-        "server" => serve(.None),
+        "server" => serve(.None, if rest.len() == 2u64 && rest[0u64] == "after" { rest[1u64].clone() } else { "" }),
         "prepare" => prepare(rest),
         "beside" => beside(rest),
         "send" | "fetch" => { provide { std.sys.Signals.Live } { haul(rest, words[0u64] == "send", "") } }
@@ -830,7 +830,7 @@ pub fn main() -> u8 {
         let first = if words.len() > 0u64 { words[0u64].clone() } else { "" }
         let own = "${own_folder(home_folder())}/${VERSION}.sock"
         provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys } {
-            if command == "server" { provide { std.tasks.PoolTasks } { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }) } }
+            if command == "server" { provide { std.tasks.PoolTasks } { return serve(try { .Some(std.num.parse_i32(first)?) } catch { _ => .None }, "") } }
             if command == "pipe" { return pass_through(own) }
             if command == "ssh" { return go_by_ssh(words) }
             if command == "phone" { return talk_to_phone(own) }

@@ -30,6 +30,8 @@ struct Carried {
     note: Noted,
     screen: str,
     page: str = "",
+    keeper: str = "",
+    mark: str = "",
 }
 
 @derive(std.Json)
@@ -59,7 +61,7 @@ fn answered(settled: Settled) -> Answered {
     Answered { id: settled.id, command: settled.command.clone(), outcome }
 }
 
-fn Server.packed(mut server: Server, now: u64) -> Estate {
+fn Server.packed(mut server: Server, now: u64, keeper: str) -> Estate {
     let sessions: Vec<Carried> = []
     for s in 0..server.sessions.len() {
         if server.sessions[s].over || server.sessions[s].launch.passing { continue }
@@ -73,6 +75,7 @@ fn Server.packed(mut server: Server, now: u64) -> Estate {
             terminal: held.shell.terminal, pid: held.shell.pid, code: held.code, offer: held.offer.clone(), answers,
             running: held.running.clone(), front: held.front, closed_for, working: held.doing.working, unseen: held.unseen,
             wants: held.wants, note: held.note.clone(), screen, page: held.page.clone(),
+            keeper: if held.shell.kept.len() > 0u64 { held.shell.kept[0u64].path.clone() } else { keeper.clone() }, mark: held.shell.mark.clone(),
         })
     }
     Estate { next: server.next, lock: server.lock, sessions }
@@ -87,7 +90,7 @@ fn Server.can_move(server: Server, program: Program) -> bool {
     true
 }
 
-fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs {
+fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock,
     pty.PtySys,
     Windows,
     Kernel, std.os.Libc, std.sys.Env, std.sys.Poll, std.sys.ProcSys,
@@ -97,8 +100,17 @@ fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs 
         if held.prepared != 0u64 && held.told_parent && server.watchers(held.id) == 0u64 { finished.push(held.id) }
     }
     for id in finished { server.release(server.at(id)) }
-    if std.os.target() is .Windows || !server.can_move(program) { return }
-    let estate = server.packed(now)
+    if !server.can_move(program) { return }
+    let moving = framed(MESSAGE, std.bytes.of_str("\"moving\"").view_of())
+    if std.os.target() is .Windows {
+        if write_raw(server.callers[c].socket, moving.view_of()) is .None { return }
+        if move server.pass_on(program, now) is .Some(keeper) {
+            server.keeper.push(move keeper)
+            server.stopped = true
+        }
+        return
+    }
+    let estate = server.packed(now, "")
     let memory = Kernel.memory(c"leshy", 0u32)
     if memory < 0i32 { return }
     defer { close_raw(mut memory) }
@@ -108,7 +120,6 @@ fn Server.move_to(mut server: Server, program: Program, c: u64, now: u64) needs 
         true
     } catch { _ => false }
     if !written { return }
-    let moving = framed(MESSAGE, std.bytes.of_str("\"moving\"").view_of())
     if write_raw(server.callers[c].socket, moving.view_of()) is .None { return }
     for held in server.sessions { keep_through_exec(held.shell.terminal, true) }
     keep_through_exec(server.lock, true)
@@ -136,14 +147,14 @@ fn handed_over(raw: i32) -> Option<Estate> needs { std.os.Libc } {
     }
 }
 
-fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) needs { Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.carry_on(mut server: Server, move sessions: Vec<Carried>, now: u64) needs { Windows, std.sys.Clock, Kernel, std.os.Libc, std.sys.Poll } {
     for one in sessions {
         let shell = if one.code is .None {
-            shell_at(one.terminal, one.pid)
+            if std.os.target() is .Windows { kept_shell(one.keeper, one.pid, one.mark) } else { shell_at(one.terminal, one.pid) }
         } else {
-            Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
+            no_shell()
         }
-        if one.code is .Some(_) {
+        if one.code is .Some(_) && !(std.os.target() is .Windows) {
             let unused = one.terminal
             close_raw(mut unused)
         }

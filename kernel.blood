@@ -47,6 +47,7 @@ struct Shell {
     unsent: std.bytes.Bytes,
     console: Vec<pty.Pty>,
     mark: str,
+    kept: Vec<Lent>,
 }
 
 fn typing_in(terminal: i32) -> Typing needs { Kernel } {
@@ -163,7 +164,7 @@ fn shell_at(terminal: i32, pid: i32) -> Shell needs { Kernel, std.os.Libc } {
     without_waiting(terminal)
     let watch = if std.os.target() is .Windows { GONE } else { Kernel.watch(pid, 0u32) }
     if watch >= 0i32 { keep_through_exec(watch, false) }
-    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
+    Shell { terminal, pid, watch, unsent: std.bytes.Bytes.new(), console: [], mark: "", kept: [] }
 }
 
 fn exit_code(pid: i32) -> Option<u32> needs { Kernel } {
@@ -178,7 +179,7 @@ fn Shell.exit_code(mut shell: Shell) -> Option<u32> needs { pty.PtySys, Kernel }
     exit_code(shell.pid)
 }
 
-fn Shell.fit(shell: Shell, size: Size) needs { pty.PtySys, Kernel } {
+fn Shell.fit(mut shell: Shell, size: Size) needs { Windows, pty.PtySys, Kernel, std.os.Libc } {
     if std.os.target() is .Windows {
         shell.fit_console(size)
         return
@@ -186,9 +187,10 @@ fn Shell.fit(shell: Shell, size: Size) needs { pty.PtySys, Kernel } {
     let _ = Kernel.resize(shell.terminal, cells_of(size), pixels_of(size))
 }
 
-fn close_shell(move shell: Shell) needs { pty.PtySys, std.os.Libc } {
-    let Shell { terminal, watch, console, .. } = move shell
+fn close_shell(move shell: Shell) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Process } {
+    let Shell { terminal, watch, console, kept, .. } = move shell
     close_consoles(move console)
+    let_go(move kept, true)
     if std.os.target() is .Windows { return }
     close_raw(mut terminal)
     close_raw(mut watch)

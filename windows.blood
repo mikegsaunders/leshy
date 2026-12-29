@@ -7,6 +7,8 @@ const WOULD_WAIT: i32 = 10_035i32
 const NO_SOCKET: u64 = 0xffff_ffff_ffff_ffffu64
 const LONGEST_SOCKET_PATH: u64 = 107u64
 const MAY_WRITE: u32 = 0x4000_0000u32
+const SAME_ACCESS: u32 = 2u32
+const MAY_PASS_HANDLES: u32 = 0x40u32
 const OPEN_OR_CREATE: u32 = 4u32
 const EVERY_PROCESS: u32 = 2u32
 const PROCESS_WORDS: u64 = 142u64
@@ -60,6 +62,14 @@ shareable extern service Windows {
     fn next_process(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW";
     @target(os: "windows")
     fn close(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows")
+    fn pid() -> u32 = "GetCurrentProcessId";
+    @target(os: "windows")
+    fn this_process() -> u64 = "GetCurrentProcess";
+    @target(os: "windows")
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    @target(os: "windows")
+    fn pass_handle(from: u64, handle: u64, to: u64, mut given: u64, access: u32, inherit: i32, options: u32) -> i32 = "DuplicateHandle";
     @target(os: "windows")
     fn standard(which: i32) -> u64 = "GetStdHandle";
     @target(os: "windows")
@@ -251,6 +261,25 @@ fn lock_on_windows(path: str) -> i32 needs { Windows } {
     if file == NO_SOCKET { GONE } else { file.to_i32() }
 }
 
+fn own_pid() -> u32 needs { Windows } {
+    if std.os.target() is .Windows { Windows.pid() } else { 0u32 }
+}
+
+fn given_on_windows(handle: i32, pid: u32) -> Option<i32> needs { Windows } {
+    if !(std.os.target() is .Windows) || handle < 0i32 { return .None }
+    let other = Windows.open_process(MAY_PASS_HANDLES, 0i32, pid)
+    if other == 0u64 { return .None }
+    let given = 0u64
+    let passed = Windows.pass_handle(Windows.this_process(), handle.to_u64(), other, mut given, 0u32, 0i32, SAME_ACCESS)
+    let _ = Windows.close(other)
+    if passed == 0i32 || given == 0u64 { .None } else { .Some(given.to_i32()) }
+}
+
+fn close_handle(handle: i32) needs { Windows } {
+    if !(std.os.target() is .Windows) || handle < 0i32 { return }
+    let _ = Windows.close(handle.to_u64())
+}
+
 fn program_on_windows() -> str needs { Windows } {
     if !(std.os.target() is .Windows) { return "" }
     let units: [u16; 1024] = [0u16; 1024]
@@ -347,13 +376,14 @@ fn open_console(words: Vec<str>, folder: str, environment: Vec<(str, str)>, size
         let options = pty.SpawnOptions { cwd: folder.clone(), env: .Clear(environment.clone()), size: pty.WinSize.new(size.rows, size.cols) }
         let console = pty.Pty.spawn(words[0u64], rest.view_of(), options)?
         let pid = console.process_id().raw().to_i32()
-        let shell = Shell { terminal: pid + 1i32, pid, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "" }
+        let shell = Shell { terminal: pid + 1i32, pid, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "", kept: [] }
         shell.console.push(move console)
         .Ok(move shell)
     } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { "nothing by that name is here" } else { "Windows would not start it" }) }
 }
 
-fn Shell.hear_console(mut shell: Shell) -> Heard needs { pty.PtySys, std.os.Libc } {
+fn Shell.hear_console(mut shell: Shell) -> Heard needs { Windows, pty.PtySys, std.os.Libc } {
+    if shell.kept.len() > 0u64 { return shell.hear_kept() }
     let bytes = std.bytes.Bytes.new()
     if shell.console.len() == 0u64 { return Heard { bytes: move bytes, silent: true } }
     while bytes.len() < MOST_READ {
@@ -365,7 +395,11 @@ fn Shell.hear_console(mut shell: Shell) -> Heard needs { pty.PtySys, std.os.Libc
     Heard { bytes: move bytes, silent: false }
 }
 
-fn Shell.flush_console(mut shell: Shell) needs { pty.PtySys, std.os.Libc } {
+fn Shell.flush_console(mut shell: Shell) needs { Windows, pty.PtySys, std.os.Libc } {
+    for i in 0..shell.kept.len() {
+        shell.kept[i].link.tell(OUTPUT, shell.unsent.view_of())
+        shell.unsent.clear()
+    }
     if shell.console.len() == 0u64 {
         shell.unsent.clear()
         return
@@ -376,11 +410,13 @@ fn Shell.flush_console(mut shell: Shell) needs { pty.PtySys, std.os.Libc } {
     drop_front(mut shell.unsent, sent)
 }
 
-fn Shell.fit_console(shell: Shell, size: Size) needs { pty.PtySys } {
+fn Shell.fit_console(mut shell: Shell, size: Size) needs { Windows, pty.PtySys, std.os.Libc } {
+    for i in 0..shell.kept.len() { shell.kept[i].link.say("{\"size\":${std.json.encode(size)}}") }
     for i in 0..shell.console.len() { try { shell.console[i].resize(pty.WinSize.new(size.rows, size.cols))? } catch { _ => {} } }
 }
 
 fn Shell.console_code(mut shell: Shell) -> Option<u32> needs { pty.PtySys } {
+    if shell.kept.len() > 0u64 { return shell.kept[0u64].code }
     if shell.console.len() == 0u64 { return .Some(1u32) }
     let .Some(status) = shell.console[0u64].try_wait() else { return .None }
     .Some(status.code() ?? 1u32)

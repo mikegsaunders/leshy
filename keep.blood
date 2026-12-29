@@ -1,0 +1,392 @@
+namespace leshy
+
+const MOST_WAITING: u64 = 4_194_304u64
+const ALONE_NS: u64 = 60_000_000_000u64
+const TAKING_OVER_NS: u64 = 15_000_000_000u64
+const MOST_TRIES: u64 = 250u64
+
+@derive(std.Json)
+struct Handle {
+    lock: i32,
+}
+
+@derive(std.Json)
+struct Holding {
+    hold: Option<i32> = .None,
+    size: Option<Size> = .None,
+    ready: Option<u32> = .None,
+    word: str = "",
+}
+
+@derive(std.Json)
+struct Heeded {
+    code: Option<u32> = .None,
+    paused: bool = false,
+}
+
+struct Lent {
+    link: Link,
+    path: str,
+    code: Option<u32>,
+    paused: bool,
+}
+
+struct Holder {
+    socket: i32,
+    pid: i32,
+    arrived: std.bytes.Bytes,
+    unsent: std.bytes.Bytes,
+    gone: bool,
+}
+
+struct Keeping {
+    shell: Shell,
+    holder: i32,
+    alone: u64,
+    heard: u64,
+    paused: bool,
+    silent: bool,
+    told: bool,
+}
+
+struct Keeper {
+    path: str,
+    listener: i32,
+    estate: str,
+    shells: Vec<Keeping>,
+    holders: Vec<Holder>,
+    ready: Option<u32>,
+}
+
+fn no_shell() -> Shell {
+    Shell { terminal: GONE, pid: GONE, watch: GONE, unsent: std.bytes.Bytes.new(), console: [], mark: "", kept: [] }
+}
+
+fn Holder.tell(mut holder: Holder, kind: u8, body: [u8]) {
+    let frame = framed(kind, body)
+    holder.unsent.push_bytes(frame.view_of())
+}
+
+fn Holder.say(mut holder: Holder, message: str) { holder.tell(MESSAGE, std.bytes.of_str(message).view_of()) }
+
+fn Keeper.shell_of(keeper: Keeper, pid: i32) -> u64 {
+    for i in 0..keeper.shells.len() { if keeper.shells[i].shell.pid == pid { return i } }
+    NOTHING
+}
+
+fn Keeper.heed(mut keeper: Keeper, h: u64, frame: Frame, now: u64) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Process } {
+    let k = if keeper.holders[h].pid == GONE { NOTHING } else { keeper.shell_of(keeper.holders[h].pid) }
+    if frame.kind == OUTPUT {
+        if k != NOTHING {
+            keeper.shells[k].shell.unsent.push_bytes(frame.body.view_of())
+            keeper.shells[k].heard = now
+        }
+        return
+    }
+    let wanted = try { std.json.decode_bytes<Holding>(frame.body.view_of())? } catch { _ => return }
+    if wanted.ready is .Some(pid) { keeper.ready = .Some(pid) }
+    if wanted.word == "estate" { keeper.holders[h].say(keeper.estate) }
+    if wanted.hold is .Some(pid) {
+        let k = keeper.shell_of(pid)
+        if k == NOTHING {
+            keeper.holders[h].gone = true
+            return
+        }
+        keeper.holders[h].pid = pid
+        for other in 0..keeper.holders.len() { if other != h && keeper.holders[other].pid == pid { keeper.holders[other].gone = true } }
+        keeper.shells[k].holder = keeper.holders[h].socket
+        keeper.shells[k].paused = false
+        keeper.shells[k].told = false
+        return
+    }
+    if k == NOTHING { return }
+    if wanted.size is .Some(size) { keeper.shells[k].shell.fit(size) }
+    if wanted.word == "pause" {
+        keeper.shells[k].paused = true
+        keeper.holders[h].say("{\"paused\":true}")
+    }
+    if wanted.word == "carry on" { keeper.shells[k].paused = false }
+    if wanted.word == "end" {
+        let ended: Option<Keeping> = try { .Some(keeper.shells.remove(k)?) } catch { _ => .None }
+        if move ended is .Some(ended) {
+            let Keeping { shell, .. } = move ended
+            close_shell(move shell)
+        }
+        keeper.holders[h].gone = true
+    }
+}
+
+fn Keeper.hear(mut keeper: Keeper, h: u64, now: u64) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Process } {
+    if read_raw(keeper.holders[h].socket, mut keeper.holders[h].arrived) is .None { keeper.holders[h].gone = true }
+    let at = 0u64
+    loop {
+        let next = try { next_frame(keeper.holders[h].arrived, mut at)? } catch {
+            _ => {
+                keeper.holders[h].gone = true
+                .None
+            }
+        }
+        let .Some(frame) = move next else { break }
+        keeper.heed(h, frame, now)
+    }
+    drop_front(mut keeper.holders[h].arrived, at)
+}
+
+fn Keeper.pump(mut keeper: Keeper, now: u64) needs { Windows, pty.PtySys, Kernel, std.os.Libc } {
+    for k in 0..keeper.shells.len() {
+        keeper.shells[k].shell.flush()
+        let h = NOTHING
+        for i in 0..keeper.holders.len() {
+            if keeper.holders[i].socket == keeper.shells[k].holder && !keeper.holders[i].gone { h = i }
+        }
+        if h == NOTHING {
+            if keeper.shells[k].alone == 0u64 { keeper.shells[k].alone = now }
+            continue
+        }
+        keeper.shells[k].alone = 0u64
+        if keeper.shells[k].paused || keeper.holders[h].unsent.len() >= MOST_WAITING { continue }
+        if !keeper.shells[k].silent {
+            let heard = keeper.shells[k].shell.hear_console()
+            if heard.bytes.len() > 0u64 {
+                keeper.shells[k].heard = now
+                keeper.holders[h].tell(OUTPUT, heard.bytes.view_of())
+            }
+            if heard.silent { keeper.shells[k].silent = true }
+        }
+        if keeper.shells[k].silent && !keeper.shells[k].told && keeper.shells[k].shell.console_code() is .Some(code) {
+            keeper.shells[k].told = true
+            keeper.holders[h].say("{\"code\":${code}}")
+        }
+    }
+}
+
+fn Keeper.flush(mut keeper: Keeper) needs { Windows, std.os.Libc } {
+    for h in 0..keeper.holders.len() {
+        if keeper.holders[h].gone || keeper.holders[h].unsent.len() == 0u64 { continue }
+        match write_raw(keeper.holders[h].socket, keeper.holders[h].unsent.view_of()) {
+            .Some(sent) => drop_front(mut keeper.holders[h].unsent, sent),
+            .None => { keeper.holders[h].gone = true }
+        }
+    }
+}
+
+fn Keeper.tidy(mut keeper: Keeper, now: u64) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Process } {
+    for k in 0..keeper.shells.len() {
+        if keeper.shells[k].alone == 0u64 || elapsed(keeper.shells[k].alone, now) < ALONE_NS { continue }
+        let left: Option<Keeping> = try { .Some(keeper.shells.remove(k)?) } catch { _ => .None }
+        if move left is .Some(left) {
+            let Keeping { shell, .. } = move left
+            close_shell(move shell)
+        }
+        break
+    }
+    let h = 0u64
+    while h < keeper.holders.len() {
+        if keeper.holders[h].gone {
+            for k in 0..keeper.shells.len() {
+                if keeper.shells[k].holder == keeper.holders[h].socket { keeper.shells[k].holder = GONE }
+            }
+            close_socket(keeper.holders[h].socket)
+            forget(mut keeper.holders, h)
+        } else {
+            h += 1u64
+        }
+    }
+}
+
+fn Keeper.turn(mut keeper: Keeper, giving: bool) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    let began = std.sys.Clock.now()
+    let sockets: Vec<(i32, bool)> = [(keeper.listener, false)]
+    for holder in keeper.holders { sockets.push((holder.socket, holder.unsent.len() > 0u64)) }
+    let patience = if giving { 15i32 } else { 100i32 }
+    if giving {
+        for one in keeper.shells { if elapsed(one.heard, began) < LIVELY_NS { patience = 2i32 } }
+    }
+    let ready = heard_on_windows(sockets, patience)
+    let now = std.sys.Clock.now()
+    for raw in ready {
+        if raw == keeper.listener {
+            if accept_from(keeper.listener) is .Some(socket) {
+                keeper.holders.push(Holder { socket, pid: GONE, arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), gone: false })
+            }
+            continue
+        }
+        for h in 0..keeper.holders.len() {
+            if keeper.holders[h].socket == raw && !keeper.holders[h].gone {
+                keeper.hear(h, now)
+                break
+            }
+        }
+    }
+    if giving { keeper.pump(now) }
+    keeper.flush()
+    keeper.tidy(now)
+}
+
+fn close_all(move shells: Vec<Keeping>) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Process } {
+    for one in move shells {
+        let Keeping { shell, .. } = move one
+        close_shell(move shell)
+    }
+}
+
+fn keep_shells(move keeper: Keeper) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    while keeper.shells.len() > 0u64 { keeper.turn(true) }
+    let Keeper { path, listener, holders, shells, .. } = move keeper
+    close_all(move shells)
+    for holder in holders { close_socket(holder.socket) }
+    close_socket(listener)
+    try { std.sys.Fs.remove(path)? } catch { _ => {} }
+}
+
+fn Shell.pause(mut shell: Shell) -> bool needs { Windows, std.os.Libc } {
+    for i in 0..shell.kept.len() {
+        shell.kept[i].paused = false
+        shell.kept[i].link.say("{\"word\":\"pause\"}")
+    }
+    shell.kept.len() > 0u64
+}
+
+fn Shell.hear_kept(mut shell: Shell) -> Heard needs { Windows, std.os.Libc } {
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < MOST_READ {
+        let length = shell.kept[0u64].link.hear()
+        for frame in shell.kept[0u64].link.frames(EVERY) {
+            if frame.kind == OUTPUT {
+                bytes.push_bytes(frame.body.view_of())
+                continue
+            }
+            let told = try { std.json.decode_bytes<Heeded>(frame.body.view_of())? } catch { _ => Heeded {} }
+            if told.paused { shell.kept[0u64].paused = true }
+            if told.code is .Some(code) { shell.kept[0u64].code = .Some(code) }
+        }
+        if length == 0u64 { break }
+    }
+    if shell.kept[0u64].link.ended && shell.kept[0u64].code is .None { shell.kept[0u64].code = .Some(1u32) }
+    let silent = shell.kept[0u64].code is .Some(_)
+    Heard { bytes: move bytes, silent }
+}
+
+fn kept_shell(path: str, pid: i32, mark: str) -> Shell needs { Windows, std.os.Libc, std.sys.Clock } {
+    let shell = no_shell()
+    for _ in 0u64..MOST_TRIES {
+        match move dial(path) {
+            .Some(link) => {
+                link.say("{\"hold\":${pid}}")
+                shell.kept.push(Lent { link: move link, path: path.clone(), code: .None, paused: false })
+                shell.terminal = pid + 1i32
+                shell.pid = pid
+                shell.mark = mark.clone()
+                return shell
+            }
+            .None => std.sys.Clock.sleep(std.time.millis(20i64)),
+        }
+    }
+    shell
+}
+
+fn let_go(move kept: Vec<Lent>, ends: bool) needs { Windows, std.os.Libc, std.sys.Process } {
+    for one in move kept {
+        let Lent { link, .. } = move one
+        if ends { link.say("{\"word\":\"end\"}") }
+        hang_up(move link)
+    }
+}
+
+fn Server.quieten(mut server: Server) -> bool needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    for s in 0..server.sessions.len() {
+        server.sessions[s].shell.flush()
+        if server.sessions[s].silent || !server.sessions[s].shell.pause() { continue }
+        let began = std.sys.Clock.now()
+        while !server.sessions[s].shell.kept[0u64].paused {
+            let now = std.sys.Clock.now()
+            if server.sessions[s].silent || elapsed(began, now) > LIVELY_NS { return false }
+            let _ = server.sessions[s].shell.kept[0u64].link.wait(20i32)
+            let heard = server.sessions[s].shell.hear_kept()
+            if heard.bytes.len() > 0u64 { server.take_output(s, heard.bytes, now) }
+            if heard.silent { server.sessions[s].silent = true }
+        }
+    }
+    true
+}
+
+fn Server.unquieten(mut server: Server) needs { Windows, std.os.Libc } {
+    for s in 0..server.sessions.len() {
+        for i in 0..server.sessions[s].shell.kept.len() { server.sessions[s].shell.kept[i].link.say("{\"word\":\"carry on\"}") }
+    }
+}
+
+fn Server.pass_on(mut server: Server, program: Program, now: u64) -> Option<Keeper> needs {
+    Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Process,
+} {
+    let path = "${server.folder}/${now / 1_000_000u64}.keep"
+    try { std.sys.Fs.remove(path)? } catch { _ => {} }
+    let .Some(listener) = listen_at(path) else { return .None }
+    if !server.quieten() {
+        server.unquieten()
+        close_socket(listener)
+        try { std.sys.Fs.remove(path)? } catch { _ => {} }
+        return .None
+    }
+    let keeper = Keeper { path: path.clone(), listener, estate: std.json.encode(server.packed(now, path)), shells: [], holders: [], ready: .None }
+    if start_server(program.path, ["server", "after", path.clone()]) {
+        let began = std.sys.Clock.now()
+        while keeper.ready is .None && elapsed(began, std.sys.Clock.now()) < TAKING_OVER_NS { keeper.turn(false) }
+    }
+    let given: Option<i32> = if keeper.ready is .Some(pid) { given_on_windows(server.lock, pid) } else { .None }
+    let .Some(lock) = given else {
+        server.unquieten()
+        let Keeper { holders, shells, .. } = move keeper
+        close_all(move shells)
+        for holder in holders { close_socket(holder.socket) }
+        close_socket(listener)
+        try { std.sys.Fs.remove(path)? } catch { _ => {} }
+        return .None
+    }
+    for caller in server.callers { close_socket(caller.socket) }
+    server.callers = []
+    close_socket(server.listener)
+    close_handle(server.lock)
+    for s in 0..server.sessions.len() {
+        let shell = std.mem.replace(mut server.sessions[s].shell, no_shell())
+        if shell.console.len() > 0u64 && server.sessions[s].code is .None {
+            keeper.shells.push(Keeping { shell: move shell, holder: GONE, alone: now, heard: now, paused: false, silent: false, told: false })
+        } else {
+            let Shell { console, kept, .. } = move shell
+            close_consoles(move console)
+            let_go(move kept, false)
+        }
+    }
+    for h in 0..keeper.holders.len() { keeper.holders[h].say("{\"lock\":${lock}}") }
+    keeper.flush()
+    keeper.estate = ""
+    .Some(move keeper)
+}
+
+fn estate_from(path: str) -> Option<Estate> needs { Windows, std.os.Libc, std.sys.Process } {
+    let .Some(link) = dial(path) else { return .None }
+    link.say("{\"word\":\"estate\"}")
+    let estate: Option<Estate> = .None
+    if link.next_message(10_000i32) is .Some(body) {
+        estate = try { .Some(std.json.decode_bytes<Estate>(body.view_of())?) } catch { _ => .None }
+    }
+    if estate is .Some(_) {
+        link.say("{\"ready\":${own_pid()}}")
+        let lock: Option<i32> = .None
+        if link.next_message(10_000i32) is .Some(body) {
+            lock = try { .Some(std.json.decode_bytes<Handle>(body.view_of())?.lock) } catch { _ => .None }
+        }
+        estate = if lock is .Some(lock) && estate is .Some(passed) { .Some(Estate { lock, ..passed }) } else { .None }
+    }
+    hang_up(move link)
+    estate
+}
+
+test "what a keeper is told and says is understood" {
+    let wanted = try { std.json.decode<Holding>("{\"hold\":12}")? } catch { _ => Holding {} }
+    assert wanted.hold == .Some(12i32) && wanted.word == "" && wanted.size is .None
+    let wanted = try { std.json.decode<Holding>("{\"word\":\"pause\",\"later\":1}")? } catch { _ => Holding {} }
+    assert wanted.word == "pause"
+    let told = try { std.json.decode<Heeded>("{\"code\":7}")? } catch { _ => Heeded {} }
+    assert told.code == .Some(7u32) && !told.paused
+}

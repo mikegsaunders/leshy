@@ -260,6 +260,49 @@ Check 'the session is listed' { (& $program ls | Out-String).Trim().Length -gt 0
 $null = $window.CloseMainWindow()
 Check 'the window closes' { $window.HasExited }
 Start-Sleep 2
+function Update($name) {
+    Rename-Item $program "$name.exe"
+    Copy-Item (Join-Path (Split-Path $program) "$name.exe") $program
+    (Get-Item $program).LastWriteTime = Get-Date
+}
+function Servers { @(Get-CimInstance Win32_Process -Filter "Name = 'leshy.exe'" | Where-Object { $_.CommandLine -match ' server' }) }
+Remove-Item "$far/kept" -ErrorAction SilentlyContinue
+Check 'one server holds the shells' { @(Servers).Count -eq 1 }
+Update 'older'
+$window = Open 'updated'
+Check 'a new build takes over' { @(Servers | Where-Object { $_.CommandLine -match 'server.* after ' }).Count -eq 1 }
+Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
+Check 'the shell outlives the update' { Holds "$far/kept" '42' }
+Press 'Set-Content $env:TEMP/leshy-far/size $Host.UI.RawUI.WindowSize.Width~'
+Press 'Get-ChildItem C:/Windows | Select-Object -First 15~'
+Start-Sleep 2
+Shot 'updated'
+Press 'Set-Location C:/Windows/System32~'
+Start-Sleep 1
+Press '^{]}'
+Start-Sleep 4
+Remove-Item "$far/folder" -ErrorAction SilentlyContinue
+Press 'Set-Content $env:TEMP/leshy-far/folder $PWD.Path~'
+Check 'it still tells its folder' { Holds "$far/folder" 'C:\Windows\System32' }
+Press '$newer = 7~'
+$null = $window.CloseMainWindow()
+Check 'the updated window closes' { $window.HasExited }
+Start-Sleep 2
+Remove-Item "$far/kept" -ErrorAction SilentlyContinue
+Update 'old'
+$window = Open 'twice'
+Press 'Set-Content $env:TEMP/leshy-far/kept $newer~'
+Check 'a second update keeps the newer shell' { Holds "$far/kept" '7' }
+Shot 'twice'
+Press 'exit~'
+Start-Sleep 2
+Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
+Check 'and the older one' { Holds "$far/kept" '42' }
+Check 'each build keeps only its own shells' { @(Servers).Count -eq 2 }
+$null = $window.CloseMainWindow()
+Check 'the second updated window closes' { $window.HasExited }
+Start-Sleep 2
+Remove-Item "$far/kept" -ErrorAction SilentlyContinue
 $window = Open 'again'
 Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
 Check 'the shell outlives the window' { (Test-Path "$far/kept") -and (Get-Content "$far/kept") -eq '42' }

@@ -34,6 +34,8 @@
   is kept with `_` in place of what it can't use.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
+- After an update, your shells move to the new leshy the next time you open it. Windows won't replace a program that is running,
+  so rename the old `leshy.exe` first, then put the new one in its place.
 
 ## Settings
 

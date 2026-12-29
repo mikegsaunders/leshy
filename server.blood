@@ -51,6 +51,7 @@ struct Server {
     noted: u64,
     busy: u64,
     stopped: bool,
+    keeper: Vec<Keeper>,
 }
 
 @derive(std.Json)
@@ -402,7 +403,7 @@ fn Server.type_into(mut server: Server, s: u64, bytes: [u8]) needs { Windows, pt
     server.sessions[s].write(bytes)
 }
 
-fn Server.resize(mut server: Server, s: u64, size: Size) needs { pty.PtySys, Kernel } {
+fn Server.resize(mut server: Server, s: u64, size: Size) needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     if size == server.sessions[s].size || size.cols == 0u16 || size.rows == 0u16 { return }
     server.sessions[s].size = size
     fit_terminal(mut server.sessions[s].term, size)
@@ -412,13 +413,13 @@ fn Server.resize(mut server: Server, s: u64, size: Size) needs { pty.PtySys, Ker
     server.tell_all(server.sessions[s].id, "{\"resized\":${std.json.encode(size)}}", true)
 }
 
-fn Server.follow_first(mut server: Server, id: u64) needs { pty.PtySys, Kernel } {
+fn Server.follow_first(mut server: Server, id: u64) needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     let (s, c) = (server.at(id), server.first_watcher(id))
     if s == NOTHING || c == NOTHING { return }
     if server.callers[c].size is .Some(size) { server.resize(s, size) }
 }
 
-fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { pty.PtySys, Kernel } {
+fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     let id = server.sessions[s].id
     server.sessions[s].closing = .None
     if who != "" {
@@ -432,7 +433,7 @@ fn Server.attend(mut server: Server, c: u64, s: u64, who: str) needs { pty.PtySy
     server.follow_first(id)
 }
 
-fn Server.leave(mut server: Server, c: u64) needs { pty.PtySys, Kernel } {
+fn Server.leave(mut server: Server, c: u64) needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     let id = server.callers[c].session
     let window = server.callers[c].id
     let waiting: Vec<Glancing> = []
@@ -591,7 +592,7 @@ fn Server.last_closed(server: Server) -> u64 {
     best
 }
 
-fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { pty.PtySys, Kernel } {
+fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who) }
 }
 
@@ -603,7 +604,7 @@ fn Server.paint_beside(mut server: Server, wanted: Wording, now: u64) -> str nee
     "{\"resized\":${std.json.encode(server.sessions[at].size)}}"
 }
 
-fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
+fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs { std.sys.Process, std.sys.Clock,
     Windows,
     pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
@@ -676,6 +677,7 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
         server.callers[c].answer("\"done\"")
     } else if wanted.renew is .Some(program) {
         server.move_to(program, c, now)
+        if server.stopped { return }
         server.callers[c].answer("\"done\"")
     } else if wanted.box is .Some(which) {
         server.callers[c].answer(server.boxed(which.session))
@@ -757,7 +759,7 @@ fn Server.later_message(mut server: Server, c: u64, frame: Frame, now: u64) need
     if wanted.beside is .Some(_) { let _ = server.grant(s, wish_in(frame.body), now) }
 }
 
-fn Server.hear(mut server: Server, c: u64, now: u64) needs {
+fn Server.hear(mut server: Server, c: u64, now: u64) needs { std.sys.Process, std.sys.Clock,
     pty.PtySys,
     Windows,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
@@ -778,6 +780,7 @@ fn Server.hear(mut server: Server, c: u64, now: u64) needs {
             server.first_message(c, frame.body, now)
         }
     }
+    if server.keeper.len() > 0u64 { return }
     drop_front(mut server.callers[c].arrived, at)
     if server.callers[c].gone { server.leave(c) }
 }
@@ -915,7 +918,7 @@ fn Server.tick(mut server: Server, now: u64) needs { Windows, pty.PtySys, Kernel
     }
 }
 
-fn Server.release(mut server: Server, s: u64) needs { pty.PtySys, Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.release(mut server: Server, s: u64) needs { Windows, std.sys.Process, pty.PtySys, Kernel, std.os.Libc, std.sys.Poll } {
     let id = server.sessions[s].id
     if server.sessions[s].ended_at is .None {
         server.sessions[s].shell.hang_up()
@@ -968,7 +971,7 @@ fn Server.flush(mut server: Server) needs { Windows, std.os.Libc, std.sys.Poll }
     }
 }
 
-fn Server.settle(mut server: Server) needs { pty.PtySys, Windows, Kernel, std.os.Libc, std.sys.Poll } {
+fn Server.settle(mut server: Server) needs { std.sys.Process, pty.PtySys, Windows, Kernel, std.os.Libc, std.sys.Poll } {
     let s = 0u64
     while s < server.sessions.len() {
         if server.sessions[s].over {
@@ -1011,15 +1014,23 @@ fn Server.listen(mut server: Server, mut events: Vec<std.sys.PollEvent>, patienc
 fn Server.listen_on_windows(server: Server, patience: u64, now: u64) -> Vec<i32> needs { Windows } {
     let sockets: Vec<(i32, bool)> = [(server.listener, false)]
     for caller in server.callers { if !caller.gone { sockets.push((caller.socket, caller.held_up)) } }
-    let shells: Vec<i32> = []
+    let (shells, kept): (Vec<i32>, Vec<(i32, i32)>) = ([], [])
     let least = patience
     for held in server.sessions {
         if held.silent || held.shell.terminal < 0i32 { continue }
+        if held.shell.kept.len() > 0u64 {
+            for socket in held.shell.kept[0u64].link.socket {
+                sockets.push((socket, false))
+                kept.push((socket, held.shell.terminal))
+            }
+            continue
+        }
         shells.push(held.shell.terminal)
         let lately = elapsed(std.num.max(held.heard, held.typed), now) < LIVELY_NS
         least = std.num.min(least, if lately { WHILE_LIVELY_NS } else { WHILE_QUIET_NS })
     }
     let ready = heard_on_windows(sockets, (least / 1_000_000u64 + 1u64).to_i32())
+    for (socket, terminal) in kept { if ready.contains(socket) { shells.push(terminal) } }
     for shell in shells { ready.push(shell) }
     ready
 }
@@ -1035,7 +1046,7 @@ fn Server.welcome(mut server: Server) needs { Windows, std.os.Libc, std.sys.Poll
     })
 }
 
-fn Server.take(mut server: Server, raw: i32, now: u64) needs {
+fn Server.take(mut server: Server, raw: i32, now: u64) needs { std.sys.Process, std.sys.Clock,
     Windows,
     pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,
@@ -1078,7 +1089,7 @@ fn Server.patience(server: Server, now: u64) -> u64 {
     least
 }
 
-fn Server.run(mut server: Server) needs {
+fn Server.run(mut server: Server) needs { std.sys.Process,
     Windows,
     pty.PtySys,
     Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.ProcSys, std.tasks.Tasks,

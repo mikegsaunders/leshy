@@ -134,7 +134,7 @@ fn Server.open_for_phone(mut server: Server, folder: str, size: Size, offer: Opt
     "{\"opened\":{\"session\":${id}}}"
 }
 
-fn Server.look_through(mut server: Server, glance: Glance) -> str needs { pty.PtySys, Kernel } {
+fn Server.look_through(mut server: Server, glance: Glance) -> str needs { Windows, std.os.Libc, pty.PtySys, Kernel } {
     let s = server.at(glance.session)
     if s == NOTHING { return refused("It has ended.") }
     if glance.fit && server.watchers(glance.session) == 0u64 {
