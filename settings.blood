@@ -11,6 +11,7 @@ struct Settings {
     font: str,
     font_size: f32,
     motion: bool,
+    glass: bool,
     tabs: Side,
     scrollback: u64,
     shell: Vec<str>,
@@ -35,7 +36,7 @@ const SIDES: [(str, Side); 4] = [("bottom", .Bottom), ("left", .Left), ("right",
 
 fn standard_settings(machine: str) -> Settings {
     Settings {
-        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, tabs: .Bottom, scrollback: 50_000u64,
+        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, glass: false, tabs: .Bottom, scrollback: 50_000u64,
         shell: [], hosts: [], keys: default_keys(), texts: [], calls: [], source: "", machine: machine.clone(),
     }
 }
@@ -67,7 +68,8 @@ fn lua_text(text: str) -> str {
 }
 
 fn as_program(source: str, machine: str, then: str) -> str {
-    "machine = ${lua_text(machine)} system = \"linux\" settings = (function()\n${source}\nend)()\n${then}"
+    let system = if std.os.target() is .Windows { "windows" } else { "linux" }
+    "machine = ${lua_text(machine)} system = \"${system}\" settings = (function()\n${source}\nend)()\n${then}"
 }
 
 fn evaluated(source: str) -> Result<lua.Value, str> {
@@ -124,6 +126,10 @@ fn read_settings(source: str, machine: str) -> Result<Settings, str> {
             "motion" => {
                 let .Some(motion) = value.as_bool() else { return .Err(wrong) }
                 settings.motion = motion
+            }
+            "glass" => {
+                let .Some(glass) = value.as_bool() else { return .Err(wrong) }
+                settings.glass = glass
             }
             "tabs" => {
                 let .Some(side) = side_named(value.to_str() ?? "") else { return .Err("init.lua: tabs is bottom, left, right or machines") }
@@ -302,6 +308,12 @@ test "init.lua changes what it names and leaves the rest" {
         && bound(settings.keys, Chord { ctrl: true, shift: true, key: "p" }) == .Some(Action.Pick)
         && bound(settings.keys, Chord { ctrl: true, key: "g" }) == .Some(Action.Type(0u64)) && settings.texts[0u64] == "git status"
         && settings.motion
+}
+
+test "glass is off until init.lua asks, and can depend on the system" {
+    assert read_settings("return {}", "a") is .Ok(settings) && !settings.glass
+    assert read_settings("return { glass = system == \"windows\" }", "a") is .Ok(settings) && settings.glass == (std.os.target() is .Windows)
+    assert read_settings("return { glass = 1 }", "a") is .Err(why) && why == "init.lua: glass can't be a number"
 }
 
 test "mistakes in init.lua are explained" {

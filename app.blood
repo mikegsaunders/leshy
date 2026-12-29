@@ -114,6 +114,7 @@ enum Todo {
     Find { tab: u64, path: str, document: bool },
     Read { wire: u64, path: str, grid: vt.GridSize },
     Measure,
+    Glass,
     Fullscreen,
     OpenPalette,
     LookIn { machine: str, folder: str },
@@ -150,6 +151,7 @@ struct App {
     recent: Vec<str>,
     held_paste: str,
     focused: bool,
+    glass: bool,
     typed: u64,
     arrived: u64,
     glide: Glide,
@@ -218,7 +220,7 @@ fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, 
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces), antler: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
-        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true,
+        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, glass: false,
         typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
     }
 }
@@ -907,6 +909,7 @@ fn App.reload(mut app: App, source: str, choices: Choices, now: u64) {
         .Err(why) => app.tell(why, now),
     }
     if app.settings.font_size != size { app.set_zoom(app.settings.font_size) }
+    if app.settings.glass != app.glass { app.todo.push(.Glass) }
 }
 
 fn App.start_picking(mut app: App, now: u64) {

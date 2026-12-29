@@ -48,6 +48,7 @@ return {
   font = "CaskaydiaCove Nerd Font",
   font_size = machine == "framework" and 16 or 14,
   motion = true,
+  glass = false,
   tabs = "bottom",
   scrollback = 50000,
   shell = { "zsh", "-l" },
@@ -63,7 +64,8 @@ return {
 ```
 
 - `tabs` is `bottom`, `left`, `right` or `machines`.
-- `machine` is this computer's name.
+- `glass` lets what is behind the window show through, blurred. It needs Windows 11, and does nothing elsewhere.
+- `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
   `next_waiting`, `other_pane`, `fullscreen`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets

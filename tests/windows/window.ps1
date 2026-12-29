@@ -158,6 +158,41 @@ Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Conten
 Press 'Get-ChildItem C:/Windows | Select-Object -First 15~'
 Start-Sleep 2
 Shot 'powershell'
+function Paper {
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $count = 0
+    for ($x = 0; $x -lt $area.Width; $x += 10) { for ($y = 0; $y -lt $area.Height; $y += 10) { if (($picture.GetPixel($x, $y).ToArgb() -band 0xFFFFFF) -eq 0x0A1E24) { $count++ } } }
+    $picture.Dispose()
+    $count
+}
+$behind = New-Object System.Windows.Forms.Form -Property @{ BackColor = 'Magenta'; FormBorderStyle = 'None'; WindowState = 'Maximized'; ShowInTaskbar = $false }
+$behind.Show()
+$behind.Refresh()
+[System.Windows.Forms.Application]::DoEvents()
+$null = (New-Object -ComObject WScript.Shell).AppActivate($window.Id)
+Start-Sleep 1
+$settings = "$env:APPDATA/leshy"
+New-Item -ItemType Directory -Force $settings | Out-Null
+$solid = Paper
+Write-Host "paper before glass: $solid"
+Check 'the background is solid to begin with' { (Paper) -gt 1000 }
+Set-Content "$settings/init.lua" 'return { glass = system == "windows" }'
+Check 'glass lets what is behind show through' { (Paper) -lt 50 }
+Start-Sleep 1
+Shot 'glass'
+Press '^ '
+Start-Sleep 2
+Shot 'glass-palette'
+Press '{ESC}'
+Set-Content "$settings/init.lua" 'return {}'
+Check 'and turning it off makes it solid again' { (Paper) -gt 1000 }
+Remove-Item "$settings/init.lua"
+$behind.Close()
+[System.Windows.Forms.Application]::DoEvents()
+$null = (New-Object -ComObject WScript.Shell).AppActivate($window.Id)
+Start-Sleep 1
 Press 'Set-Location C:/Windows/System32~'
 Start-Sleep 1
 Press '^{]}'
