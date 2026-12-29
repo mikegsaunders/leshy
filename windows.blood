@@ -11,6 +11,8 @@ const OPEN_OR_CREATE: u32 = 4u32
 const EVERY_PROCESS: u32 = 2u32
 const PROCESS_WORDS: u64 = 142u64
 const PROCESS_BYTES: u32 = 568u32
+const NO_CONSOLE_WINDOW: u32 = 0x0800_0000u32
+const STARTUP_BYTES: u64 = 104u64
 const LIVELY_NS: u64 = 2_000_000_000u64
 const WHILE_LIVELY_NS: u64 = 2_000_000u64
 const WHILE_QUIET_NS: u64 = 15_000_000u64
@@ -55,6 +57,50 @@ shareable extern service Windows {
     fn next_process(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW";
     @target(os: "windows")
     fn close(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows")
+    fn sharing_console(@ptr mut into: [u32], most: u32) -> u32 = "GetConsoleProcessList";
+    @target(os: "windows")
+    fn own_line() -> Place = "GetCommandLineW";
+    @target(os: "windows")
+    fn set_variable(@ptr name: [u16], value: Option<Place>) -> i32 = "SetEnvironmentVariableW";
+    @target(os: "windows")
+    fn mark_variable(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW";
+    @target(os: "windows")
+    fn start(
+        @ptr program: [u16], line: Place, process: Option<Place>, thread: Option<Place>, inherit: i32, flags: u32,
+        environment: Option<Place>, folder: Option<Place>, @ptr startup: [u64], @ptr mut started: [u64],
+    ) -> i32 = "CreateProcessW";
+}
+
+fn hidden_mark() -> [u16; 13] {
+    [76u16, 69u16, 83u16, 72u16, 89u16, 95u16, 72u16, 73u16, 68u16, 68u16, 69u16, 78u16, 0u16]
+}
+
+fn starts_again_hidden() -> bool needs { Windows, std.sys.Env } {
+    if !(std.os.target() is .Windows) { return false }
+    let mark = hidden_mark()
+    if std.sys.Env.var("LESHY_HIDDEN") is .Some(_) {
+        let _ = Windows.set_variable(mark, .None)
+        return false
+    }
+    let sharing: [u32; 4] = [0u32; 4]
+    if Windows.sharing_console(mut sharing, 4u32) > 1u32 { return false }
+    let program: [u16; 4096] = [0u16; 4096]
+    let length = Windows.own_path(0u64, mut program, 4096u32)
+    if length == 0u32 || length >= 4096u32 { return false }
+    let startup: [u64; 13] = [0u64; 13]
+    startup[0u64] = STARTUP_BYTES
+    let started: [u64; 3] = [0u64; 3]
+    let yes: [u16; 2] = [49u16, 0u16]
+    if Windows.mark_variable(mark, yes) == 0i32 { return false }
+    let line = Windows.own_line()
+    if Windows.start(program, line, .None, .None, 0i32, NO_CONSOLE_WINDOW, .None, .None, startup, mut started) == 0i32 {
+        let _ = Windows.set_variable(mark, .None)
+        return false
+    }
+    let _ = Windows.close(started[0u64])
+    let _ = Windows.close(started[1u64])
+    true
 }
 
 struct Running {

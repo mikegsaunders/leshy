@@ -88,6 +88,45 @@ if ($ours) {
     New-Item -ItemType Directory -Force "$HOME/.ssh" | Out-Null
     Set-Content $known "Host far`n  HostName 10.0.0.1"
 }
+Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class Seen {
+    delegate bool Each(IntPtr window, IntPtr extra);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int most);
+    public static int Consoles() {
+        int count = 0;
+        EnumWindows((window, extra) => {
+            var name = new StringBuilder(200);
+            GetClassName(window, name, 200);
+            var said = name.ToString();
+            if (IsWindowVisible(window) && (said == "ConsoleWindowClass" || said == "CASCADIA_HOSTING_WINDOW_CLASS")) count++;
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+}
+'@
+function Drawn { Get-Process leshy -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -notlike '*leshy.exe*' } }
+$consoles = [Seen]::Consoles()
+$control = Start-Process "$env:WINDIR/System32/ping.exe" '-n 30 127.0.0.1' -PassThru
+Check 'a program of its own shows a console' { [Seen]::Consoles() -gt $consoles }
+Stop-Process -Id $control.Id
+Check 'which goes with it' { [Seen]::Consoles() -eq $consoles }
+Remove-Item "$far/typed", "$far/typed.asked" -ErrorAction SilentlyContinue
+$first = Start-Process $program 'ssh far' -PassThru
+Check 'leshy opens from outside a terminal' { @(Drawn).Count -eq 1 }
+Check 'and still knows what it was asked' { Test-Path "$far/typed.asked" }
+Check 'the first one has gone' { $first.HasExited }
+Start-Sleep 3
+Check 'no console window is beside it' { [Seen]::Consoles() -eq $consoles }
+Press 'straight in'
+Check 'the keyboard is its own' { (Test-Path "$far/typed") -and (Get-Content -Raw "$far/typed") -eq 'straight in' }
+Shot 'alone'
+Drawn | Stop-Process
+Check 'it closes' { @(Drawn).Count -eq 0 }
+
 $window = Open 'powershell'
 Press 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
 Start-Sleep 1
@@ -99,6 +138,8 @@ Press 'Set-Content $env:TEMP/leshy-far/prompt {(}prompt{)}~'
 Check 'the prompt is the usual one' { (Test-Path "$far/prompt") -and (Get-Content -Raw "$far/prompt") -match '^PS C:.*> ?\s*$' }
 Check 'the shell knows its width' { (Test-Path "$far/size") -and [int](Get-Content "$far/size") -gt 60 }
 Press 'Set-Content $env:TEMP/leshy-far/socket $env:LESHY_SESSION~'
+Press 'Set-Content $env:TEMP/leshy-far/hidden "{[}$env:LESHY_HIDDEN{]}"~'
+Check 'the shell is not told how leshy started' { (Test-Path "$far/hidden") -and (Get-Content "$far/hidden") -eq '[]' }
 Check 'the shell knows its session' { (Test-Path "$far/socket") -and (Get-Content "$far/socket") -match '^[0-9]+$' }
 Press 'Get-ChildItem C:/Windows | Select-Object -First 15~'
 Start-Sleep 2

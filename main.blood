@@ -765,6 +765,8 @@ fn on_windows(words: Vec<str>) -> u8 needs {
     Windows, pty.PtySys, Kernel, ui.WindowHost, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio,
     std.sys.Poll, std.sys.ProcSys, std.tasks.Tasks,
 } {
+    let opens_window = words.len() == 0u64 || words[0u64] == "new" || (words[0u64] == "ssh" && ssh_alias(words) is .Some(_))
+    if opens_window && starts_again_hidden() { return 0u8 }
     if words.len() == 0u64 { return run(false, []) }
     let own = "${own_folder(home_folder())}/${VERSION}.sock"
     let rest = words.clone()
