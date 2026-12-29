@@ -21,7 +21,7 @@
 
 - `leshy prepare "COMMAND" --why "REASON"` puts a command in front of you to run or dismiss.
 - `leshy beside "COMMAND"` runs one in a pane beside the session.
-- `leshy show shot.png` shows a picture, or `--beside` keeps it in the pane.
+- `leshy show shot.png` shows a picture, or `--beside` keeps it in the pane. On Windows it always goes in the pane.
 - `leshy browse 3000` shows a web page beside the session, drawn by Ladybird, which has to be installed on the
   computer with the window, even when the session is on another machine. You can also type an address
   in the palette. Ctrl+Alt+. moves to it, then Ctrl+L goes to an address, Ctrl+R reloads and Alt+Left goes back.

@@ -17,6 +17,7 @@ const BUSY_NS: u64 = 50_000_000u64
 const RESTING_NS: u64 = 1_000_000_000u64
 const MOVING_NS: u64 = 30_000_000u64
 const LAYERS: [str; 4] = ["first", "second", "third", "fourth"]
+const WITHOUT_ICONS: [(str, str); 3] = [("\u{f048b}", "@"), ("\u{f048f}", "×"), ("\u{f04c}", "‖")]
 const ALIKE: [(str, str); 6] = [("⏵", "▸"), ("⏴", "◂"), ("⏸", "\u{f04c}"), ("⏹", "■"), ("⏺", "●"), ("⎿", "└")]
 
 fn colour(value: u32) -> ui.Color { ui.terminal.srgb_to_ui(hex(value), 1.0) }
@@ -83,23 +84,22 @@ fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
     cmds
 }
 
-fn drawable(text: str) -> Option<str> {
-    for (missing, alike) in ALIKE {
-        if text.contains(missing) {
-            let swapped = text.replace(missing, alike)
-            return .Some(drawable(swapped) ?? swapped)
-        }
-    }
-    .None
+fn drawable(text: str, icons: bool) -> Option<str> {
+    let drawn = text.clone()
+    for (missing, alike) in ALIKE { if drawn.contains(missing) { drawn = drawn.replace(missing, alike) } }
+    if !icons { for (missing, alike) in WITHOUT_ICONS { if drawn.contains(missing) { drawn = drawn.replace(missing, alike) } } }
+    if drawn == text { .None } else { .Some(drawn) }
 }
 
-fn refresh(mut pane: ui.terminal.PaneState) {
+fn has_icons(font: str) -> bool { font.contains("Nerd Font") || font.ends_with(" NF") || font.ends_with(" NFM") || font.ends_with(" NFP") }
+
+fn refresh(mut pane: ui.terminal.PaneState, icons: bool) {
     if !pane.has_pending_snapshot() { return }
     pane.flush_snapshot()
     for y in 0..pane.snap.rows.len() {
         for x in 0..pane.snap.rows[y].runs.len() {
             pane.snap.rows[y].runs[x].pinned = true
-            if drawable(pane.snap.rows[y].runs[x].text) is .Some(text) {
+            if drawable(pane.snap.rows[y].runs[x].text, icons) is .Some(text) {
                 pane.snap.rows[y].runs[x].text = text
             }
         }
@@ -107,8 +107,11 @@ fn refresh(mut pane: ui.terminal.PaneState) {
 }
 
 test "symbols the font lacks are drawn with ones it has" {
-    assert drawable("⏺ on ⏵⏵") == .Some("● on ▸▸")
-    assert drawable("plain") == .None
+    assert drawable("⏺ on ⏵⏵", true) == .Some("● on ▸▸")
+    assert drawable("plain", false) == .None
+    assert drawable("\u{f048b}  s1", true) == .None && drawable("\u{f048b}  s1", false) == .Some("@  s1")
+    assert drawable("⏸", false) == .Some("‖")
+    assert has_icons("CaskaydiaCove Nerd Font") && !has_icons("Cascadia Mono")
 }
 
 fn scale(window: ui.Window) -> f32 needs { ui.WindowHost } {
@@ -128,6 +131,19 @@ fn even_size(wanted: f32, proportion: f32, scale: f32) -> (f32, f32) {
     (steps * SMALLEST_STEP / scale, width)
 }
 
+fn line_height(wanted: f32, scale: f32) -> f32 {
+    let steps = std.f32.round(wanted * scale).to_u32()
+    let height = steps.to_f32() / scale
+    let stroke = std.f32.round(std.num.max((height / 16.0 + 0.5).to_u32(), 1u32).to_f32() * scale).to_u32()
+    if steps % 2u32 == stroke % 2u32 { height } else { (steps + 1u32).to_f32() / scale }
+}
+
+test "a line drawn through the middle of a row meets the curves" {
+    assert line_height(18.2, 1.0) == 19.0 && line_height(18.9, 1.0) == 19.0
+    assert line_height(18.2, 2.0) == 18.0 && line_height(18.6, 2.0) == 19.0
+    assert line_height(27.6, 1.0) == 28.0
+}
+
 test "letters are drawn at a size that fills whole pixels" {
     assert even_size(16.0, 0.5859375, 1.0) == (15.375, 9.0)
     assert even_size(16.0, 0.5859375, 2.0) == (16.21875, 9.5)
@@ -142,7 +158,7 @@ fn cell(window: ui.Window, face: u8, wanted: f32) -> (ui.terminal.CellMetrics, f
     let metrics = match window.font_metrics(size, face) {
         .Some(font) if font.valid() => ui.terminal.CellMetrics {
             cell_w,
-            cell_h: whole_pixels(font.ascent + font.descent, scale_factor),
+            cell_h: line_height(font.ascent + font.descent, scale_factor),
             ascent: font.ascent,
             descent: font.descent,
             pad_x: 0.0,
@@ -242,8 +258,10 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 }
                 .Reopen { wire, machine } => wires.start(mut app, wire, machine, "\"reopen\"", true, now),
                 .Read { wire, path, grid } => {
-                    let reading = command_line([this_program(), "read", "--stay", path])
-                    app.todo.push(.Create { wire, machine: [], folder: "", run: .Some(reading), grid, passing: true, words: [] })
+                    let reading: Vec<str> = [this_program(), "read", "--stay", path]
+                    let windows = std.os.target() is .Windows
+                    let run: Option<str> = if windows { .None } else { .Some(command_line(reading)) }
+                    app.todo.push(.Create { wire, machine: [], folder: "", run, grid, passing: true, words: if windows { reading } else { [] } })
                 }
                 .Show(path) => {
                     if std.os.target() is .Windows && !opens_safely(path) { app.tell("that kind of file could run, so open it yourself", now) } else { wires.show(mut app, path, "opened", now) }
@@ -601,7 +619,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let face = if window.font(REGULAR, settings.font, 0u8) { REGULAR } else { ui.FACE_MONO }
     let bold = if window.font(BOLD, settings.font, 3u8) { BOLD } else { face }
     let (metrics, font_size) = cell(window, face, settings.font_size)
-    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS) }
+    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS), icons: !(std.os.target() is .Windows) || (face == REGULAR && has_icons(settings.font)) }
     let began = std.sys.Clock.now()
     let app = new_app(metrics, font_size, move faces, move settings, here, home, began)
     app.recent = chosen.recent.clone()
@@ -669,7 +687,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         }
         if busy && count == 0u64 && reads == 0u64 { wires.wait() }
         if count > 0u64 {
-            for i in 0..app.screens.len() { refresh(mut app.screens[i].pane) }
+            for i in 0..app.screens.len() { refresh(mut app.screens[i].pane, app.faces.icons) }
             heard = now
         }
         for i in 0..count {
@@ -721,7 +739,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             let at = app.screen_at(place.wire)
             if at == NOTHING { continue }
             let fresh = app.screens[at].pane.has_pending_snapshot()
-            refresh(mut app.screens[at].pane)
+            refresh(mut app.screens[at].pane, app.faces.icons)
             if fresh && app.is_page(place.wire) { app.read_foot(place.wire) }
             if fresh && app.hovered is .Some(hovered) && hovered.wire == place.wire {
                 let (col, row) = (hovered.col, hovered.row)
@@ -739,9 +757,9 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             }
             if app.boxed(place.wire) && app.used_rows(place.wire) > place.area.rows { app.changed = true }
         }
-        refresh(mut app.chrome.pane)
-        refresh(mut app.over.pane)
-        refresh(mut app.antler.pane)
+        refresh(mut app.chrome.pane, app.faces.icons)
+        refresh(mut app.over.pane, app.faces.icons)
+        refresh(mut app.antler.pane, app.faces.icons)
         if redraw || window.has_pending_submit() {
             first = false
             scene.invalidate()
@@ -763,7 +781,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
 
 fn on_windows(words: Vec<str>) -> u8 needs {
     Windows, pty.PtySys, Kernel, ui.WindowHost, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio,
-    std.sys.Poll, std.sys.ProcSys, std.tasks.Tasks,
+    std.sys.Poll, std.sys.ProcSys, std.tasks.Tasks, std.sys.Tty,
 } {
     let opens_window = words.len() == 0u64 || words[0u64] == "new" || (words[0u64] == "ssh" && ssh_alias(words) is .Some(_))
     if opens_window && starts_again_hidden() { return 0u8 }
@@ -777,6 +795,8 @@ fn on_windows(words: Vec<str>) -> u8 needs {
         "prepare" => prepare(rest),
         "beside" => beside(rest),
         "send" | "fetch" => { provide { std.sys.Signals.Live } { haul(rest, words[0u64] == "send", "") } }
+        "read" => read_file(rest),
+        "show" => show_picture(rest),
         "ls" => list_sessions(own),
         "stop" => stop_server(own),
         "ssh" => if ssh_alias(words) is .None { complain("which machine?") } else { run(true, ssh_again(words)) },
@@ -802,7 +822,7 @@ pub fn main() -> u8 {
     } {
         std.sys.Process.ignore_sigpipe()
         let words = std.os.args()
-        if std.os.target() is .Windows { provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys, std.tasks.PoolTasks } { return on_windows(words) } }
+        if std.os.target() is .Windows { provide { Kernel, std.sys.Poll.Live, std.sys.ProcSys, std.tasks.PoolTasks, std.sys.Tty.Live } { return on_windows(words) } }
         if last_part(file_text("/proc/self/cmdline").split("\0")[0u64]).ends_with(".browser") { return open_address(words) }
         if words.len() == 0u64 { provide { Kernel } { return run(false, []) } }
         let command = words[0u64].clone()

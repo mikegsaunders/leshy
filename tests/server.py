@@ -263,6 +263,10 @@ def something_runs_beside():
     while side is None:
         side = window.until("beside")
     follow(side["session"]).sees("beside-42")
+    size = ask({"paint": {"session": session, "text": "painted-43"}}, "resized")
+    assert size["cols"] > 0, size
+    follow(side["session"]).sees("painted-43")
+    Window({"paint": {"session": side["session"], "text": "x"}}).until("refused")
     read = inside(session, "beside", "--read").stdout
     assert "beside-42" in read and "still running" in read, read
     assert side["session"] not in sessions()

@@ -6,11 +6,14 @@ const HOW_TO_SHOW: str = "Shows a picture in the terminal: PNG, JPEG, GIF or Web
   leshy show shot.png --beside  show it in a pane beside this session,
                                 kept up to date when the file changes
 
+On Windows it is always shown beside.
+
 WebP needs ImageMagick to be installed. The others need nothing."
 const CHUNK: u64 = 3072u64
 const LARGEST_PICTURE: u64 = 20_971_520u64
 const MOST_PICTURES: u64 = 33_554_432u64
 const LARGEST_FILE: u64 = 67_108_864u64
+const PAINTINGS: u64 = 3u64
 const NO_PICTURES: str = "\x1b_Ga=d,d=A,q=2\x1b\\"
 
 @derive(Copy, std.Eq)
@@ -203,6 +206,35 @@ fn picture_codes(path: str, room: Room, still: bool) -> Result<str, str> needs {
     .Ok(codes)
 }
 
+fn paint(socket: str, session: u64, codes: str) -> Option<Room> needs { Windows, std.os.Libc, std.sys.Process } {
+    let wanted = std.json.encode(Wording { session, text: codes.clone() })
+    let .Some(body) = ask_server(socket, "{\"paint\":${wanted}}") else { return .None }
+    let .Some(size) = news(body).resized else { return .None }
+    let (cols, rows) = (size.cols.to_u64(), size.rows.to_u64())
+    .Some(Room { cols, rows, width: cols * std.num.max(size.cell_width, 1u32).to_u64(), height: rows * std.num.max(size.cell_height, 1u32).to_u64() })
+}
+
+fn keep_painted(path: str) -> u8 needs {
+    Windows, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env,
+} {
+    let .Some((socket, session)) = own_session() else { return complain("this shell is not inside the terminal, so there is nothing to show it beside") }
+    let (seen, drawn, times) = ("", Room { cols: 0u64, rows: 0u64, width: 0u64, height: 0u64 }, 0u64)
+    loop {
+        let .Some(room) = paint(socket, session, "") else { return 0u8 }
+        let now = build_of(path)
+        if now != "" && (now != seen || room != drawn) {
+            seen = now.clone()
+            drawn = room
+            times = 0u64
+        }
+        if now != "" && times < PAINTINGS {
+            if picture_codes(path, room, true) is .Ok(codes) && paint(socket, session, "${NO_PICTURES}\x1b[?25l\x1b[2J\x1b[H${codes}") is .None { return 0u8 }
+            times += 1u64
+        }
+        std.sys.Clock.sleep(std.time.millis(LOOK_AGAIN))
+    }
+}
+
 fn show_picture(words: Vec<str>) -> u8 needs {
     Windows,
     std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Env,
@@ -211,6 +243,7 @@ fn show_picture(words: Vec<str>) -> u8 needs {
         show(HOW_TO_SHOW)
         return 0u8
     }
+    let windows = std.os.target() is .Windows
     let (path, staying, beside) = ("", false, false)
     for word in words {
         if word == "--stay" {
@@ -226,11 +259,13 @@ fn show_picture(words: Vec<str>) -> u8 needs {
         }
     }
     if path == "" { return complain("which picture?\n\n${HOW_TO_SHOW}") }
-    if !path.starts_with("/") { path = "${here()}/${path}" }
-    if beside {
+    path = whole_path(path, here())
+    if windows && staying { return keep_painted(path) }
+    if beside || windows {
         let there = Room { cols: 80u64, rows: 24u64, width: 800u64, height: 480u64 }
         if picture_codes(path, there, false) is .Err(why) { return complain(why) }
-        return open_beside(Request { command: command_line([this_program(), "show", "--stay", path.clone()]), why: last_part(path), cwd: here() })
+        let words: Vec<str> = [this_program(), "show", "--stay", path.clone()]
+        return open_beside(Request { command: command_line(words), why: last_part(path), cwd: here() }, if windows { words } else { [] })
     }
     let .Some(room) = room_here() else { return complain("there is no terminal here to show it in: try --beside") }
     if !staying {

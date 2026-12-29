@@ -92,6 +92,7 @@ struct Faces {
     regular: u8,
     bold: u8,
     emoji: bool,
+    icons: bool,
 }
 
 enum Todo {

@@ -13,6 +13,9 @@ const PROCESS_WORDS: u64 = 142u64
 const PROCESS_BYTES: u32 = 568u32
 const NO_CONSOLE_WINDOW: u32 = 0x0800_0000u32
 const STARTUP_BYTES: u64 = 104u64
+const OWN_OUTPUT: i32 = -11i32
+const UNDERSTANDS_CODES: u32 = 5u32
+const UTF_8: u32 = 65_001u32
 const LIVELY_NS: u64 = 2_000_000_000u64
 const WHILE_LIVELY_NS: u64 = 2_000_000u64
 const WHILE_QUIET_NS: u64 = 15_000_000u64
@@ -58,6 +61,18 @@ shareable extern service Windows {
     @target(os: "windows")
     fn close(handle: u64) -> i32 = "CloseHandle";
     @target(os: "windows")
+    fn standard(which: i32) -> u64 = "GetStdHandle";
+    @target(os: "windows")
+    fn console_mode(out: u64, mut mode: u32) -> i32 = "GetConsoleMode";
+    @target(os: "windows")
+    fn set_console_mode(out: u64, mode: u32) -> i32 = "SetConsoleMode";
+    @target(os: "windows")
+    fn output_page() -> u32 = "GetConsoleOutputCP";
+    @target(os: "windows")
+    fn set_output_page(page: u32) -> i32 = "SetConsoleOutputCP";
+    @target(os: "windows")
+    fn about_screen(out: u64, @ptr mut about: [u16]) -> i32 = "GetConsoleScreenBufferInfo";
+    @target(os: "windows")
     fn sharing_console(@ptr mut into: [u32], most: u32) -> u32 = "GetConsoleProcessList";
     @target(os: "windows")
     fn own_line() -> Place = "GetCommandLineW";
@@ -70,6 +85,36 @@ shareable extern service Windows {
         @ptr program: [u16], line: Place, process: Option<Place>, thread: Option<Place>, inherit: i32, flags: u32,
         environment: Option<Place>, folder: Option<Place>, @ptr startup: [u64], @ptr mut started: [u64],
     ) -> i32 = "CreateProcessW";
+}
+
+struct Speaking {
+    out: u64,
+    mode: u32,
+    page: u32,
+}
+
+fn speak_plainly() -> Option<Speaking> needs { Windows } {
+    if !(std.os.target() is .Windows) { return .None }
+    let (out, mode) = (Windows.standard(OWN_OUTPUT), 0u32)
+    if Windows.console_mode(out, mut mode) == 0i32 { return .None }
+    let page = Windows.output_page()
+    let _ = Windows.set_console_mode(out, mode | UNDERSTANDS_CODES)
+    let _ = Windows.set_output_page(UTF_8)
+    .Some(Speaking { out, mode, page })
+}
+
+fn speak_as_before(speaking: Option<Speaking>) needs { Windows } {
+    if !(std.os.target() is .Windows) { return }
+    let .Some(before) = speaking else { return }
+    let _ = Windows.set_output_page(before.page)
+    let _ = Windows.set_console_mode(before.out, before.mode)
+}
+
+fn columns_on_windows() -> u64 needs { Windows } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    let about: [u16; 11] = [0u16; 11]
+    if Windows.about_screen(Windows.standard(OWN_OUTPUT), mut about) == 0i32 || about[7u64] < about[5u64] { return 0u64 }
+    (about[7u64] - about[5u64]).to_u64() + 1u64
 }
 
 fn hidden_mark() -> [u16; 13] {

@@ -91,6 +91,18 @@ if ($ours) {
 Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class Seen {
+    struct Spot { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Spot spot);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
+    public static void Click(IntPtr window, int x, int y) {
+        var spot = new Spot { X = x, Y = y };
+        ClientToScreen(window, ref spot);
+        SetCursorPos(spot.X, spot.Y);
+        System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
     delegate bool Each(IntPtr window, IntPtr extra);
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
@@ -186,6 +198,53 @@ if ($ours) {
     Start-Sleep 2
     Remove-Item $known
 }
+function Paint($name, $colour) {
+    $picture = New-Object System.Drawing.Bitmap 200, 150
+    [System.Drawing.Graphics]::FromImage($picture).Clear([System.Drawing.Color]::FromName($colour))
+    $picture.Save("$far/$name")
+    $picture.Dispose()
+}
+function Shows($colour) {
+    $wanted = [System.Drawing.Color]::FromName($colour).ToArgb()
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $count = 0
+    for ($x = 0; $x -lt $area.Width; $x += 10) { for ($y = 0; $y -lt $area.Height; $y += 10) { if ($picture.GetPixel($x, $y).ToArgb() -eq $wanted) { $count++ } } }
+    $picture.Dispose()
+    $count -gt 200
+}
+Press 'Set-Location $env:TEMP/leshy-far~'
+Paint 'side one.png' 'Magenta'
+Press 'leshy show "side one.png"~'
+Check 'a picture is shown beside' { Shows 'Magenta' }
+Shot 'picture'
+Paint 'side one.png' 'Lime'
+Check 'and changes when the file does' { Shows 'Lime' }
+Press 'leshy beside --close~'
+Check 'and closes' { -not (Shows 'Lime') }
+Set-Content -Encoding utf8 "$far/notes.md" "# Trees`n`n- oak`n- ash`n`nThe end."
+Press 'Clear-Host~'
+Press 'leshy read notes.md~'
+Start-Sleep 2
+Shot 'read'
+Press 'leshy beside "leshy read notes.md"~'
+Start-Sleep 3
+Press 'cmd /c "leshy beside --read > said.txt"~'
+Check 'a Markdown file is laid out' { (Test-Path "$far/said.txt") -and (Get-Content -Raw -Encoding utf8 "$far/said.txt") -match "Trees[\s\S]*$([char]0x2022) oak[\s\S]*The end" }
+if (Test-Path "$far/said.txt") { Get-Content -Encoding utf8 "$far/said.txt" }
+Press 'leshy beside --close~'
+Remove-Item "$far/said.txt" -ErrorAction SilentlyContinue
+Press 'Clear-Host~'
+Press 'echo notes.md~'
+Start-Sleep 1
+$window.Refresh()
+[Seen]::Click($window.MainWindowHandle, 40, 30)
+Start-Sleep 4
+Shot 'clicked'
+Check 'a clicked Markdown file opens beside' { @(Get-CimInstance Win32_Process -Filter "Name = 'leshy.exe'" | Where-Object { $_.CommandLine -match 'read.*--stay.*notes.md' }).Count -eq 1 }
+Press '%w'
+Start-Sleep 1
 Press 'leshy prepare "Set-Content $env:TEMP/leshy-far/asked yes" --why testing~'
 Start-Sleep 3
 Shot 'prepared'

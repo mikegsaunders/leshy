@@ -119,10 +119,17 @@ struct Wanted {
     feed: Option<Wording> = .None,
     drawn: Option<Which> = .None,
     keep: Option<str> = .None,
+    paint: Option<Wording> = .None,
+}
+
+@derive(std.Json)
+struct Opening {
+    open: Request,
+    words: Vec<str> = [],
 }
 
 enum Wish {
-    Open(Request),
+    Open(Opening),
     Read,
     Close,
     Unclear,
@@ -135,7 +142,7 @@ fn wish_in(body: std.bytes.Bytes) -> Wish {
             let word = wish.as_str()?
             return if word == "read" { .Read } else if word == "close" { .Close } else { .Unclear }
         }
-        .Open(wish.field("open")?.decode<Request>()?)
+        .Open(wish.decode<Opening>()?)
     } catch {
         _ => .Unclear,
     }
@@ -523,13 +530,18 @@ fn Server.grant(mut server: Server, s: u64, wish: Wish, now: u64) -> str needs {
     let side = server.sessions[s].side.clone()
     match wish {
         .Unclear => refused("that isn't something to do beside a session"),
-        .Open(request) => {
-            let request = match checked(request) {
+        .Open(opening) => {
+            let words = opening.words.clone()
+            let request = match checked(opening.open) {
                 .Ok(request) => request.clone(),
                 .Err(why) => return refused(why),
             }
             if !is_folder(request.cwd) { return refused("${request.cwd} is not a directory") }
             let launch = Launch { run: .Some(request.command.clone()), cwd: request.cwd.clone(), ..server.sessions[s].launch.clone() }
+            if words.len() > 0u64 {
+                launch.shell = words
+                launch.run = .None
+            }
             let child = server.number()
             if server.start(child, launch, server.sessions[s].size, id, 0u64, now) is .Err(why) { return refused(why) }
             if side is .Some(before) { server.end(before.session) }
@@ -581,6 +593,14 @@ fn Server.last_closed(server: Server) -> u64 {
 
 fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs { pty.PtySys, Kernel } {
     if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who) }
+}
+
+fn Server.paint_beside(mut server: Server, wanted: Wording, now: u64) -> str needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
+    let s = server.at(wanted.session)
+    let at = if s != NOTHING && server.sessions[s].side is .Some(side) { server.at(side.session) } else { NOTHING }
+    if at == NOTHING { return refused("nothing is open beside this session") }
+    if wanted.text != "" { server.take_output(at, std.bytes.Bytes.from_vec(std.bytes.of_str(wanted.text)), now) }
+    "{\"resized\":${std.json.encode(server.sessions[at].size)}}"
 }
 
 fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: u64) needs {
@@ -640,6 +660,9 @@ fn Server.first_message(mut server: Server, c: u64, body: std.bytes.Bytes, now: 
         let s = server.at(feed.session)
         if s != NOTHING { server.type_into(s, std.bytes.of_str(feed.text).view_of()) }
         server.callers[c].answer(if s == NOTHING { refused("It has ended.") } else { "\"done\"" })
+    } else if wanted.paint is .Some(paint) {
+        let answer = server.paint_beside(paint, now)
+        server.callers[c].answer(answer)
     } else if wanted.drawn is .Some(which) {
         let s = server.at(which.session)
         server.callers[c].answer(if s == NOTHING { refused("It has ended.") } else { drawn_on(server.sessions[s].term) })

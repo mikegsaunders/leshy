@@ -3,6 +3,8 @@ namespace leshy
 const WINDOWS_USAGE: str = "leshy             open a window on the tabs you left, or a new one
 leshy new         open a window on a new session
 leshy ssh s1      open a tab on another machine, which needs leshy too
+leshy read        print a Markdown file, laid out to fit
+leshy show        show a picture in a pane beside this session
 leshy ls          list the sessions
 leshy stop        end every session
 leshy prepare     put a command in front of the person at the terminal
@@ -219,11 +221,11 @@ fn beside(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, 
     if word == "--read" { return ask_beside("\"read\"") }
     if word == "--close" { return ask_beside("\"close\"") }
     if word.starts_with("-") { return complain("unknown option ${word}\n\n${HOW_TO_BESIDE}") }
-    open_beside(Request { command: word, why: "", cwd: here() })
+    open_beside(Request { command: word, why: "", cwd: here() }, [])
 }
 
-fn open_beside(request: Request) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
-    ask_beside("{\"open\":${std.json.encode(request)}}")
+fn open_beside(request: Request, words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    ask_beside("{\"open\":${std.json.encode(request)},\"words\":${std.json.encode(words)}}")
 }
 
 fn ask_beside(wish: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio } {

@@ -20,7 +20,8 @@ fn load(path: str) -> Result<str, str> needs { std.sys.Fs } {
     try { .Ok(read_lossy(path)?) } catch { _ => .Err("could not open ${path}") }
 }
 
-fn columns_of_screen() -> u64 needs { std.os.Libc, std.sys.Tty } {
+fn columns_of_screen() -> u64 needs { Windows, std.os.Libc, std.sys.Tty } {
+    if std.os.target() is .Windows { return columns_on_windows() }
     let out = std.os.from_raw(1i32)
     let cols = try { std.sys.Tty.winsize(out)?.cols.to_u64() } catch { _ => 0u64 }
     let _ = std.os.into_raw(move out)
@@ -34,7 +35,7 @@ fn print_all(text: str) -> bool needs { std.os.Libc } {
     } catch { _ => false }
 }
 
-fn read_file(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
+fn read_file(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Tty } {
     if asks_for_help(words) {
         show(HOW_TO_READ)
         return 0u8
@@ -46,10 +47,12 @@ fn read_file(words: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Clo
         .Ok(text) => text.clone(),
         .Err(why) => return complain(why),
     }
+    let speaking = speak_plainly()
     let cols = columns_of_screen()
     if !staying {
         let room = std.num.min(if cols == 0u64 { 80u64 } else { cols }, WIDEST_PAGE)
         let _ = print_all(page_as_text(text, room, cols > 0u64))
+        speak_as_before(speaking)
         return 0u8
     }
     let (seen, drawn) = (build_of(path), 0u64)
