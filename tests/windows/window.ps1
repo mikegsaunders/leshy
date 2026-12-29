@@ -95,6 +95,30 @@ public static class Seen {
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Spot spot);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
+    struct Area { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Area area);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Area area);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    public static int[] Whole(IntPtr window) { Area area; GetWindowRect(window, out area); return new int[] { area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top }; }
+    public static int[] Inside(IntPtr window) { Area area; GetClientRect(window, out area); return new int[] { area.Right, area.Bottom }; }
+    public static void DragWithKey(uint down, uint up, int x, int y, int across, int below) {
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(200);
+        keybd_event(0x5B, 0, 1, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        mouse_event(down, 0, 0, 0, UIntPtr.Zero);
+        for (int step = 1; step <= 10; step++) {
+            System.Threading.Thread.Sleep(40);
+            SetCursorPos(x + across * step / 10, y + below * step / 10);
+        }
+        System.Threading.Thread.Sleep(200);
+        mouse_event(up, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        keybd_event(0x5B, 0, 3, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(500);
+    }
     public static void Click(IntPtr window, int x, int y) {
         var spot = new Spot { X = x, Y = y };
         ClientToScreen(window, ref spot);
@@ -142,6 +166,35 @@ Drawn | Stop-Process
 Check 'it closes' { @(Drawn).Count -eq 0 }
 
 $window = Open 'powershell'
+$window.Refresh()
+$frame = $window.MainWindowHandle
+function Near($one, $other) { [Math]::Abs($one - $other) -le 3 }
+$whole = [Seen]::Whole($frame)
+$inside = [Seen]::Inside($frame)
+Write-Host "the window is $whole, and inside it $inside"
+Check 'there is no title bar or border' { $inside[0] -eq $whole[2] -and $inside[1] -eq $whole[3] }
+[Seen]::DragWithKey(2, 4, $whole[0] + 300, $whole[1] + 200, 60, 40)
+$moved = [Seen]::Whole($frame)
+Write-Host "after a drag it is $moved"
+Check 'the Windows key and the left button move it' { (Near $moved[0] ($whole[0] + 60)) -and (Near $moved[1] ($whole[1] + 40)) -and $moved[2] -eq $whole[2] -and $moved[3] -eq $whole[3] }
+[Seen]::DragWithKey(8, 16, $moved[0] + $moved[2] - 100, $moved[1] + $moved[3] - 100, -80, -50)
+$sized = [Seen]::Whole($frame)
+Write-Host "after the right button it is $sized"
+Check 'and the right button resizes it' { $sized[0] -eq $moved[0] -and $sized[1] -eq $moved[1] -and (Near $sized[2] ($moved[2] - 80)) -and (Near $sized[3] ($moved[3] - 50)) }
+[Seen]::DragWithKey(8, 16, $sized[0] + 100, $sized[1] + 100, -80, -50)
+$back = [Seen]::Whole($frame)
+Check 'from the nearest corner' { (Near $back[0] ($sized[0] - 80)) -and (Near $back[1] ($sized[1] - 50)) -and (Near ($back[0] + $back[2]) ($sized[0] + $sized[2])) }
+Shot 'bare'
+Check 'the Start menu stays shut' { [Seen]::GetForegroundWindow() -eq $frame }
+$null = [Seen]::ShowWindow($frame, 3)
+Start-Sleep 1
+$room = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$inside = [Seen]::Inside($frame)
+Check 'filling the screen leaves the taskbar' { $inside[0] -eq $room.Width -and $inside[1] -eq $room.Height }
+Shot 'filled'
+$null = [Seen]::ShowWindow($frame, 9)
+Start-Sleep 1
+Check 'and it goes back' { [Seen]::Whole($frame)[2] -eq $back[2] }
 Press 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
 Start-Sleep 1
 Shot 'first'
@@ -340,7 +393,12 @@ $null = $window.CloseMainWindow()
 Check 'the second updated window closes' { $window.HasExited }
 Start-Sleep 2
 Remove-Item "$far/kept" -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$env:APPDATA/leshy" | Out-Null
+Set-Content "$env:APPDATA/leshy/init.lua" 'return { decorations = true }'
 $window = Open 'again'
+$window.Refresh()
+Check 'the title bar comes back when asked for' { [Seen]::Inside($window.MainWindowHandle)[1] -lt [Seen]::Whole($window.MainWindowHandle)[3] - 20 }
+Remove-Item "$env:APPDATA/leshy/init.lua"
 Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
 Check 'the shell outlives the window' { (Test-Path "$far/kept") -and (Get-Content "$far/kept") -eq '42' }
 Shot 'again'

@@ -650,7 +650,11 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     if mistake != "" { app.tell(mistake, began) }
     if machine.len() > 0u64 { let _ = app.open(machine, "", .None) } else { first_tab(mut app, wires, afresh) }
     if app.settings.glass { app.todo.push(.Glass) }
-    if !(std.os.target() is .Windows) { app.clear = Kernel.clear() != 0i32 }
+    if std.os.target() is .Windows {
+        if !app.settings.decorations { let _ = Windows.undress() }
+    } else {
+        app.clear = Kernel.clear() != 0i32
+    }
     app.look_here(began)
     app.arrange(began)
     carry_out(mut app, mut wires, mut window, choices, began)

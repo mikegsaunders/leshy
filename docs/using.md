@@ -69,8 +69,9 @@ return {
 - `tabs` is `bottom`, `left`, `right` or `machines`.
 - `opacity` is how solid the background is, from 0 to 1. `Ctrl+Shift+O` switches between that and solid. On Linux it needs
   Wayland, and on Windows it needs `glass`.
-- `decorations = true` brings back the title bar and border on Wayland. Without them, move and resize the window with
-  your desktop's own shortcuts, such as holding Meta and dragging with the left or right button on KDE.
+- `decorations = true` brings back the title bar and border. Without them, move and resize the window with your desktop's
+  own shortcuts, such as holding Meta and dragging with the left or right button on KDE. On Windows, leshy does the
+  same with the Windows key. On X11 the title bar always stays.
 - `glass` blurs what is behind the window. It needs Windows 11, and does nothing elsewhere.
 - `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,

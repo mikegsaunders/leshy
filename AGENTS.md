@@ -46,6 +46,7 @@ How it is built:
 - Blood has no borderless or see-through ordinary window on Linux. `tools/wgpu-clang` swaps two calls while Blood's `shell_linux.c` is
   compiled, for the ones in `linux/window.c`: one hides the desktop's offer to draw a border, the other makes the surface see-through.
   Only on Wayland. The `wayland` window check fails if a new Blood breaks either.
+- On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
