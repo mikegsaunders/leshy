@@ -107,6 +107,8 @@ public static class Seen {
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int most);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int ExtractIconEx(string path, int index, IntPtr large, IntPtr small, int count);
+    public static int Icons(string path) { return ExtractIconEx(path, -1, IntPtr.Zero, IntPtr.Zero, 0); }
     public static int Consoles() {
         int count = 0;
         EnumWindows((window, extra) => {
@@ -312,5 +314,36 @@ Check 'the last shell to end closes the window' { $window.HasExited }
 if (-not $window.HasExited) { Stop-Process -Id $window.Id }
 & $program stop
 Check 'nothing is left when it stops' { -not (Get-Process leshy -ErrorAction SilentlyContinue) }
+$from = Resolve-Path "$here/../.."
+& "$from/install.ps1" -Built
+$home_of_it = "$env:LOCALAPPDATA/Programs/leshy"
+$shortcut = "$([Environment]::GetFolderPath('Programs'))/leshy.lnk"
+Check 'leshy has its icon' { [Seen]::Icons("$home_of_it/leshy.exe") -eq 1 -and [Seen]::Icons("$home_of_it/leshy-start.exe") -ge 1 }
+Check 'and is on the PATH' { ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains "$env:LOCALAPPDATA\Programs\leshy" }
+$most = $consoles = [Seen]::Consoles()
+Start-Process $shortcut
+foreach ($look in 1..100) { $most = [Math]::Max($most, [Seen]::Consoles()); Start-Sleep -Milliseconds 30 }
+Check 'the Start menu opens it' { @(Drawn).Count -eq 1 }
+Check 'without a console at any moment' { $most -eq $consoles }
+Start-Sleep 3
+Remove-Item $told, "$far/kept" -ErrorAction SilentlyContinue
+Press '$kept = 43~'
+Press 'Set-Content $env:TEMP/leshy-far/told $PWD.Path~'
+Check 'in the home folder' { Holds $told $HOME }
+Shot 'installed'
+$null = @(Drawn)[0].CloseMainWindow()
+Check 'its window closes' { @(Drawn).Count -eq 0 }
+(Get-Item "$from/target/leshy.exe").LastWriteTime = Get-Date
+& "$from/install.ps1" -Built
+Start-Process $shortcut
+Check 'it opens after an update' { @(Drawn).Count -eq 1 }
+Start-Sleep 4
+Press 'Set-Content $env:TEMP/leshy-far/kept $kept~'
+Check 'with the same shell' { Holds "$far/kept" '43' }
+Check 'in the new build' { @(Servers | Where-Object { $_.CommandLine -match 'server.* after ' }).Count -eq 1 }
+Check 'and is on the PATH once' { @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -like '*Programs\leshy' }).Count -eq 1 }
+Drawn | Stop-Process
+& "$home_of_it/leshy.exe" stop
+Check 'nothing is left of it when it stops' { -not (Get-Process leshy -ErrorAction SilentlyContinue) }
 Get-Content "$out/powershell-errors.txt", "$out/powershell-said.txt", "$out/again-errors.txt", "$out/again-said.txt"
 exit $failed

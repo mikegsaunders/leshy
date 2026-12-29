@@ -36,7 +36,8 @@ How it is built:
   can't change hands, so after an update the old server stays only to pass bytes for its shells to the new one, until they end
   (`keep.blood`). Builds of different ages talk that way, so add to its messages, never change one. PowerShell tells its folder with each prompt, marked so that nothing it shows can pretend to.
   Linux calls are marked `@target(os: "linux")`, so `blood build --target x86_64-pc-windows-msvc` finds any that Windows
-  reaches from Linux too: it is right when only `d3d12_win.c` fails. GitHub builds and tests it on Windows only when the
+  reaches from Linux too: it is right when only `d3d12_win.c` fails. `build.ps1` adds the icon and `leshy-start.exe` (`windows/start.cs`), which opens it from the Start menu
+  without a console, and `install.ps1` puts them in place. GitHub builds and tests it on Windows only when the
   last commit pushed says `[windows]` (`tests/windows/window.ps1`).
 - `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.
   Windows drops pictures that a program prints, so there `show` hands them to the server, which draws them in the pane beside (`keep_painted`).

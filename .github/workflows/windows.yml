@@ -39,9 +39,7 @@ jobs:
           clang --version
           blood pkg fetch
       - name: Build
-        run: |
-          New-Item -ItemType Directory -Force target | Out-Null
-          blood build leshy.main -o target/leshy.exe
+        run: ./build.ps1
       - name: It starts
         run: |
           target/leshy.exe --help
@@ -56,6 +54,10 @@ jobs:
         with:
           name: leshy-windows
           path: |
+            install.ps1
+            windows
+            skills
             target/leshy.exe
+            target/leshy-start.exe
             target/window
           retention-days: 14

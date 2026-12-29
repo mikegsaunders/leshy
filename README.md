@@ -7,7 +7,7 @@ when the window closes, and it is made for working beside coding agents: they ca
 to run, open a pane beside the session, and show pictures and web pages there.
 
 It is an experiment in a young language. It has only been used on Fedora, on 64-bit Intel and AMD.
-A Windows version has been started on the `windows` branch.
+A Windows version is being tried out: it has only run on GitHub's Windows machines so far.
 
 ## Install
 
@@ -38,6 +38,19 @@ leshy --help
 
 `install.sh` puts `leshy` in `~/.local/bin`. If you use Claude Code, it also
 adds a skill to `~/.claude/skills/leshy` that tells Claude what it can do inside leshy.
+
+### Windows
+
+You need Blood and clang, as above. In PowerShell:
+
+```powershell
+blood pkg fetch
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It goes in `%LOCALAPPDATA%\Programs\leshy`, on your PATH and in the Start menu. Run it again to update: your shells
+carry on. To use a build made elsewhere, put its files in `target` and add `-Built`. Shells are PowerShell, web pages open in your
+browser, and the phone app can't reach a Windows computer yet.
 
 Some things need another program: [Ladybird](https://ladybird.org) for web pages beside a session,
 ImageMagick for WebP pictures, and leshy itself in `~/.local/bin` on any machine whose shells should
