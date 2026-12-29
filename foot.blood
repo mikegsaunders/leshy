@@ -21,7 +21,7 @@ fn foot_rows(rows: u64) -> u64 ensures { foot => foot < rows || foot == 0u64 } {
 fn page_grid(side: Area) -> Area { Area { rows: side.rows - foot_rows(side.rows) + 1u64, ..side } }
 
 fn light_of(ink: u32) -> u32 {
-    match vt.PackedColor.from_raw(ink).to_color() {
+    match vt.Color.from_packed(ui.tokens.PackedColor.from_raw(ink)) {
         .Rgb { r, g, b } => (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32(),
         .Indexed(which) => {
             let hue = which % 8u8
@@ -92,7 +92,7 @@ fn foot_text(foot: Foot, cols: u64, rows: u64) -> Vec<str> {
 
 fn a_row(text: str) -> Vec<Letter> {
     let row: Vec<Letter> = []
-    for letter in text.chars() { row.push(Letter { text: std.text.from_scalar(letter), ink: vt.PackedColor.indexed(2u8).raw(), x: row.len(), y: 0u64 }) }
+    for letter in text.chars() { row.push(Letter { text: std.text.from_scalar(letter), ink: ui.tokens.PackedColor.indexed(2u8).raw(), x: row.len(), y: 0u64 }) }
     row
 }
 

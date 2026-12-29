@@ -20,6 +20,8 @@ xdotool windowsize "$W" 900 500
 sleep 0.6
 run 'stty size > after'
 soon "it hears about a new size" eval 'test -s after && ! cmp -s before after'
+read -r rows cols < after
+soon "its letters are their usual size (${cols}x$rows)" test "$cols" -ge 97 -a "$cols" -le 99 -a "$rows" -ge 24 -a "$rows" -le 26
 shot smaller
 run 'base64 -w 76 /dev/urandom | head -c 20000000 > big; touch made'
 soon "a big file is ready" test -e made

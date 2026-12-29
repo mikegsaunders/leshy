@@ -69,7 +69,7 @@ How it is built:
   program covers. Handing over to a new build (`carry.blood`) sends the same codes through memory.
 - Bars, boxes and the palette are text: they are written on a `Sheet`, then fed to a pane as codes.
 - Blood is pre-alpha and breaks old code between releases, so stay on the version in `package.lock`
-  until there is a reason to move. Its guide for agents is `~/.blood/default/share/skill/SKILL.md`.
+  until there is a reason to move, and look at the pictures when you do. Its guide for agents is `~/.blood/default/share/skill/SKILL.md`.
 - Blood refuses headers for downloaded packages unless they are in a system folder, so `wgpu-native`
   lives in `/usr/local`.
 - `ui.terminal` depends on Blood's `http`, which needs network access granted in `package.blood`.

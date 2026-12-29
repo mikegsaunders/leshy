@@ -1,7 +1,7 @@
 namespace leshy
 
-priv fn hex(value: u32) -> ui.terminal.Srgb {
-    ui.terminal.Srgb {
+priv fn hex(value: u32) -> vt.Rgb {
+    vt.Rgb {
         r: ((value >> 16u32) & 255u32).to_u8(),
         g: ((value >> 8u32) & 255u32).to_u8(),
         b: (value & 255u32).to_u8(),
@@ -42,6 +42,6 @@ pub fn spacedust() -> ui.terminal.Theme {
 
 test "it is Spacedust" {
     let theme = spacedust()
-    assert theme.bg == ui.terminal.Srgb { r: 10u8, g: 30u8, b: 36u8 }
-    assert theme.ansi[9u64] == ui.terminal.Srgb { r: 255u8, g: 138u8, b: 58u8 }
+    assert theme.bg == vt.Rgb { r: 10u8, g: 30u8, b: 36u8 }
+    assert theme.ansi[9u64] == vt.Rgb { r: 255u8, g: 138u8, b: 58u8 }
 }

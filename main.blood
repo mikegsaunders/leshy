@@ -1,7 +1,7 @@
 namespace leshy
 
 const SMALLEST_STEP: f32 = 0.0625
-const RULER_SIZE: f32 = 2048.0
+const RULER_SIZE: f32 = 512.0
 const REGULAR: u8 = ui.FACE_USER
 const BOLD: u8 = ui.FACE_USER + 1u8
 const WIDTH: f32 = 1200.0

@@ -63,16 +63,14 @@ fn dressed_terminal(size: Size, scrollback: u64) -> vt.Terminal {
     })
     let theme = spacedust()
     let palette = vt.Palette.default_dark()
-    for i in 0..16u64 { palette.base_ansi[i] = as_rgb(theme.ansi[i]) }
-    palette.base_fg = as_rgb(theme.fg)
-    palette.base_bg = as_rgb(theme.bg)
-    palette.base_cursor = as_rgb(theme.cursor)
+    for i in 0..16u64 { palette.base_ansi[i] = theme.ansi[i] }
+    palette.base_fg = theme.fg
+    palette.base_bg = theme.bg
+    palette.base_cursor = theme.cursor
     term.set_palette(move palette)
     fit_terminal(mut term, size)
     term
 }
-
-fn as_rgb(colour: ui.terminal.Srgb) -> vt.Rgb { vt.Rgb { r: colour.r, g: colour.g, b: colour.b } }
 
 fn fit_terminal(mut term: vt.Terminal, size: Size) {
     let pixels: Option<vt.PixelSize> = if size.cell_width > 0u32 {

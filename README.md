@@ -13,7 +13,7 @@ A Windows version is being tried out: it has only run on GitHub's Windows machin
 
 You need:
 
-- [Blood](https://blood-lang.org) 0.0.25. Newer versions often break older code.
+- [Blood](https://blood-lang.org) 0.0.26. Newer versions often break older code.
 - clang and lld, and the development files for a few libraries. On Fedora:
 
   ```sh
