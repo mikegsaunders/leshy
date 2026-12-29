@@ -25,6 +25,7 @@ struct Caller {
     who: str,
     size: Option<Size>,
     current: bool,
+    skipping: bool,
     screenful: u64,
     bulk: u64,
     leaving: bool,
@@ -266,7 +267,7 @@ fn Server.start(mut server: Server, id: u64, launch: Launch, size: Size, parent:
     server.sessions.push(Held {
         id, launch: launch.clone(), size, parent, prepared, side: .None, shell: move shell,
         term: dressed_terminal(size, launch.scrollback), code: .None, ended_at: .None, silent: false, told_parent: false, over: false,
-        heard: 0u64, packed: 0u64, looked: now, typed: 0u64, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
+        heard: 0u64, packed: 0u64, looked: now, typed: 0u64, flood: Flood { bytes: 0u64, at: 0u64, glimpsed: 0u64 }, offer: .None, delivery: .None, asks: [], answers: [], running: Foreground {}, front: GONE, closing: .None,
         doing: Doing { working: false, ended: false, rang: false }, unseen: false, wants: false, note, page: "",
     })
     .Ok(())
@@ -310,9 +311,12 @@ test "only a picture left straight in the temporary folder is tidied away" {
     }
 }
 
-fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u64) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
+fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u64) needs { std.sys.Clock, Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
     let id = server.sessions[s].id
     server.sessions[s].heard = now
+    let heard = std.sys.Clock.now()
+    server.sessions[s].flood.hear(bytes.len(), heard)
+    let pours = server.sessions[s].pours(heard)
     let watched = server.watchers(id) > 0u64
     let at = 0u64
     while at < bytes.len() {
@@ -340,7 +344,10 @@ fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u
     server.sessions[s].take_news()
     for i in 0..server.callers.len() {
         if server.callers[i].session != id || !server.callers[i].current { continue }
-        if server.callers[i].behind() > MOST_BEHIND + server.callers[i].screenful {
+        if pours {
+            server.callers[i].current = false
+            server.callers[i].skipping = true
+        } else if server.callers[i].behind() > MOST_BEHIND + server.callers[i].screenful {
             server.callers[i].current = false
         } else {
             server.callers[i].tell(OUTPUT, bytes.view_of())
@@ -348,7 +355,7 @@ fn Server.take_output(mut server: Server, s: u64, bytes: std.bytes.Bytes, now: u
     }
 }
 
-fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
+fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { std.sys.Clock, Windows, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
     let terminal = server.sessions[s].shell.terminal
     if std.os.target() is .Windows {
         let heard = server.sessions[s].shell.hear_console()
@@ -364,6 +371,7 @@ fn Server.read_shell(mut server: Server, s: u64, now: u64) needs { Windows, pty.
         let next = scope {
             let ahead = fork { hear_meanwhile(terminal, busy) }
             server.take_output(s, heard.bytes, now)
+            server.glimpse(s, std.sys.Clock.now())
             server.flush()
             busy.store(false, .Release)
             std.tasks.Task.join_ok(move ahead)
@@ -596,7 +604,7 @@ fn Server.join(mut server: Server, c: u64, s: u64, who: str, missing: str) needs
     if s == NOTHING { server.callers[c].answer(refused(missing)) } else { server.attend(c, s, who) }
 }
 
-fn Server.paint_beside(mut server: Server, wanted: Wording, now: u64) -> str needs { Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
+fn Server.paint_beside(mut server: Server, wanted: Wording, now: u64) -> str needs { std.sys.Clock, Windows, pty.PtySys, std.os.Libc, std.sys.Fs } {
     let s = server.at(wanted.session)
     let at = if s != NOTHING && server.sessions[s].side is .Some(side) { server.at(side.session) } else { NOTHING }
     if at == NOTHING { return refused("nothing is open beside this session") }
@@ -800,7 +808,7 @@ fn in_front(shell: Shell, folder: str) -> Option<(i32, Foreground)> needs { Wind
     .Some((front, Foreground { argv, folder }))
 }
 
-fn Server.look_at(mut server: Server, s: u64) needs { pty.PtySys, Windows, Kernel, std.sys.Fs, std.os.Libc } {
+fn Server.look_at(mut server: Server, s: u64) needs { std.sys.Clock, pty.PtySys, Windows, Kernel, std.sys.Fs, std.os.Libc } {
     if server.sessions[s].ended_at is .Some(_) { return }
     let before = server.sessions[s].running.clone()
     let told = told_folder(server.sessions[s].term.cwd(), server.sessions[s].shell.mark)
@@ -851,14 +859,18 @@ fn Server.finish(mut server: Server, s: u64, code: u32, now: u64) {
     server.sessions[s].over = true
 }
 
-fn Server.catch_up(mut server: Server, s: u64) {
+fn Server.catch_up(mut server: Server, s: u64) needs { std.sys.Clock } {
     let id = server.sessions[s].id
+    let now = std.sys.Clock.now()
+    let pours = server.sessions[s].pours(now)
+    server.glimpse(s, now)
     let screen = ""
     for i in 0..server.callers.len() {
         let caller = server.callers[i]
-        if caller.session != id || caller.current || caller.bulk > 0u64 || caller.gone || caller.leaving { continue }
+        if caller.session != id || caller.current || pours || caller.bulk > 0u64 || caller.gone || caller.leaving { continue }
         if screen == "" { screen = whole_screen(mut server.sessions[s].term, server.sessions[s].launch.scrollback) }
         server.callers[i].current = true
+        server.callers[i].skipping = false
         server.callers[i].screenful = screen.len()
         server.callers[i].say("{\"resized\":${std.json.encode(server.sessions[s].size)}}")
         server.callers[i].tell(OUTPUT, std.bytes.of_str(server.sessions[s].progress()).view_of())
@@ -873,7 +885,7 @@ fn Server.catch_up(mut server: Server, s: u64) {
     }
 }
 
-fn Server.tick(mut server: Server, now: u64) needs { Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
+fn Server.tick(mut server: Server, now: u64) needs { std.sys.Clock, Windows, pty.PtySys, Kernel, std.os.Libc, std.sys.Fs, std.sys.Poll } {
     for s in 0..server.sessions.len() {
         if server.sessions[s].over { continue }
         let watched = server.watchers(server.sessions[s].id) > 0u64
@@ -903,7 +915,8 @@ fn Server.tick(mut server: Server, now: u64) needs { Windows, pty.PtySys, Kernel
         }
         if server.sessions[s].silent { server.see_exit(s, now) }
         if server.sessions[s].ended_at is .Some(at) && server.sessions[s].code is .Some(code) {
-            if server.sessions[s].silent || elapsed(at, now) >= LAST_WORDS_NS { server.finish(s, code, now) }
+            let late = elapsed(at, now) >= LAST_WORDS_NS
+            if late || (server.sessions[s].silent && !server.owes_a_screen(server.sessions[s].id)) { server.finish(s, code, now) }
         }
     }
     for i in 0..server.leaving.len() {
@@ -1042,7 +1055,7 @@ fn Server.welcome(mut server: Server) needs { Windows, std.os.Libc, std.sys.Poll
     let id = server.number()
     server.callers.push(Caller {
         id, socket: raw, arrived: std.bytes.Bytes.new(), unsent: std.bytes.Bytes.new(), sent: 0u64, held_up: false, session: 0u64,
-        who: "", size: .None, current: false, screenful: 0u64, bulk: 0u64, leaving: false, gone: false,
+        who: "", size: .None, current: false, skipping: false, screenful: 0u64, bulk: 0u64, leaving: false, gone: false,
     })
 }
 
@@ -1077,12 +1090,14 @@ fn Server.patience(server: Server, now: u64) -> u64 {
     let least = if server.leaving.len() > 0u64 { LOOK_NS } else { UNWATCHED_NS }
     for held in server.sessions {
         let watched = server.watchers(held.id) > 0u64
+        if held.flood.bytes >= FLOODING { least = std.num.min(least, CALM_NS) }
         if watched || held.ended_at is .Some(_) || held.offer is .Some(_) || held.silent { least = std.num.min(least, LOOK_NS) }
         let packing = Packing { heard: held.heard, packed: held.packed }
         if packing.due(now) is .Some(wait) { least = std.num.min(least, std.num.max(wait, PACK_AGAIN_NS)) }
         if held.delivery is .Some(_) { least = std.num.min(least, KEEP_LOOKING_NS) }
         if held.shell.unsent.len() > 0u64 { least = std.num.min(least, 10_000_000u64) }
     }
+    for caller in server.callers { if caller.skipping && !caller.current && caller.behind() == 0u64 { least = std.num.min(least, 1_000_000u64) } }
     if server.sessions.len() == 0u64 && server.callers.len() == 0u64 {
         least = std.num.min(least, std.num.max(less(IDLE_NS, elapsed(server.busy, now)), 1_000_000u64))
     }

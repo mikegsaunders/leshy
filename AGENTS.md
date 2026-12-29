@@ -25,6 +25,8 @@ How it is built:
 - `tests/race.sh target/leshy [another terminal]` measures typing, printing, memory and pictures, and `blood bench`
   the terminal alone (`bench.blood`). Measure before and after anything meant to be faster. Rules that must hold
   for any input get a seeded test (`blood test --release --seeds 200 history.blood`).
+- After 4 MB without a pause, a window gets glimpses of the screen instead of every byte, then the whole screen and history
+  once it is calm (`flood.blood`). Building 50,000 lines twice over is slow because it doesn't fit the processor's cache.
 - Quiet sessions pack their history, in the server and the window (`history.blood`).
 - leshy is one program with two halves. The server (`server.blood`, started by `door.blood`) holds every
   shell and outlives the window. It works on one thread, except that during a flood a helper reads the next

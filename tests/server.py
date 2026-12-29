@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 import random
 import signal
 import socket
@@ -689,24 +690,48 @@ def a_flood_arrives_whole():
         window, _ = create()
         window.sees("$ ")
         window.seen = b""
-        chunks = []
-        window.type(f"stty raw -echo; printf 'be''gin'; cat ../flood; {ending}\r")
+        lines, screens = {"exit 7": 100_000}.get(ending, 400_000), 0
+        window.type(f"stty raw -echo; printf 'be''gin'; head -n {lines} ../flood; {ending}\r")
         if not typing.is_alive() and not over.is_set():
             typing.start()
         while True:
             kind, body = window.next()
-            assert kind != 2 or not chunks, "it was sent a fresh screen"
-            if kind != 0:
-                chunks.append(body)
-            elif "exited" in body:
+            if kind == 2:
+                screens += 1
+                window.seen = body
+            elif kind == 0 and "exited" in body:
                 break
-        heard = b"".join(chunks).split(b"begin", 1)[1]
-        assert heard.startswith(flood), (ending, len(heard), len(flood), hashlib.md5(heard).hexdigest())
+        if lines == 100_000:
+            assert screens == 0, "a short one was cut short"
+            assert window.seen.split(b"begin", 1)[1].startswith(b"".join(flood.splitlines(True)[:lines]))
+            continue
+        assert 0 < screens < 60, screens
+        numbers = [int(n) for n in re.findall(rb"(\d{7}) and the rest of a line", window.seen)]
+        assert numbers == list(range(numbers[0], lines)), (ending, numbers[0], numbers[-1], len(numbers))
+        assert len(numbers) >= 5000, (ending, len(numbers))
     over.set()
     typing.join(timeout=5)
     slowest.sort()
     print(f"typing elsewhere meanwhile: middle {slowest[len(slowest) // 2] * 1000:.1f} ms, slowest {slowest[-1] * 1000:.1f} ms")
     assert slowest[-1] < 0.25, slowest[-5:]
+
+
+def an_endless_flood_can_be_stopped():
+    window, _ = create()
+    window.sees("$ ")
+    window.type("yes 'on and on and on'\r")
+    began, sent = time.time(), 0
+    while time.time() - began < 1:
+        sent += len(window.next()[1])
+    window.seen = b""
+    window.type("\x03")
+    pressed = time.time()
+    window.type("echo sto''pped\r")
+    window.sees("stopped")
+    took = time.time() - pressed
+    print(f"{sent / 1e6:.0f} MB sent in a second, stopped in {took * 1000:.0f} ms")
+    assert sent < 40_000_000 and took < 1
+    window.type("exit\r")
 
 
 def nothing_is_left_when_it_stops():
@@ -727,7 +752,7 @@ CASES = [
     a_slow_window_catches_up, a_picture_is_read_from_a_file, a_picture_cannot_be_used_to_reach_further, sessions_come_back_after_a_restart, an_agent_is_offered_again,
     it_rests, a_page_is_laid_out, many_at_once, nonsense_does_no_harm, a_new_version_takes_the_shells_over,
     it_can_be_reached_over_ssh, an_agent_is_answered_from_the_phone, a_command_is_answered_from_the_phone,
-    a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, a_flood_arrives_whole, nothing_is_left_when_it_stops,
+    a_shell_is_used_from_the_phone, a_project_is_started_from_the_phone, a_flood_arrives_whole, an_endless_flood_can_be_stopped, nothing_is_left_when_it_stops,
 ]
 for case in CASES:
     if len(sys.argv) > 2 and sys.argv[2] not in case.__name__:

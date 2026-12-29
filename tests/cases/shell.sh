@@ -26,6 +26,15 @@ soon "a big file is ready" test -e made
 run 'for i in 1 2 3; do s=$(date +%s%N); cat big; e=$(date +%s%N); echo $(((e - s) / 1000000)) >> took; sleep 0.3; done; touch end'
 soon "twenty megabytes go by three times" test -e end
 echo "ok printing took $(tr '\n' ' ' < took)ms"
+run "clear; seq 1500000; printf '\\033[48;2;200;0;200m%2000s\\033[0m\\n'; seq 5"
+sleep 1
+purple() { [ "$(magick "$W.png" -fuzz 3% -fill white -opaque '#c800c8' -fill black +opaque white -format '%[fx:int(mean*100)]' info:)" -ge 10 ]; }
+soon "the end of a flood is shown" eval 'import -window "$W" "$W.png" && purple'
+xdotool mousemove --window "$W" 400 200 click --repeat 40 --delay 10 4
+sleep 0.5
+soon "and the lines before it are kept" eval 'import -window "$W" "$W.png" && ! purple'
+shot flood
+xdotool click --repeat 60 --delay 10 5
 run 'clear'
 sleep 1
 ticks() { awk '{print $14 + $15}' "/proc/$window/stat"; }

@@ -67,6 +67,7 @@ struct Held {
     packed: u64,
     looked: u64,
     typed: u64,
+    flood: Flood,
     offer: Option<str>,
     delivery: Option<Delivery>,
     asks: Vec<Asking>,

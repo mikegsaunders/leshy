@@ -1,0 +1,59 @@
+namespace leshy
+
+const FLOODING: u64 = 4_194_304u64
+const CALM_NS: u64 = 4_000_000u64
+const GLIMPSE_NS: u64 = 30_000_000u64
+
+@derive(Copy)
+struct Flood {
+    bytes: u64,
+    at: u64,
+    glimpsed: u64,
+}
+
+fn Flood.hear(mut flood: Flood, length: u64, now: u64) {
+    if elapsed(flood.at, now) >= CALM_NS { flood.bytes = 0u64 }
+    flood.bytes += length
+    flood.at = now
+}
+
+fn Flood.on(flood: Flood, now: u64) -> bool { flood.bytes >= FLOODING && elapsed(flood.at, now) < CALM_NS }
+
+fn Flood.over(flood: Flood, now: u64) -> bool { flood.bytes >= FLOODING && elapsed(flood.at, now) >= CALM_NS }
+
+fn Held.pours(held: Held, now: u64) -> bool {
+    !held.silent && held.flood.on(now) && held.term.modes.screen is .Primary && pictures_as_codes(held.term) == ""
+}
+
+fn Server.owes_a_screen(server: Server, id: u64) -> bool {
+    for caller in server.callers {
+        if caller.session == id && caller.skipping && !caller.gone && !caller.leaving { return true }
+    }
+    false
+}
+
+fn Server.glimpse(mut server: Server, s: u64, now: u64) {
+    let last = server.sessions[s].flood.over(now)
+    if last { server.sessions[s].flood.bytes = 0u64 }
+    if !last && elapsed(server.sessions[s].flood.glimpsed, now) < GLIMPSE_NS { return }
+    let id = server.sessions[s].id
+    let screen = ""
+    for i in 0..server.callers.len() {
+        let caller = server.callers[i]
+        if caller.session != id || !caller.skipping || caller.gone || caller.leaving || caller.behind() > 0u64 { continue }
+        if screen == "" { screen = whole_screen(mut server.sessions[s].term, 0u64) }
+        server.callers[i].tell(SCREEN, std.bytes.of_str(screen).view_of())
+    }
+    server.sessions[s].flood.glimpsed = now
+}
+
+test "only a long flood without a pause is skipped through" {
+    let flood = Flood { bytes: 0u64, at: 0u64, glimpsed: 0u64 }
+    for i in 1u64..16u64 { flood.hear(262_144u64, i * 1_000_000u64) }
+    assert !flood.on(15_000_000u64) && !flood.over(90_000_000u64)
+    flood.hear(262_144u64, 16_000_000u64)
+    assert flood.on(17_000_000u64) && !flood.over(17_000_000u64)
+    assert !flood.on(20_000_000u64) && flood.over(20_000_000u64)
+    flood.hear(10u64, 30_000_000u64)
+    assert !flood.on(30_000_000u64) && !flood.over(90_000_000u64)
+}
