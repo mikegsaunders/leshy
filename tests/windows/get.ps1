@@ -26,9 +26,9 @@ try {
     Check 'a changed download is refused' (-not $said.Worked -and $said.Said -match 'checksum' -and -not (Test-Path "$to\leshy.exe"))
     $said = Get-It 8123
     Check 'the download installs' ($said.Worked -and (& "$to\leshy.exe" --version) -match '^leshy \d')
-    $one = Start-Process "$to\leshy.exe" -PassThru
-    Start-Sleep 3
-    $runtime = @((Get-Process -Id $one.Id).Modules | Where-Object ModuleName -eq 'VCRUNTIME140.dll')
+    Start-Process "$to\leshy.exe"
+    Start-Sleep 4
+    $runtime = @(Get-Process leshy | Select-Object -First 1 | ForEach-Object Modules | Where-Object ModuleName -eq 'VCRUNTIME140.dll')
     Check 'it uses the runtime it came with' ($runtime.Count -eq 1 -and $runtime[0].FileName -eq "$to\vcruntime140.dll")
     $said = Get-It 8123
     Check 'it installs again while it runs' $said.Worked

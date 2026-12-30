@@ -29,7 +29,8 @@ It needs a processor with AVX2 (most since 2013, and every Ryzen) and glibc 2.38
 For the icons, install a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
 [choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
 Emoji are in colour when there is a colour emoji font, such as Noto Color Emoji (`google-noto-color-emoji-fonts` on Fedora,
-`fonts-noto-color-emoji` on Debian and Ubuntu), and cairo, which most desktops have. On Windows they are in one colour.
+`fonts-noto-color-emoji` on Debian and Ubuntu), and cairo, which most desktops have. On Windows they are in one colour,
+and italics need a font that has them, which the one Windows comes with doesn't.
 
 To remove it, run `leshy stop`, which ends its shells, then:
 
