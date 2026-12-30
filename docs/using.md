@@ -35,7 +35,7 @@
   is kept with `_` in place of what it can't use.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
-- After an update, your shells move to the new leshy the next time you open it. On Windows, `install.ps1` puts the new one in place
+- After an update, your shells move to the new leshy the next time you open it. `leshy --version` says which you have. On Windows, `install.ps1` puts the new one in place
   while the old one runs.
 
 ## Settings

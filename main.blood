@@ -826,6 +826,10 @@ fn on_windows(words: Vec<str>) -> u8 needs {
         "show" => show_picture(rest),
         "ls" => list_sessions(own),
         "stop" => stop_server(own),
+        "--version" => {
+            show(RELEASE)
+            0u8
+        }
         "ssh" => if ssh_alias(words) is .None { complain("which machine?") } else { run(true, ssh_again(words)) },
         _ => {
             show(WINDOWS_USAGE)
@@ -874,6 +878,10 @@ pub fn main() -> u8 {
         if command == "open" { return open_address(words) }
         if command == "ls" { return list_sessions(own) }
         if command == "stop" { return stop_server(own) }
+        if command == "--version" {
+            show(RELEASE)
+            return 0u8
+        }
         if command == "--help" || command == "-h" || command == "help" {
             show(USAGE)
             return 0u8

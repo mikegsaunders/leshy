@@ -11,6 +11,26 @@ A Windows version is being tried out: it has only run on GitHub's Windows machin
 
 ## Install
 
+On 64-bit Intel or AMD Linux:
+
+```sh
+curl -fsSL https://github.com/mikegsaunders/leshy/releases/latest/download/get.sh | sh
+leshy               # the tabs you left, or a new one
+leshy --help
+```
+
+It puts leshy in `~/.local/bin` and its graphics library in `~/.local/lib/leshy`, without `sudo`. If a system library
+is missing, it stops and names the packages to install. If you use Claude Code, it also adds a skill to
+`~/.claude/skills/leshy` that tells Claude what it can do inside leshy. Run it again to update: your shells carry on.
+[get.sh](get.sh) is short, if you would like to read it first.
+
+It needs a processor with AVX2 (most since 2013, and every Ryzen) and glibc 2.38 or newer (Fedora 39, Ubuntu 24.04, Debian 13).
+
+For the icons, install a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
+[choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
+
+### Building it
+
 You need:
 
 - [Blood](https://blood-lang.org) 0.0.26. Newer versions often break older code.
@@ -37,9 +57,6 @@ You need:
   sudo install -Dm 755 -t /usr/local/lib wgpu/lib/libwgpu_native.so
   ```
 
-- For the icons, a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
-  [choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
-
 Then:
 
 ```sh
@@ -47,13 +64,9 @@ git clone https://github.com/mikegsaunders/leshy
 cd leshy
 blood pkg fetch     # once
 ./install.sh
-leshy               # the tabs you left, or a new one
-leshy --help
 ```
 
-Blood says it "cannot verify Clang default config" while building: that is harmless. `install.sh` puts
-`leshy` in `~/.local/bin`. If you use Claude Code, it also
-adds a skill to `~/.claude/skills/leshy` that tells Claude what it can do inside leshy.
+Blood says it "cannot verify Clang default config" while building: that is harmless.
 
 ### Windows
 
