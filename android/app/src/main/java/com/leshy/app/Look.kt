@@ -1,7 +1,7 @@
 package com.leshy.app
 
 import android.provider.Settings
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -17,10 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,17 +91,7 @@ fun Logo(home: () -> Unit) {
         Modifier.size(48.dp).clickable(role = Role.Button, onClick = home).semantics { contentDescription = "home" },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Canvas(Modifier.size(24.dp)) {
-            val cell = size.width / 12
-            fun fill(color: Color, x: Int, y: Int, w: Int, h: Int) =
-                drawRect(color, Offset(x * cell, y * cell), Size(w * cell, h * cell))
-            fill(Foreground, 0, 0, 7, 2)
-            fill(Foreground, 0, 0, 2, 12)
-            fill(Foreground, 0, 10, 12, 2)
-            fill(Foreground, 10, 5, 2, 7)
-            fill(Alert, 7, 0, 5, 2)
-            fill(Alert, 10, 0, 2, 5)
-        }
+        Image(painterResource(R.drawable.logo), null, Modifier.size(28.dp))
     }
 }
 
