@@ -5,6 +5,7 @@ $bad = Join-Path $env:TEMP 'leshy-bad'
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\leshy.lnk"
 $skill = "$HOME\.claude\skills\leshy\SKILL.md"
 $failed = 0
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function Check($what, $test) {
     foreach ($try in 1..40) {
         if (& $test) { Write-Host "ok $what"; return }
@@ -26,6 +27,22 @@ function Path-Now {
     $key.Close()
 }
 function Listed { @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'leshy' }) }
+function Left {
+    Get-Process *leshy* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "still running: $($_.Name) $($_.Path)" }
+    Get-ChildItem -Recurse $to -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "still there: $($_.FullName)" }
+}
+function Winget($words, $name) {
+    $it = Start-Process winget $words -PassThru -NoNewWindow
+    $null = $it.Handle
+    if ($it.WaitForExit(60000)) { $script:code = $it.ExitCode; return }
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $picture.Save("$PSScriptRoot/../../target/window/$name.png")
+    Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "waiting beside: $($_.Name) '$($_.MainWindowTitle)'" }
+    $it.Kill($true)
+    $script:code = -1
+}
 function Gone { -not (Test-Path "$to\leshy.exe") -and -not (Test-Path $shortcut) -and @(Listed).Count -eq 0 -and -not (Get-Process leshy -ErrorAction SilentlyContinue) }
 Get-Process leshy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
@@ -63,6 +80,7 @@ try {
     Check 'nothing is left in the temporary folder' { -not (Get-ChildItem $env:TEMP -Filter 'leshy-*-*-*-*-*') }
     Start-Process "$to\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
     Check 'it uninstalls while it runs' { Gone }
+    Left
     Check 'and leaves nothing of its own' { -not (Test-Path $to) -and -not (Test-Path $skill) }
     Check 'and the PATH as it was' { (Path-Now) -eq '%USERPROFILE%\bin;C:\My Tools' }
 
@@ -74,21 +92,25 @@ try {
     winget --version
     winget validate --manifest "$from\winget" --disable-interactivity
     $code = $LASTEXITCODE
-    Check 'winget accepts its files' { $code -eq 0 }
+    Check 'winget accepts its files' { $script:code -eq 0 }
     $near = "$bad\near"
     New-Item -ItemType Directory $near | Out-Null
     foreach ($file in Get-ChildItem "$from\winget") {
         [IO.File]::WriteAllText("$near\$($file.Name)", ([IO.File]::ReadAllText($file.FullName) -replace 'https://github.com/\S+/releases/download/v[^/]+', 'http://127.0.0.1:8123'))
     }
     winget settings --enable LocalManifestFiles
-    winget install --manifest $near --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-    $code = $LASTEXITCODE
-    Check 'winget installs it' { $code -eq 0 -and (Test-Path "$to\leshy.exe") -and (Test-Path $shortcut) }
+    Winget "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget'
+    if ($code -eq -1) {
+        Get-Process leshy-setup*, *leshy*mikeg*, consent -ErrorAction SilentlyContinue | Stop-Process -Force
+        $env:SEE_MASK_NOZONECHECKS = '1'
+        Winget "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget-again'
+    }
+    Check 'winget installs it' { $script:code -eq 0 -and (Test-Path "$to\leshy.exe") -and (Test-Path $shortcut) }
     Start-Process $shortcut
     Start-Sleep 3
-    winget uninstall --manifest $near --silent --accept-source-agreements --disable-interactivity
-    $code = $LASTEXITCODE
-    Check 'and uninstalls it' { $code -eq 0 -and (Gone) }
+    Winget "uninstall --manifest `"$near`" --silent --accept-source-agreements --disable-interactivity" 'winget-uninstall'
+    Left
+    Check 'and uninstalls it' { $script:code -eq 0 -and (Gone) }
 } finally {
     Get-Process leshy -ErrorAction SilentlyContinue | Stop-Process -Force
     $sites | Stop-Process

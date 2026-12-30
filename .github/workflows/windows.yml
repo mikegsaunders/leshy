@@ -50,6 +50,7 @@ jobs:
         if: success() || failure()
         run: tests/windows/window.ps1
       - name: The download installs
+        timeout-minutes: 6
         if: success() || failure()
         run: |
           ./release.ps1

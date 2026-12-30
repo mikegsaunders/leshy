@@ -52,6 +52,9 @@ var
 function ProcessorHas(Feature: Cardinal): LongBool;
 external 'IsProcessorFeaturePresent@kernel32.dll stdcall';
 
+function SetVariable(Name, Value: String): LongBool;
+external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 function UsesClaude: Boolean;
 begin
   Result := DirExists(ExpandConstant('{%USERPROFILE}\.claude'));
@@ -157,7 +160,12 @@ var
 begin
   if Step <> usUninstall then Exit;
   Where := ExpandConstant('{app}');
+  SetVariable('LESHY_FOLDER', Where);
   Exec(Where + '\leshy.exe', 'stop', Where, SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1000);
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -Command "Get-Process | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $env:LESHY_FOLDER -and $_.Name -like ''*leshy*'' } | Stop-Process -Force"',
+    Where, SW_HIDE, ewWaitUntilTerminated, Code);
   Tries := 0;
   while FileExists(Where + '\leshy.exe') and not DeleteFile(Where + '\leshy.exe') and (Tries < 40) do
   begin
