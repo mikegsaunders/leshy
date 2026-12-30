@@ -49,6 +49,11 @@ jobs:
       - name: A window opens
         if: success() || failure()
         run: tests/windows/window.ps1
+      - name: The download installs
+        if: success() || failure()
+        run: |
+          ./release.ps1
+          tests/windows/get.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -60,4 +65,5 @@ jobs:
             target/leshy.exe
             target/leshy-start.exe
             target/window
+            target/release
           retention-days: 14

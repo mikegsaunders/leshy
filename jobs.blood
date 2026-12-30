@@ -1,6 +1,7 @@
 namespace leshy
 
 const JOB_PATIENCE_NS: u64 = 30_000_000_000u64
+const LARGEST_ANSWER: u64 = 8_388_608u64
 
 enum Errand {
     Fetch { tab: u64, place: str, name: str, document: bool },
@@ -74,8 +75,9 @@ fn Wires.is_looking(wires: Wires, id: u64) -> bool {
 fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { Windows, std.sys.Process, std.sys.Fs, std.os.Libc } {
     let at = 0u64
     while at < wires.jobs.len() {
+        let most = if wires.jobs[at].errand is .Fetch { .. } { LARGEST_COPY + 1u64 } else { LARGEST_ANSWER }
         let ended = false
-        while !ended {
+        while !ended && wires.jobs[at].out.len() <= most {
             let length = try { wires.jobs[at].child.read_stdout_within(mut wires.jobs[at].out, 0u64)? } catch {
                 std.sys.IoError { kind, .. } => {
                     if kind is .TimedOut { break }
@@ -84,7 +86,7 @@ fn Wires.finish_jobs(mut wires: Wires, mut app: App, now: u64) needs { Windows, 
             }
             if length == 0u64 { ended = true }
         }
-        let late = elapsed(wires.jobs[at].since, now) > JOB_PATIENCE_NS
+        let late = elapsed(wires.jobs[at].since, now) > JOB_PATIENCE_NS || wires.jobs[at].out.len() > most
         if !ended && !late {
             at += 1u64
             continue

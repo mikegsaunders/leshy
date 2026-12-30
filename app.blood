@@ -91,6 +91,8 @@ struct Note {
 struct Faces {
     regular: u8,
     bold: u8,
+    italic: u8,
+    bold_italic: u8,
     emoji: bool,
     icons: bool,
 }
@@ -185,6 +187,8 @@ fn dressed_pane(grid: vt.GridSize, scrollback: u64, metrics: ui.terminal.CellMet
     pane.set_metrics(metrics, font_size)
     pane.mono_face = faces.regular
     pane.bold_face = faces.bold
+    pane.italic_face = faces.italic
+    pane.bold_italic_face = faces.bold_italic
     pane.color_emoji_icons = faces.emoji
     pane
 }
@@ -310,6 +314,7 @@ fn App.tell(mut app: App, text: str, now: u64) {
 
 fn App.place_of(app: App, tab: Tab) -> (str, bool) {
     let alias = ssh_alias(tab.running.argv) ?? ssh_alias(tab.machine) ?? ""
+    if alias == "" && tab.running.argv.len() == 1u64 && last_part(tab.running.argv[0u64]) == "ssh" { return ("another machine", true) }
     if alias == "" { return (app.settings.host(app.here), false) }
     (app.settings.host(alias), true)
 }

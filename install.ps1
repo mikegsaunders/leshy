@@ -4,8 +4,9 @@ if (-not $Built) { & "$PSScriptRoot\build.ps1" }
 $from = "$PSScriptRoot\target"
 $to = "$env:LOCALAPPDATA\Programs\leshy"
 New-Item -ItemType Directory -Force $to | Out-Null
-Get-ChildItem $to -Filter 'old-*.exe' | Remove-Item -ErrorAction SilentlyContinue
-foreach ($name in 'leshy.exe', 'leshy-start.exe') {
+Get-ChildItem $to -Filter 'old-*' | Remove-Item -ErrorAction SilentlyContinue
+foreach ($name in 'vcruntime140.dll', 'leshy.exe', 'leshy-start.exe') {
+    if ($name -like '*.dll' -and -not (Test-Path "$from\$name")) { continue }
     Copy-Item "$from\$name" "$to\new-$name" -Force
     if (Test-Path "$to\$name") { Rename-Item "$to\$name" "old-$([DateTime]::Now.Ticks)-$name" }
     Rename-Item "$to\new-$name" $name

@@ -10,6 +10,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $env:PATH = "$far;$env:PATH"
 $env:STAND_IN_LOG = "$far/typed"
 $env:STAND_IN_HOME = "$far/home"
+$env:STAND_IN_HOSTILE = "$here\hostile.py"
 New-Item -ItemType Directory -Force "$far/home/papers", "$far/down" | Out-Null
 $failed = 0
 
@@ -79,6 +80,9 @@ Check 'and is once agreed' { Holds "$far/down/letter.txt" 'new' }
 $null | & $program fetch 'far:12:30?.log'
 Check 'a name Windows refuses is changed' { Holds "$far/down/12_30_.log" 'odd' }
 Check 'nothing is left behind' { -not (Get-ChildItem -Force "$far/down" -Filter '.leshy-fetch-*') }
+$null | & $program fetch hostile:trap
+Get-ChildItem -Recurse -Force $far -Include '*escaped*', 'plain.txt' | ForEach-Object { Write-Host "a hostile machine left $($_.FullName)" }
+Check 'a hostile folder cannot reach outside itself' { -not (Get-ChildItem -Recurse -Force $far, (Split-Path $far) -Filter '*escaped*' -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -notlike '*\trap*' }) }
 Pop-Location
 Get-Content "$far/typed.asked" | Select-Object -Last 4
 
@@ -326,6 +330,10 @@ Start-Sleep 3
 Press './say.ps1~'
 Check 'a Markdown file is laid out' { (Test-Path "$far/said.txt") -and (Get-Content -Raw -Encoding utf8 "$far/said.txt") -match "Trees[\s\S]*$([char]0x2022) oak[\s\S]*The end" }
 if (Test-Path "$far/said.txt") { Get-Content -Encoding utf8 "$far/said.txt" }
+Set-Content "$far/look.ps1" 'Clear-Host; $e = [char]27; Write-Host "plain $([char]::ConvertFromUtf32(0x1F680)) $([char]0x2705) after"; Write-Host "$e[3mslanted fjk$e[0m $e[1;3mboth fjk$e[0m upright fjk"'
+Press './look.ps1~'
+Start-Sleep 1
+Shot 'emoji'
 Press 'leshy beside --close~'
 Remove-Item "$far/said.txt" -ErrorAction SilentlyContinue
 Press 'Clear-Host~'

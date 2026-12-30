@@ -14,6 +14,10 @@ shareable extern service Kernel {
     @target(os: "linux")
     fn has_letter(letter: u32) -> i32 = "leshy_has_letter";
     @target(os: "linux")
+    fn emoji() -> i32 = "leshy_emoji";
+    @target(os: "linux")
+    fn slanted(family: [u8], bold: i32, mut into: [u8]) -> u64 = "leshy_slanted";
+    @target(os: "linux")
     fn ground(colour: u32, strength: f32) = "leshy_ground";
     @target(os: "linux")
     fn leave_terminal() -> i32 = "setsid";

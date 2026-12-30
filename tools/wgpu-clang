@@ -1,6 +1,9 @@
 #!/bin/sh
 case " $* " in
-  *"/linux/shell_linux.c "*) set -- -Dstrcmp=leshy_offered -Dui_gpu_create=leshy_gpu "$@" ;;
+  *"/linux/shell_linux.c "*) set -- -Dstrcmp=leshy_offered -Dui_gpu_create=leshy_gpu -Dui_gpu_resize=leshy_resize \
+    -Dui_gpu_set_icon_run_prefix=leshy_icons -Dui_gpu_render_scene=leshy_scene "$@" ;;
+  *"/linux/wayland_linux.c "*) set -- -Dui_gpu_resize=leshy_resize "$@" ;;
+  *"linux/emoji.c "*) set -- -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 "$@" ;;
   *"/linux/wgpu_linux.c "*) set -- -DwgpuCommandEncoderBeginRenderPass=leshy_begin "$@" ;;
 esac
 exec clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,'$ORIGIN/../lib/leshy' -Wl,-rpath,/usr/local/lib "$@"

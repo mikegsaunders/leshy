@@ -49,7 +49,7 @@ fn leads(url: str) -> Leads {
             return if rest != "" && (is_letter(rest) || rest.starts_with("[")) { .Web } else { .Nowhere }
         }
     }
-    if url == "" || low.contains("://") { return .Nowhere }
+    if url == "" || low.contains("://") || url.starts_with("//") || url.starts_with("/\\") { return .Nowhere }
     let begins = is_letter(url) || "/~._".contains(url[0u64..1u64])
     if begins && ends_with_one(url, DOCUMENTS) { return .Document }
     if (url.starts_with("/") || url.starts_with("~/")) && ends_with_one(url, PICTURES) { return .Picture }
@@ -238,6 +238,11 @@ test "links end where a reader would end them" {
 
 test "a link an agent wrapped comes back whole" {
     assert address_in(["  https://github.com/anna/a-long-name-h", "  ere/pull/12", "  and more"], 5u64, 1u64) == "https://github.com/anna/a-long-name-here/pull/12"
+}
+
+test "a path never names another computer" {
+    assert leads("//evil.example/s/a.png") is .Nowhere && leads("/\\evil.example/s/a.md") is .Nowhere
+    assert leads("/s/a.png") is .Picture && leads("/s/a.md") is .Document
 }
 
 test "addresses that only work on the other machine are found" {

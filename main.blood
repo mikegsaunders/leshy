@@ -4,6 +4,8 @@ const SMALLEST_STEP: f32 = 0.0625
 const RULER_SIZE: f32 = 512.0
 const REGULAR: u8 = ui.FACE_USER
 const BOLD: u8 = ui.FACE_USER + 1u8
+const ITALIC: u8 = ui.FACE_USER + 2u8
+const BOLD_ITALIC: u8 = ui.FACE_USER + 3u8
 const WIDTH: f32 = 1200.0
 const HEIGHT: f32 = 760.0
 const WIDE: f32 = 0.85
@@ -102,6 +104,33 @@ fn has_icons(font: str) -> bool { font.contains("Nerd Font") || font.ends_with("
 
 fn finds_icons(face: u8, font: str) -> bool needs { Kernel } {
     if std.os.target() is .Windows { face == REGULAR && has_icons(font) } else { Kernel.has_letter(MACHINE_ICON) != 0i32 }
+}
+
+fn draws_emoji(window: ui.Window) -> bool needs { Kernel } {
+    if std.os.target() is .Windows { window.has_cap(ui.CAP_ICONS) } else { Kernel.emoji() != 0i32 }
+}
+
+fn slanted_names(font: str, bold: bool) -> Vec<str> {
+    let short = font.replace(" Nerd Font Mono", " NFM").replace(" Nerd Font Propo", " NFP").replace(" Nerd Font", " NF").replace(" ", "")
+    let slant = if bold { "BoldItalic" } else { "Italic" }
+    ["${short}-${slant}", "${font.replace(" ", "")}-${slant}"]
+}
+
+fn slanted(mut window: ui.Window, slot: u8, font: str, bold: bool, otherwise: u8) -> u8 needs { ui.WindowHost, Kernel } {
+    if std.os.target() is .Windows {
+        for name in slanted_names(font, bold) { if window.font(slot, name, 0u8) { return slot } }
+        return otherwise
+    }
+    let room: [u8; 1000] = [0u8; 1000]
+    let name = std.bytes.of_str(font)
+    let length = Kernel.slanted(name.view_of(), if bold { 1i32 } else { 0i32 }, mut room[..])
+    if length == 0u64 { return otherwise }
+    if window.font(slot, std.text.from_utf8_lossy(room[0u64..length]), 0u8) { slot } else { otherwise }
+}
+
+test "the italic of a font is asked for by name" {
+    assert slanted_names("CaskaydiaCove Nerd Font", false)[0] == "CaskaydiaCoveNF-Italic"
+    assert slanted_names("Consolas", true)[0] == "Consolas-BoldItalic"
 }
 
 fn refresh(mut pane: ui.terminal.PaneState, icons: bool) {
@@ -349,7 +378,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     let words = haul_line(machine, path, folder, landing_folder(app), sending)
                     let line: Vec<str> = [this_program()]
                     for word in words { line.push(word.clone()) }
-                    let at = if std.os.target() is .Windows { app.open_program(line, app.near_folder()) } else { app.open([], app.near_folder(), .Some(command_line(line))) }
+                    let at = app.open_program(line, app.near_folder())
                     app.go_to(at, now)
                 }
                 .Remember => remember(app, choices),
@@ -637,7 +666,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let face = if window.font(REGULAR, settings.font, 0u8) { REGULAR } else { ui.FACE_MONO }
     let bold = if window.font(BOLD, settings.font, 3u8) { BOLD } else { face }
     let (metrics, font_size) = cell(window, face, settings.font_size)
-    let faces = Faces { regular: face, bold, emoji: window.has_cap(ui.CAP_ICONS), icons: finds_icons(face, settings.font) }
+    let faces = Faces { regular: face, bold, italic: slanted(mut window, ITALIC, settings.font, false, face), bold_italic: slanted(mut window, BOLD_ITALIC, settings.font, true, bold), emoji: draws_emoji(window), icons: finds_icons(face, settings.font) }
     let began = std.sys.Clock.now()
     let app = new_app(metrics, font_size, move faces, move settings, here, home, began)
     app.recent = chosen.recent.clone()

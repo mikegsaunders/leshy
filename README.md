@@ -7,7 +7,7 @@ when the window closes, and it is made for working beside coding agents: they ca
 to run, open a pane beside the session, and show pictures and web pages there.
 
 It is an experiment in a young language. It has only been used on Fedora, on 64-bit Intel and AMD.
-A Windows version is being tried out: it has only run on GitHub's Windows machines so far.
+The Windows version is new: it has only run on GitHub's Windows machines so far.
 
 ## Install
 
@@ -28,6 +28,8 @@ It needs a processor with AVX2 (most since 2013, and every Ryzen) and glibc 2.38
 
 For the icons, install a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
 [choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
+Emoji are in colour when there is a colour emoji font, such as Noto Color Emoji (`google-noto-color-emoji-fonts` on Fedora,
+`fonts-noto-color-emoji` on Debian and Ubuntu), and cairo, which most desktops have. On Windows they are in one colour.
 
 To remove it, run `leshy stop`, which ends its shells, then:
 
@@ -53,7 +55,7 @@ You need:
 
   ```sh
   sudo dnf install git unzip clang lld wayland-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel \
-    freetype-devel harfbuzz-devel fontconfig-devel
+    freetype-devel harfbuzz-devel fontconfig-devel cairo-devel
   ```
 
 - [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) v29.0.1.1, in `/usr/local`,
@@ -79,7 +81,14 @@ Blood says it "cannot verify Clang default config" while building: that is harml
 
 ### Windows
 
-You need Blood and clang, as above. In PowerShell:
+On 64-bit Intel or AMD Windows, in PowerShell:
+
+```powershell
+irm https://github.com/mikegsaunders/leshy/releases/latest/download/get.ps1 | iex
+```
+
+[get.ps1](get.ps1) downloads leshy, checks it and installs it for you alone, without administrator rights. The program isn't
+signed, so Windows may warn about it. To build it instead, you need Blood and clang, as above:
 
 ```powershell
 blood pkg fetch
@@ -87,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 It goes in `%LOCALAPPDATA%\Programs\leshy`, on your PATH and in the Start menu. Run it again to update: your shells
-carry on. To use a build made elsewhere, put its files in `target` and add `-Built`. Shells are PowerShell, web pages open in your
+carry on. Shells are PowerShell, web pages open in your
 browser, and the phone app can't reach a Windows computer yet.
 
 Some things need another program: [Ladybird](https://ladybird.org) for web pages beside a session,

@@ -22,7 +22,10 @@ if [ -z "${PLACE:-}" ]; then
   mkdir -p "$place/home/.local/share" "$place/config"
   printf '[Wallet]\nEnabled=false\nFirst Use=false\n' > "$place/config/kwalletrc"
   printf 'PS1="$ "\n' > "$place/home/.bash_profile"
-  [ ! -d "$HOME/.local/share/fonts" ] || ln -s "$HOME/.local/share/fonts" "$place/home/.local/share/fonts"
+  mkdir "$place/home/.local/share/fonts"
+  for fonts in "$HOME/.local/share/fonts" "$PWD/target/fonts"; do
+    [ ! -d "$fonts" ] || ln -s "$fonts" "$place/home/.local/share/fonts/$(basename "$(dirname "$fonts")")"
+  done
   tidy() {
     for one in $(grep -lsaz "^PLACE=$place\$" /proc/[0-9]*/environ); do
       one=${one#/proc/}

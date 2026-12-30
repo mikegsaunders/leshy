@@ -167,7 +167,10 @@ fn quoted(word: str) -> str {
         if !letter && !"@%+=:,./_-".contains(word[word.floor_char_boundary(i)..next_boundary(word, i)]) { safe = false }
     }
     if safe { return word.clone() }
-    let inside = word.replace("'", "'\\''")
+    let inside = ""
+    for letter in word.chars() {
+        inside.push(if letter == 39u32 { "'\\''" } else if letter == 92u32 { "'\"\\\\\"'" } else { std.text.from_scalar(letter) })
+    }
     "'${inside}'"
 }
 
@@ -213,4 +216,5 @@ test "ssh is followed to the machine it names" {
 test "a command is written as it could be typed" {
     assert command_line(["ssh", "-p", "22", "s1"]) == "ssh -p 22 s1"
     assert command_line(["echo", "it's here", ""]) == "echo 'it'\\''s here' ''"
+    assert quoted("a\\'; b") == "'a'\"\\\\\"''\\''; b'"
 }

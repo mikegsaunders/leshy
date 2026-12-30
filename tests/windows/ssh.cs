@@ -38,6 +38,7 @@ static class Ssh {
         File.AppendAllText(log + ".asked", string.Join(" ", words) + "\n");
         string git = Environment.GetEnvironmentVariable("ProgramFiles") + "\\Git\\usr\\";
         string last = words[words.Length - 1];
+        if (Array.IndexOf(words, "-s") >= 0 && Array.IndexOf(words, "hostile") >= 0) Become("python.exe", "\"" + Environment.GetEnvironmentVariable("STAND_IN_HOSTILE") + "\"");
         if (Array.IndexOf(words, "-s") >= 0) Become(git + "lib\\ssh\\sftp-server.exe", "");
         if (last.StartsWith("cd -- ")) Become(git + "bin\\bash.exe", "-c \"export PATH=/usr/bin; " + last.Replace("\"", "\\\"") + "\"");
         byte[] hello = Encoding.UTF8.GetBytes("\x01leshy 6\n");

@@ -23,7 +23,7 @@ How it is built:
   Claude skill where they are used.
 - `./release.sh` makes the files of a Linux release in `target/release`, and `tests/get.sh` installs them in clean containers with
   `get.sh`, the script people download. Raise the version in `package.blood` and `commands.blood` first, and publish with
-  `gh release create`. `get.sh` always fetches the latest release, so its files keep their names.
+  `gh release create`. The Windows files (`release.ps1`) are made and tried by the GitHub build (`tests/windows/get.ps1`): take them from there. `get.sh` always fetches the latest release, so its files keep their names.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - `tests/race.sh target/leshy [another terminal]` measures typing, printing, memory and pictures (`ONLY=pictures` for one part), and `blood bench`
   the terminal alone (`bench.blood`). Measure before and after anything meant to be faster. Rules that must hold
@@ -49,6 +49,9 @@ How it is built:
 - Blood has no borderless or see-through ordinary window on Linux. `tools/wgpu-clang` swaps two calls while Blood's `shell_linux.c` is
   compiled, for the ones in `linux/window.c`: one hides the desktop's offer to draw a border, the other makes the surface see-through.
   Only on Wayland. The `wayland` window check fails if a new Blood breaks either.
+  Emoji on Linux are drawn by `linux/emoji.c`: Blood hands them over as text in one colour, and `leshy_scene` swaps them for pictures
+  painted by cairo, which is opened when leshy starts, so it isn't a library leshy needs. The `emoji` window check wants a colour emoji
+  font, on the system or in `target/fonts`.
   It also swaps one call in `wgpu_linux.c`, so the window is cleared to its background colour (`leshy_ground`). Painting that
   as a layer of its own doubled the graphics chip's work, so think twice before drawing anything the size of the window.
 - On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
@@ -67,6 +70,8 @@ How it is built:
   fields, never change one. The server's half is `pocket.blood`. A reply is only typed when `prompt.blood` sees
   Claude's prompt empty, and a password only while the command asks for one. Keep both. It can open shells, so
   a key that may run it is as good as a login.
+- Words another machine or a file name can influence go to a program as they are, not through a shell. Where a shell is unavoidable, `quoted`
+  must hold in fish too, which reads backslashes inside single quotes.
 - `leshy send` and `leshy fetch` (`haul.blood`) run `scp` in a tab. What is fetched lands in a folder of its own first,
   and only the name asked for is moved out of it.
 - `android/` is the phone app, with its own key. `./phone.sh` tests it,
