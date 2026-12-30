@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: mikegsaunders.leshy
+PackageVersion: {version}
+PackageLocale: en-GB
+Publisher: mikegsaunders
+PublisherUrl: https://github.com/mikegsaunders
+PublisherSupportUrl: https://github.com/mikegsaunders/leshy/issues
+PackageName: leshy
+PackageUrl: https://github.com/mikegsaunders/leshy
+License: MIT
+LicenseUrl: https://github.com/mikegsaunders/leshy/blob/main/LICENSE
+ShortDescription: A terminal written in Blood, whose shells outlive its window.
+Moniker: leshy
+Tags:
+- powershell
+- ssh
+- terminal
+ReleaseNotesUrl: https://github.com/mikegsaunders/leshy/releases/tag/v{version}
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

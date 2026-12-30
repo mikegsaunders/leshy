@@ -88,15 +88,17 @@ On 64-bit Intel or AMD Windows, in PowerShell:
 irm https://github.com/mikegsaunders/leshy/releases/latest/download/get.ps1 | iex
 ```
 
-[get.ps1](get.ps1) downloads leshy, checks it and installs it for you alone, without administrator rights. The program isn't
-signed, so Windows may warn about it. To build it instead, you need Blood and clang, as above:
+[get.ps1](get.ps1) downloads the installer, checks it and runs it. You can also download `leshy-setup-x86_64.exe` from the
+[latest release](https://github.com/mikegsaunders/leshy/releases/latest) and open it yourself. It isn't signed, so Windows may warn about it.
+It installs leshy for you alone, without administrator rights. To remove it, use Windows' list of installed apps: that ends
+every shell leshy holds, and keeps your settings. To build it instead, you need Blood and clang, as above:
 
 ```powershell
 blood pkg fetch
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-It goes in `%LOCALAPPDATA%\Programs\leshy`, on your PATH and in the Start menu. Run it again to update: your shells
+Either way it goes in `%LOCALAPPDATA%\Programs\leshy`, on your PATH and in the Start menu. Do the same again to update: your shells
 carry on. Shells are PowerShell, web pages open in your
 browser, and the phone app can't reach a Windows computer yet.
 

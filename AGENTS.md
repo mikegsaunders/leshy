@@ -23,7 +23,8 @@ How it is built:
   Claude skill where they are used.
 - `./release.sh` makes the files of a Linux release in `target/release`, and `tests/get.sh` installs them in clean containers with
   `get.sh`, the script people download. Raise the version in `package.blood` and `commands.blood` first, and publish with
-  `gh release create`. The Windows files (`release.ps1`) are made and tried by the GitHub build (`tests/windows/get.ps1`): take them from there. `get.sh` always fetches the latest release, so its files keep their names.
+  `gh release create`. The Windows files (`release.ps1`) are made and tried by the GitHub build (`tests/windows/get.ps1`): take them from there. They are an installer
+  (`windows/setup.iss`, made by Inno Setup), which moves running programs aside instead of closing them, and the files winget wants (`windows/winget`). `get.sh` always fetches the latest release, so its files keep their names.
 - `tests/server.py target/leshy [part of a name]` tries the server without a window, in a home of its own.
 - `tests/race.sh target/leshy [another terminal]` measures typing, printing, memory and pictures (`ONLY=pictures` for one part), and `blood bench`
   the terminal alone (`bench.blood`). Measure before and after anything meant to be faster. Rules that must hold

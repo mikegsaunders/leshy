@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: mikegsaunders.leshy
+PackageVersion: {version}
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+Commands:
+- leshy
+ProductCode: '{6E1C3B52-0D0B-4B0E-9C0B-7A4E2F5D8A31}_is1'
+Installers:
+- Architecture: x64
+  InstallerUrl: {from}/leshy-setup-x86_64.exe
+  InstallerSha256: {sum}
+ManifestType: installer
+ManifestVersion: 1.9.0
