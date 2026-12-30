@@ -31,7 +31,7 @@ function Left {
     Get-Process *leshy* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "still running: $($_.Name) $($_.Path)" }
     Get-ChildItem -Recurse $to -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "still there: $($_.FullName)" }
 }
-function Winget($words, $name) {
+function Within-A-Minute($words, $name) {
     $it = Start-Process winget $words -PassThru -NoNewWindow
     $null = $it.Handle
     if ($it.WaitForExit(60000)) { $script:code = $it.ExitCode; return }
@@ -99,16 +99,16 @@ try {
         [IO.File]::WriteAllText("$near\$($file.Name)", ([IO.File]::ReadAllText($file.FullName) -replace 'https://github.com/\S+/releases/download/v[^/]+', 'http://127.0.0.1:8123'))
     }
     winget settings --enable LocalManifestFiles
-    Winget "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget'
+    Within-A-Minute "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget'
     if ($code -eq -1) {
         Get-Process leshy-setup*, *leshy*mikeg*, consent -ErrorAction SilentlyContinue | Stop-Process -Force
         $env:SEE_MASK_NOZONECHECKS = '1'
-        Winget "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget-again'
+        Within-A-Minute "install --manifest `"$near`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" 'winget-again'
     }
     Check 'winget installs it' { $script:code -eq 0 -and (Test-Path "$to\leshy.exe") -and (Test-Path $shortcut) }
     Start-Process $shortcut
     Start-Sleep 3
-    Winget "uninstall --manifest `"$near`" --silent --accept-source-agreements --disable-interactivity" 'winget-uninstall'
+    Within-A-Minute "uninstall --manifest `"$near`" --silent --accept-source-agreements --disable-interactivity" 'winget-uninstall'
     Left
     Check 'and uninstalls it' { $script:code -eq 0 -and (Gone) }
 } finally {
