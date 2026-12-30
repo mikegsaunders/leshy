@@ -65,6 +65,7 @@ get_leshy() {
   chmod 755 "$bin/leshy.new"
   mv -f "$bin/leshy.new" "$bin/leshy"
   echo "installed $version in $bin"
+  sh "$new/share/menu.sh" "$bin/leshy" "$new/share/logo.svg"
 
   if [ -d "$HOME/.claude" ]; then
     mkdir -p "$HOME/.claude/skills/leshy"
@@ -76,8 +77,8 @@ get_leshy() {
   command -v pasta > /dev/null ||
     echo "install passt too, or web pages open without a network of their own (see Security in the README)"
   case :$PATH: in
-    *:"$bin":*) echo "run leshy to start" ;;
-    *) echo "$bin is not on your PATH: add it, or run $bin/leshy" ;;
+    *:"$bin":*) echo "open leshy from the app menu, or run leshy" ;;
+    *) echo "$bin is not on your PATH: add it, or open leshy from the app menu" ;;
   esac
 }
 

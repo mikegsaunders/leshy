@@ -25,9 +25,12 @@ mkdir -p $HOME/.claude
 get; check "it installs" '[ $? = 0 ] && $bin --version | grep -q "^leshy [0-9]"'
 check "it uses the library it came with" 'ldd $bin | grep -q "$HOME/.local/lib/leshy/libwgpu_native.so\|local/bin/../lib/leshy/libwgpu_native.so"'
 check "it adds the skill" '[ -s $HOME/.claude/skills/leshy/SKILL.md ]'
+entry=$HOME/.local/share/applications/leshy.desktop
+check "it is in the app menu" 'grep -qx "Exec=\"$bin\"" $entry && grep -qx "Exec=\"$bin\" new" $entry && grep -qx "TryExec=$bin" $entry'
+check "with its icon" 'grep -q "<svg" $HOME/.local/share/icons/hicolor/scalable/apps/leshy.svg'
 check "it says the folder is not on the PATH" 'grep -q "not on your PATH" /tmp/said'
 get; check "it installs again" '[ $? = 0 ] && $bin --version > /dev/null'
-check "it leaves nothing behind" '[ -z "$(find $HOME/.local -name "*.new" -o -name .new)$(ls -d /tmp/tmp.* 2> /dev/null)" ]'
+check "it leaves nothing behind" '[ -z "$(find $HOME/.local -name "*.new")$(ls -d /tmp/tmp.* 2> /dev/null)" ]'
 I
 
 try() {
@@ -40,4 +43,4 @@ try docker.io/library/debian:13 new debian &
 try docker.io/library/debian:12 old older &
 wait
 for system in fedora ubuntu debian older; do sed -n "s/^\(not \)\?ok /&$system: /p" "$work/$system.log"; done | tee "$work/all"
-[ "$(grep -c '^ok' "$work/all")" = 28 ] && ! grep -q '^not ok' "$work/all"
+[ "$(grep -c '^ok' "$work/all")" = 34 ] && ! grep -q '^not ok' "$work/all"

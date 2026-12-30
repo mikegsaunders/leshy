@@ -19,8 +19,8 @@ leshy               # the tabs you left, or a new one
 leshy --help
 ```
 
-It puts leshy in `~/.local/bin` and its graphics library in `~/.local/lib/leshy`, without `sudo`. If a system library
-is missing, it stops and names the packages to install. If you use Claude Code, it also adds a skill to
+It puts leshy in `~/.local/bin` and its graphics library in `~/.local/lib/leshy`, without `sudo`, and adds it to
+your app menu. If a system library is missing, it stops and names the packages to install. If you use Claude Code, it also adds a skill to
 `~/.claude/skills/leshy` that tells Claude what it can do inside leshy. Run it again to update: your shells carry on.
 [get.sh](get.sh) is short, if you would like to read it first.
 
@@ -28,6 +28,15 @@ It needs a processor with AVX2 (most since 2013, and every Ryzen) and glibc 2.38
 
 For the icons, install a [Nerd Font](https://www.nerdfonts.com). It looks for CaskaydiaCove unless you
 [choose another](docs/using.md#settings). Without one, leshy uses plain symbols.
+
+To remove it, run `leshy stop`, which ends its shells, then:
+
+```sh
+rm -r ~/.local/bin/leshy ~/.local/lib/leshy ~/.local/share/applications/leshy.desktop \
+  ~/.local/share/icons/hicolor/scalable/apps/leshy.svg
+```
+
+Your settings stay in `~/.config/leshy`, and the Claude skill in `~/.claude/skills/leshy`.
 
 ### Building it
 

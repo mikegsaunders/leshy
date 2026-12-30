@@ -1,6 +1,6 @@
 Package {
     name: "leshy"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "leshy.main"
     ffi: Ffi { linux: Link { c_sources: ["linux/window.c"] }, windows: Link { c_sources: ["windows/window.c"], libs: ["user32", "dwmapi"] }, symbols: ["leshy_*", "blood_pty_*", "setsid", "tcgetpgrp", "killpg", "chdir", "memfd_create", "pidfd_open", "tcgetattr", "malloc_trim", "WSASocketW", "bind", "listen", "accept", "connect", "recv", "send", "closesocket", "ioctlsocket", "WSAPoll", "WSAGetLastError", "CreateFileW", "GetModuleFileNameW", "GetCurrentDirectoryW", "CreateToolhelp32Snapshot", "GetConsoleProcessList", "GetStdHandle", "GetConsoleMode", "SetConsoleMode", "GetConsoleOutputCP", "SetConsoleOutputCP", "GetConsoleScreenBufferInfo", "GetCommandLineW", "SetEnvironmentVariableW", "CreateProcessW", "Process32FirstW", "Process32NextW", "CloseHandle", "GetCurrentProcessId", "GetCurrentProcess", "OpenProcess", "DuplicateHandle"] }
     deps: [

@@ -14,9 +14,10 @@ BLOOD_CPU=x86-64-v3 ./build.sh
 
 out=target/release
 rm -rf "$out"
-mkdir -p "$out/leshy/bin" "$out/leshy/lib/leshy" "$out/leshy/licences"
+mkdir -p "$out/leshy/bin" "$out/leshy/lib/leshy" "$out/leshy/licences" "$out/leshy/share"
 install -m 755 target/leshy "$out/leshy/bin/leshy"
 install -m 755 "$graphics" "$out/leshy/lib/leshy/libwgpu_native.so"
+install -m 644 linux/menu.sh linux/leshy.desktop logo.svg "$out/leshy/share/"
 install -m 644 skills/leshy/SKILL.md README.md LICENSE "$out/leshy/"
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
   install -m 644 "$blood/$file" "$out/leshy/licences/blood-$file"

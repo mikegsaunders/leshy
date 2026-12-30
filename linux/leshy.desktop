@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=leshy
+GenericName=Terminal
+Comment=A terminal whose shells outlive its window
+Exec=leshy
+TryExec=leshy
+Icon=leshy
+Terminal=false
+StartupNotify=false
+StartupWMClass=leshy
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;
+Actions=new;
+
+[Desktop Action new]
+Name=New session
+Exec=leshy new

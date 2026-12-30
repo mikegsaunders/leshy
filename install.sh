@@ -7,6 +7,7 @@ bin=$HOME/.local/bin
 mkdir -p "$bin"
 install -m 755 target/leshy "$bin/leshy.new"
 mv "$bin/leshy.new" "$bin/leshy"
+linux/menu.sh "$bin/leshy" logo.svg
 if [ -d "$HOME/.claude" ]; then
   install -Dm 644 skills/leshy/SKILL.md "$HOME/.claude/skills/leshy/SKILL.md"
   echo "told Claude Code how to use it, in ~/.claude/skills/leshy"
