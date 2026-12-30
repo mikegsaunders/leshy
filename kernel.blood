@@ -12,6 +12,8 @@ shareable extern service Kernel {
     @target(os: "linux")
     fn clear() -> i32 = "leshy_clear";
     @target(os: "linux")
+    fn screen() -> u64 = "leshy_screen";
+    @target(os: "linux")
     fn has_letter(letter: u32) -> i32 = "leshy_has_letter";
     @target(os: "linux")
     fn emoji() -> i32 = "leshy_emoji";

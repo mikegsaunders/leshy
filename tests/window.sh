@@ -12,7 +12,7 @@ if [ $# = 0 ]; then
   exit $failed
 fi
 name=$1
-case $name in slow | wayland) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
+case $name in slow | wayland | scaled) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
 
 if [ -z "${PLACE:-}" ]; then
   rm -rf "target/window/$name${TRY:-}"

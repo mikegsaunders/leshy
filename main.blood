@@ -673,8 +673,16 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     app.width = WIDTH
     app.height = HEIGHT
     if window.window_display() is .Some(screen) {
-        let across = std.f32.round(std.simd.f32x4.lane(screen.frame, 2u64) * WIDE)
-        let down = std.f32.round(std.simd.f32x4.lane(screen.frame, 3u64) * TALL)
+        let (wide, tall) = (std.simd.f32x4.lane(screen.frame, 2u64), std.simd.f32x4.lane(screen.frame, 3u64))
+        if !(std.os.target() is .Windows) && Kernel.clear() != 0i32 {
+            let told = Kernel.screen()
+            if told != 0u64 {
+                wide = (told >> 32u64).to_f32()
+                tall = (told & 0xffffffffu64).to_f32()
+            }
+        }
+        let across = std.f32.round(wide * WIDE)
+        let down = std.f32.round(tall * TALL)
         if across >= SMALLEST && down >= SMALLEST {
             window.set_logical_size(across.to_u32(), down.to_u32())
             app.width = across
