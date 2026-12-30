@@ -1,0 +1,87 @@
+namespace leshy
+
+@derive(std.Json, std.Eq)
+struct LeftTab {
+    machine: Vec<str>,
+    session: u64,
+    name: str = "",
+}
+
+@derive(std.Json, std.Eq)
+struct LeftTabs {
+    tabs: Vec<LeftTab> = [],
+    front: Option<u64> = .None,
+}
+
+struct Elsewhere {
+    path: str,
+    others: Vec<LeftTab>,
+    written: LeftTabs,
+}
+
+fn left_tabs_of(text: str) -> LeftTabs {
+    let left = try { std.json.decode<LeftTabs>(text)? } catch { _ => LeftTabs {} }
+    let sound: Vec<LeftTab> = []
+    let front: Option<u64> = .None
+    for i in 0..left.tabs.len() {
+        let tab = left.tabs[i]
+        if tab.session == 0u64 || ssh_alias(tab.machine) is .None { continue }
+        if left.front == .Some(i) { front = .Some(sound.len()) }
+        sound.push(tab.clone())
+    }
+    LeftTabs { tabs: sound, front }
+}
+
+fn open_elsewhere(home: str) -> Elsewhere needs { Windows, std.os.Libc, std.sys.Env, std.sys.Fs } {
+    let folder = state_folder(home)
+    make_folder(folder)
+    if take_lock("${folder}/elsewhere.lock") == GONE { return Elsewhere { path: "", others: [], written: LeftTabs {} } }
+    let path = "${folder}/elsewhere.json"
+    let written = left_tabs_of(file_text(path))
+    Elsewhere { path, others: [], written }
+}
+
+fn Elsewhere.keep(mut elsewhere: Elsewhere, app: App) needs { Windows, std.os.Libc, std.sys.Fs } {
+    if elsewhere.path == "" { return }
+    let left = app.left_tabs(elsewhere.others)
+    if left == elsewhere.written { return }
+    let text = std.json.encode(left)
+    if std.os.target() is .Windows {
+        try { std.sys.write_text(elsewhere.path, text)? } catch { _ => {} }
+    } else {
+        write_privately(elsewhere.path, text)
+    }
+    elsewhere.written = left
+}
+
+fn App.left_tabs(app: App, others: Vec<LeftTab>) -> LeftTabs {
+    let tabs = others.clone()
+    let front: Option<u64> = .None
+    if !app.emptied {
+        for i in 0..app.tabs.len() {
+            let tab = app.tabs[i]
+            if tab.session == 0u64 || ssh_alias(tab.machine) is .None { continue }
+            if i == app.at { front = .Some(tabs.len()) }
+            tabs.push(LeftTab { machine: tab.machine.clone(), session: tab.session, name: app.name_of_tab(tab) })
+        }
+    }
+    LeftTabs { tabs, front }
+}
+
+fn App.rejoin(mut app: App, left: LeftTabs, now: u64) {
+    for i in 0..left.tabs.len() {
+        let tab = left.tabs[i]
+        let at = app.join(tab.session, tab.machine, tab.name)
+        app.tabs[at].away = true
+        app.tabs[at].tried = now
+        app.tabs[at].pause = LONGEST_PAUSE_NS
+        if left.front == .Some(i) { app.at = at }
+    }
+}
+
+test "only tabs that ssh can reach are brought back" {
+    let left = left_tabs_of("{\"tabs\":[{\"machine\":[\"sh\",\"-c\",\"date\"],\"session\":4},{\"machine\":[],\"session\":5},{\"machine\":[\"ssh\",\"far\"],\"session\":0},{\"machine\":[\"ssh\",\"far\"],\"session\":7,\"name\":\"blog\"}],\"front\":3}")
+    assert left == LeftTabs { tabs: [LeftTab { machine: ["ssh", "far"], session: 7u64, name: "blog" }], front: .Some(0u64) }
+    assert left_tabs_of("") == LeftTabs {}
+    assert left_tabs_of("{\"tabs\":7}") == LeftTabs {}
+}

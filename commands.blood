@@ -11,7 +11,7 @@ leshy prepare     put a command in front of the person at the terminal
 leshy beside      run a command in a pane beside this session
 leshy send        copy files to another machine
 leshy fetch       copy files from another machine"
-const RELEASE: str = "leshy 0.1.4"
+const RELEASE: str = "leshy 0.1.5"
 const NOT_YET: u8 = 75u8
 const DISMISSED: u8 = 130u8
 const USAGE: str = "leshy             open a window on the tabs you left, or a new one

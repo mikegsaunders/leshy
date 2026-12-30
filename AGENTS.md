@@ -57,6 +57,8 @@ How it is built:
   It also swaps one call in `wgpu_linux.c`, so the window is cleared to its background colour (`leshy_ground`). Painting that
   as a layer of its own doubled the graphics chip's work, so think twice before drawing anything the size of the window.
 - On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
+- A window notes its tabs on other machines in `elsewhere.json` (`elsewhere.blood`), only as a machine, a session and a name, so opening leshy joins
+  them again. One window at a time holds that note.
 - Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
   off the top are lost when a tab is reopened.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).

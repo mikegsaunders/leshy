@@ -75,7 +75,6 @@ fn draw(app: App, mut v: ui.View<u8>) {
             underline(app, mut v, place)
         }
         if app.over.shown { layer(app, mut v, "over", app.over.pane, app.over.area) }
-        if app.antler.shown { layer(app, mut v, "antler", app.antler.pane, app.antler.area) }
         for place in app.places {
             let at = app.screen_at(place.wire)
             if at != NOTHING && app.boxed(place.wire) && app.palette is .None {
@@ -395,7 +394,7 @@ fn landing_folder(app: App) -> str needs { std.sys.Fs } {
 
 fn page_folder(folder: str, wire: u64) -> str needs { std.sys.Process } { "${folder}/pages/${std.sys.Process.pid()}-${wire}" }
 
-fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env } {
+fn first_tab(mut app: App, wires: Wires, left: LeftTabs, afresh: bool, now: u64) needs { Windows, std.os.Libc, std.sys.Process, std.sys.Env } {
     let best = 0u64
     if !afresh {
         for each in sessions_at(wires.path) {
@@ -406,6 +405,7 @@ fn first_tab(mut app: App, wires: Wires, afresh: bool) needs { Windows, std.os.L
                 app.at = at
             }
         }
+        app.rejoin(left, now)
     }
     if app.tabs.len() == 0u64 { let _ = app.open([], std.sys.Env.var("PWD") ?? app.home, .None) }
 }
@@ -690,7 +690,13 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         }
     }
     if mistake != "" { app.tell(mistake, began) }
-    if machine.len() > 0u64 { let _ = app.open(machine, "", .None) } else { first_tab(mut app, wires, afresh) }
+    let elsewhere = open_elsewhere(home)
+    if machine.len() > 0u64 {
+        let _ = app.open(machine, "", .None)
+    } else {
+        first_tab(mut app, wires, elsewhere.written, afresh, began)
+    }
+    if afresh || machine.len() > 0u64 { elsewhere.others = elsewhere.written.tabs.clone() }
     if app.settings.glass { app.todo.push(.Glass) }
     if std.os.target() is .Windows {
         if !app.settings.decorations { let _ = Windows.undress() }
@@ -785,6 +791,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         if !first && count == 0u64 && elapsed(drawn, when) < FRAME_NS { continue }
         if app.moving(when) && elapsed(moved, when) >= MOVING_NS { app.changed = true }
         let redraw = first || app.changed
+        if redraw { elsewhere.keep(app) }
         if app.changed {
             app.changed = false
             moved = when
@@ -822,7 +829,6 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         refresh(mut app.chrome.pane, app.faces.icons)
         app.chrome.pane.bg_alpha = 0.0
         refresh(mut app.over.pane, app.faces.icons)
-        refresh(mut app.antler.pane, app.faces.icons)
         if redraw || window.has_pending_submit() {
             first = false
             scene.invalidate()
@@ -836,6 +842,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             drawn = std.sys.Clock.now()
         }
     }
+    elsewhere.keep(app)
     for i in 0..app.screens.len() { app.screens[i].pane.release_gpu_media(mut window) }
     scene.close()
     window.close()

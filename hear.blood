@@ -61,12 +61,12 @@ fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
     if said.said is .Some(text) { app.tell(text, now) }
     if said.refused is .Some(why) {
         app.tell(why, now)
-        if base { app.remove(t, now) }
+        if base { app.end_tab(t, now) }
         return
     }
     if said.exited is .Some(code) {
         if base {
-            app.remove(t, now)
+            app.end_tab(t, now)
         } else if app.tabs[t].side is .Some(side) && side.wire == wire {
             if side.page != "" && code == 0u32 {
                 app.close_side(t, now)

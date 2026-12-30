@@ -1,8 +1,6 @@
 open
 xdotool key ctrl+space
-sleep 0.5
-shot antler
-sleep 0.6
+sleep 0.9
 shot open
 xdotool type left
 sleep 0.3

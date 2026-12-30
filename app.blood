@@ -146,7 +146,6 @@ struct App {
     whole: Area,
     chrome: Canvas,
     over: Canvas,
-    antler: Canvas,
     note: Option<Note>,
     palette: Option<Palette>,
     picker: Option<Picker>,
@@ -168,6 +167,7 @@ struct App {
     changed: bool,
     todo: Vec<Todo>,
     quit: bool,
+    emptied: bool,
 }
 
 fn grid_of(area: Area) -> vt.GridSize { vt.GridSize { rows: area.rows, cols: area.cols } }
@@ -223,11 +223,11 @@ fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, 
     App {
         tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64,
         width: 0.0, height: 0.0, metrics, font_size, zoom: settings.font_size,
-        chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces), antler: canvas(metrics, font_size, faces),
+        chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
         note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, glass: false, clear: false, solid: false,
-        typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false,
+        typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false, emptied: false,
     }
 }
 
@@ -513,7 +513,6 @@ fn App.arrange(mut app: App, now: u64) {
     let _ = app.chrome.show(Area { x: 0u64, y: 0u64, cols, rows }, sheet)
 
     let motion = app.settings.motion
-    app.antler.shown = false
     if app.palette is .Some(palette) {
         let palette = palette.clone()
         if palette.place(whole.cols, whole.rows) {
@@ -521,7 +520,6 @@ fn App.arrange(mut app: App, now: u64) {
             let since = elapsed(palette.since, now) * 27u64 / 20u64
             let drawn = palette.draw(if motion { .Some(since) } else { .None })
             let area = Area { x: whole.x + palette.area.x, y: whole.y + palette.area.y, ..palette.area }
-            if motion { app.grow(mut drawn, area, since) }
             let _ = app.over.show(area, drawn)
         }
         app.palette = .Some(palette)
@@ -556,12 +554,7 @@ fn App.arrange(mut app: App, now: u64) {
         if !hidden { box.question.draw_lines(mut drawn, own) }
     }
     let area = Area { x: whole.x + area.x, y: whole.y + area.y, ..area }
-    if motion && !box.started { app.grow(mut drawn, area, since) }
     let _ = app.over.show(area, drawn)
-}
-
-fn App.grow(mut app: App, mut box: Sheet, area: Area, since: u64) {
-    if sprout(mut box, area, since) is .Some(grown) { let _ = app.antler.show(grown.area, grown.sheet) }
 }
 
 fn App.act(mut app: App, at: u64, move actions: Vec<ui.terminal.PaneAction>, typed: bool) {
@@ -656,6 +649,7 @@ fn App.go_to(mut app: App, at: u64, now: u64) {
 fn App.remove(mut app: App, at: u64, now: u64) {
     if app.tabs.len() == 1u64 {
         app.quit = true
+        app.emptied = true
         return
     }
     if at == app.at {
@@ -677,6 +671,11 @@ fn App.remove(mut app: App, at: u64, now: u64) {
     if gone.side is .Some(side) { app.drop_screen(side.wire) }
     if gone.box is .Some(box) { app.drop_screen(box.wire) }
     app.changed = true
+}
+
+fn App.end_tab(mut app: App, at: u64, now: u64) {
+    if app.tabs.len() == 1u64 && app.tabs[at].away { let _ = app.open([], app.home, .None) }
+    app.remove(at, now)
 }
 
 fn App.step(mut app: App, forward: bool, machines: bool, now: u64) -> bool {
@@ -915,7 +914,6 @@ fn App.remeasure(mut app: App, metrics: ui.terminal.CellMetrics, font_size: f32)
     }
     app.chrome.pane.set_metrics(metrics, font_size)
     app.over.pane.set_metrics(metrics, font_size)
-    app.antler.pane.set_metrics(metrics, font_size)
     app.changed = true
 }
 
