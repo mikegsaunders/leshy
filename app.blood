@@ -1149,6 +1149,18 @@ fn App.used(mut app: App, name: str) {
     app.todo.push(.Remember)
 }
 
+fn App.over_button(app: App, x: u64, y: u64) -> bool {
+    if app.picker is .Some(_) { return false }
+    if app.palette is .Some(palette) {
+        return app.whole.holds(x, y) && palette.entry_at(x - app.whole.x, y - app.whole.y) != NOTHING
+    }
+    if app.whole.holds(x, y) { return false }
+    for hit in app.hits {
+        if hit.area.holds(x, y) { return true }
+    }
+    false
+}
+
 fn App.click(mut app: App, x: u64, y: u64, now: u64) -> bool {
     app.typed = now
     if app.picker is .Some(_) {

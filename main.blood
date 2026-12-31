@@ -500,6 +500,8 @@ fn App.glide_on(mut app: App, pointer: Pointer, mut tracker: ui.terminal.InputTr
 }
 
 fn App.pointer_shape(app: App, pointer: Pointer) -> ui.PointerCursor {
+    let (col, row) = app.pointed(pointer.x, pointer.y)
+    if app.over_button(col, row) { return .Pointer }
     let at = app.under(pointer.x, pointer.y)
     if at == NOTHING { return .Default }
     if app.hovered is .Some(_) { return .Pointer }

@@ -11,6 +11,18 @@ run 'pwd > ../where; cd ../shop'
 soon "in the same folder" says ../where "$HOME/blog"
 sleep 0.4
 shot two
+eval "$(xdotool getwindowgeometry --shell "$W")"
+shape() { xdotool mousemove --window "$W" "$1" "$2"; sleep 0.4; python3 "$here/pointer.py"; }
+over_shell=$(shape 300 300) over_tab=$(shape 105 $((HEIGHT - 9))) over_name=$(shape 30 $((HEIGHT - 9))) over_bar=$(shape $((WIDTH - 40)) $((HEIGHT - 9)))
+echo "pointers $over_shell $over_tab $over_name $over_bar"
+soon "the pointer becomes a hand over a tab, and over a machine" eval '[ "$over_tab" != "$over_shell" ] && [ "$over_tab" != "$over_bar" ] && [ "$over_tab" = "$over_name" ]'
+soon "and only over what can be clicked" test "$over_bar" != "$over_shell"
+xdotool key ctrl+space
+sleep 0.5
+over_entry=$(shape $((WIDTH / 2)) $((HEIGHT / 3))) over_edge=$(shape 105 $((HEIGHT - 9)))
+soon "and over the palette's entries" eval '[ "$over_entry" = "$over_tab" ] && [ "$over_edge" = "$over_bar" ]'
+xdotool key Escape
+sleep 0.3
 xdotool key alt+comma
 sleep 0.4
 run 'echo back > ../second'

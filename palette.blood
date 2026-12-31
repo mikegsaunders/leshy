@@ -244,11 +244,18 @@ fn Palette.press(mut palette: Palette, pressed: Chord, text: str) -> Outcome {
     .Waiting
 }
 
+fn Palette.entry_at(palette: Palette, x: u64, y: u64) -> u64 {
+    let top = palette.area.y + 3u64
+    if !palette.area.holds(x, y) || y < top || y >= palette.area.y + palette.area.rows - 2u64 { return NOTHING }
+    let at = palette.first + y - top
+    if at < palette.shown.len() { at } else { NOTHING }
+}
+
 fn Palette.click(mut palette: Palette, x: u64, y: u64) -> Outcome {
     if !palette.area.holds(x, y) { return .Closed }
-    let top = palette.area.y + 3u64
-    if y < top || y >= palette.area.y + palette.area.rows - 2u64 { return .Waiting }
-    palette.chosen = palette.first + y - top
+    let at = palette.entry_at(x, y)
+    if at == NOTHING { return .Waiting }
+    palette.chosen = at
     palette.choose()
 }
 
