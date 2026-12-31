@@ -7,6 +7,7 @@ enum Errand {
     Fetch { tab: u64, place: str, name: str, document: bool },
     Forward { url: str, machine: Vec<str>, there: u64, here: u64, page: u64, tried: bool },
     Show { said: str },
+    Put,
     List { machine: str, hint: str, asked: u64 },
     Look { wire: u64, pane: u64, ask: u64, acts: bool },
 }
@@ -126,6 +127,7 @@ fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: 
             }
             app.changed = true
         }
+        .Put => if !worked { app.tell("only KDE lets leshy move its window", now) },
         .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
         .Fetch { tab, place, name, document } => {
             if !worked {

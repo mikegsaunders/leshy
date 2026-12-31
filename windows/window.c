@@ -126,3 +126,51 @@ int32_t leshy_undress(void) {
     SetWindowPos(window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return 1;
 }
+
+enum { PREVIOUS_SCREEN, NEXT_SCREEN, CENTER, MOST_SCREENS = 16 };
+
+typedef struct { RECT whole, room; } Shown;
+typedef struct { Shown shown[MOST_SCREENS]; int count; } Screens;
+
+static BOOL CALLBACK add_screen(HMONITOR monitor, HDC unused, LPRECT area, LPARAM to) {
+    (void)unused; (void)area;
+    Screens *screens = (Screens *)to;
+    MONITORINFO about = { .cbSize = sizeof(about) };
+    if (screens->count == MOST_SCREENS || !GetMonitorInfoW(monitor, &about)) return TRUE;
+    int at = screens->count++;
+    while (at > 0) {
+        RECT before = screens->shown[at - 1].whole;
+        if (before.left < about.rcMonitor.left || (before.left == about.rcMonitor.left && before.top <= about.rcMonitor.top)) break;
+        screens->shown[at] = screens->shown[at - 1];
+        at--;
+    }
+    screens->shown[at] = (Shown){ about.rcMonitor, about.rcWork };
+    return TRUE;
+}
+
+int32_t leshy_put(int32_t place) {
+    HWND window = NULL;
+    EnumWindows(find, (LPARAM)&window);
+    if (!window) return 0;
+    Screens screens = { 0 };
+    EnumDisplayMonitors(NULL, NULL, add_screen, (LPARAM)&screens);
+    MONITORINFO here = { .cbSize = sizeof(here) };
+    if (screens.count == 0 || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &here)) return 0;
+    int at = 0;
+    for (int i = 0; i < screens.count; i++) if (EqualRect(&screens.shown[i].whole, &here.rcMonitor)) at = i;
+    bool moving = place == PREVIOUS_SCREEN || place == NEXT_SCREEN;
+    if (moving && screens.count < 2) return 1;
+    if (moving) at = (at + (place == NEXT_SCREEN ? 1 : screens.count - 1)) % screens.count;
+    bool filled = IsZoomed(window);
+    if (filled) ShowWindow(window, SW_RESTORE);
+    RECT whole = screens.shown[at].whole, room = screens.shown[at].room, now;
+    GetWindowRect(window, &now);
+    int wide = moving ? now.right - now.left : MulDiv(whole.right - whole.left, place == CENTER ? 60 : 85, 100);
+    int tall = moving ? now.bottom - now.top : MulDiv(whole.bottom - whole.top, 80, 100);
+    if (wide > room.right - room.left) wide = room.right - room.left;
+    if (tall > room.bottom - room.top) tall = room.bottom - room.top;
+    int x = room.left + (room.right - room.left - wide) / 2, y = room.top + (room.bottom - room.top - tall) / 2;
+    SetWindowPos(window, NULL, x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (moving && filled) ShowWindow(window, SW_MAXIMIZE);
+    return 1;
+}

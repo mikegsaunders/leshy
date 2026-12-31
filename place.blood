@@ -1,0 +1,67 @@
+namespace leshy
+
+const PLACE_SCRIPT: str = r#"command -v busctl > /dev/null || exit 3
+name=leshy-$PPID
+file=$1/$name.js
+trap 'rm -f "$file"' EXIT
+{
+  echo "const pid = $PPID, place = '$2';"
+  cat << 'END'
+const mine = workspace.windowList().find((one) => one.pid === pid && one.normalWindow);
+if (mine) {
+    const screens = [...workspace.screens].sort((a, b) => a.geometry.x - b.geometry.x || a.geometry.y - b.geometry.y);
+    const at = Math.max(screens.indexOf(mine.output), 0);
+    const step = { next_screen: 1, previous_screen: screens.length - 1 }[place];
+    const screen = screens[(at + (step || 0)) % screens.length];
+    const whole = mine.fullScreen || mine.maximizeMode !== 0;
+    if (step === undefined || !whole) {
+        const room = workspace.clientArea(KWin.PlacementArea, screen, workspace.currentDesktop);
+        const part = { center: 0.6, center_wide: 0.85 }[place];
+        const width = Math.min(room.width, part ? Math.round(screen.geometry.width * part) : mine.frameGeometry.width);
+        const height = Math.min(room.height, part ? Math.round(screen.geometry.height * 0.8) : mine.frameGeometry.height);
+        if (part) {
+            mine.fullScreen = false;
+            mine.setMaximize(false, false);
+        }
+        if (part || screens.length > 1) {
+            mine.frameGeometry = {
+                x: Math.round(room.x + (room.width - width) / 2), y: Math.round(room.y + (room.height - height) / 2), width, height,
+            };
+        }
+    } else if (screens.length > 1) {
+        workspace.sendClientToScreen(mine, screen);
+    }
+}
+END
+} > "$file" || exit 1
+ask() { busctl --user --timeout=5 call org.kde.KWin "$@"; }
+id=$(ask /Scripting org.kde.kwin.Scripting loadScript ss "$file" "$name") || exit 1
+ask "/Scripting/Script${id#i }" org.kde.kwin.Script run > /dev/null
+came=$?
+ask /Scripting org.kde.kwin.Scripting unloadScript s "$name" > /dev/null
+exit $came
+"#
+
+fn name_of_place(action: Action) -> str {
+    for (name, known) in NAMED_ACTIONS {
+        if known == action { return name.clone() }
+    }
+    ""
+}
+
+fn Wires.put(mut wires: Wires, mut app: App, place: str, now: u64) needs { Windows, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let _ = Windows.put(match place {
+            "previous_screen" => 0i32,
+            "next_screen" => 1i32,
+            "center" => 2i32,
+            _ => 3i32,
+        })
+        return
+    }
+    let command = std.sys.command("sh")
+    for word in ["-c", PLACE_SCRIPT, "sh"] { command.args.push(word.clone()) }
+    command.args.push(wires.folder.clone())
+    command.args.push(place.clone())
+    wires.begin(mut app, command, .Put, now)
+}

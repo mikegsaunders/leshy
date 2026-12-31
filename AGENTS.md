@@ -56,6 +56,8 @@ How it is built:
   font, on the system or in `target/fonts`.
   It also swaps one call in `wgpu_linux.c`, so the window is cleared to its background colour (`leshy_ground`). Painting that
   as a layer of its own doubled the graphics chip's work, so think twice before drawing anything the size of the window.
+- Wayland doesn't let a window move itself, so `place.blood` hands KDE a short script that does, through `busctl`. The `place` window check
+  presses real keys on two unseen screens with `tests/hand.c`. On Windows it is `leshy_put` in `windows/window.c`.
 - On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
 - A window notes its tabs on other machines in `elsewhere.json` (`elsewhere.blood`), only as a machine, a session and a name, so opening leshy joins
   them again. One window at a time holds that note.

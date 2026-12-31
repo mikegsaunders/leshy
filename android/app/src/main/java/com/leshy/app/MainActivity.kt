@@ -158,21 +158,21 @@ private fun App(home: Home) {
                 beginning = false
             }
             if (!adding && !beginning) {
-                Words("+", Modifier.tappable("start a project, or add a machine") { beginning = true }.padding(horizontal = 16.dp, vertical = 13.dp), Dim)
+                Words("+", Modifier.tappable("start something new") { beginning = true }.padding(horizontal = 16.dp, vertical = 13.dp), Dim)
             }
         }
         Spacer(Modifier.height(16.dp))
         when {
             adding -> Machines(home) { adding = false }
-            beginning -> Beginning(home) { adding = true }
-            else -> Everything(home)
+            beginning -> Beginning(home)
+            else -> Everything(home) { adding = true }
         }
     }
     (home.rows + home.shells).find { it.place == home.toEnd }?.let { Ending(home, it) }
 }
 
 @Composable
-private fun Everything(home: Home) {
+private fun Everything(home: Home, machines: () -> Unit) {
     val context = LocalContext.current
     home.tailscale?.let { tailscale ->
         Action("turn Tailscale on") { context.startActivity(tailscale) }
@@ -186,7 +186,15 @@ private fun Everything(home: Home) {
     if (home.shells.isNotEmpty()) Spacer(Modifier.height(20.dp))
     home.shells.forEach { shell -> Shell(shell, { home.askAboutEnding(shell.place) }) { home.openTerminal(shell.place) } }
     if (home.tried && home.rows.isEmpty() && home.shells.isEmpty() && home.problems.isEmpty() && home.tailscale == null) {
-        Words("No agents are running.", color = Dim)
+        Words("Nothing is running. Tap + to start something.", color = Dim)
+    }
+    Spacer(Modifier.height(40.dp))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).tappable("add or remove machines", act = machines),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+    ) {
+        Words("machines", color = Dim, small = true)
+        Words(home.machines.joinToString("  ") { it.name }, Modifier.weight(1f), Dim, small = true, lines = 1)
     }
 }
 
@@ -246,15 +254,17 @@ fun Working(name: String, modifier: Modifier, dot: Boolean = true) {
 }
 
 @Composable
-private fun Beginning(home: Home, machines: () -> Unit) {
+private fun Beginning(home: Home) {
+    var project by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable { mutableStateOf("") }
     val on = home.beginners.find { it.id == chosen } ?: home.lastBegunOn
     val ready = on != null && isProjectName(name) && prompt.isNotBlank() && !home.beginning
-    LaunchedEffect(Unit) { home.forgetProblem() }
+    LaunchedEffect(project) { home.forgetProblem() }
+    BackHandler(project) { project = false }
 
-    Words("New project", bold = true)
+    Words(if (project) "New project" else "Start something new", bold = true)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(24.dp)) {
         home.beginners.forEach { machine ->
             val picked = machine == on
@@ -269,7 +279,7 @@ private fun Beginning(home: Home, machines: () -> Unit) {
     }
     if (on == null) {
         Words(if (home.tried) "None of your machines can start one just now." else "looking for your machines", Modifier.padding(vertical = 13.dp), Dim)
-    } else {
+    } else if (project) {
         Spacer(Modifier.height(12.dp))
         Field("its name, a new folder in ~/dev", name, false, ImeAction.Next, Modifier, {}) { name = asProjectName(it) }
         Spacer(Modifier.height(20.dp))
@@ -277,16 +287,23 @@ private fun Beginning(home: Home, machines: () -> Unit) {
         Spacer(Modifier.height(28.dp))
         home.notStarted?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
         Action(if (home.beginning) "starting…" else "start", ready) { home.begin(on, name, prompt) }
+    } else {
+        Spacer(Modifier.height(12.dp))
+        home.notStarted?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
+        Offer("a project with Claude", "in a new folder on ${on.name}") { project = true }
         if (home.terminals(on.id)) {
-            Spacer(Modifier.height(28.dp))
-            Words(
-                if (home.openingShell) "opening…" else "$TERMINAL just open a terminal",
-                Modifier.tappable("open a terminal", !home.openingShell) { home.openShell(on) }.padding(vertical = 13.dp),
-            )
+            Offer(if (home.openingShell) "opening…" else "a terminal", "a shell on ${on.name}", !home.openingShell) { home.openShell(on) }
         }
     }
-    Spacer(Modifier.height(40.dp))
-    Words("add or remove machines", Modifier.tappable("add or remove machines", act = machines).padding(vertical = 13.dp), Dim, small = true)
+}
+
+@Composable
+private fun Offer(name: String, about: String, enabled: Boolean = true, act: () -> Unit) = Column(
+    Modifier.fillMaxWidth().tappable(name, enabled, act = act).padding(vertical = 14.dp),
+    Arrangement.spacedBy(4.dp),
+) {
+    Words(name, color = Bright, bold = true)
+    Words(about, color = Dim, small = true)
 }
 
 @Composable

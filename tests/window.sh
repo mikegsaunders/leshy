@@ -12,9 +12,11 @@ if [ $# = 0 ]; then
   exit $failed
 fi
 name=$1
-case $name in slow | wayland | scaled) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
+case $name in slow | wayland | scaled | place) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
 
 if [ -z "${PLACE:-}" ]; then
+  screens=1
+  [ "$name" != place ] || screens=2
   rm -rf "target/window/$name${TRY:-}"
   mkdir -p "target/window/$name${TRY:-}"
   place=$(mktemp -d /tmp/leshy-window-XXXXXX)
@@ -35,8 +37,8 @@ if [ -z "${PLACE:-}" ]; then
   }
   trap tidy EXIT
   env -i PATH="$PATH" USER="$USER" LANG="${LANG:-C.UTF-8}" SHELL=/bin/bash HOME="$place/home" \
-    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" ACROSS="${ACROSS:-}" DOWN="${DOWN:-}" \
-    timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width "${ACROSS:-1412}" --height "${DOWN:-950}" \
+    XDG_RUNTIME_DIR="$place/run" XDG_CONFIG_HOME="$place/config" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 PLACE="$place" ${LESHY:+LESHY="$LESHY"} TRY="${TRY:-}" ACROSS="${ACROSS:-}" DOWN="${DOWN:-}" \
+    timeout 60 dbus-run-session kwin_wayland --virtual --no-lockscreen --width "${ACROSS:-1412}" --height "${DOWN:-950}" --output-count "$screens" \
     --exit-with-session "bash $PWD/tests/window.sh $name" > "target/window/$name${TRY:-}/log" 2>&1 < /dev/null
   grep -E '^(ok|not ok)' "target/window/$name${TRY:-}/log" | sed "s/^/$name: /"
   [ -f "$place/passed" ]

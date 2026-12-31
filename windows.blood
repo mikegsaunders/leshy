@@ -29,6 +29,8 @@ shareable extern service Windows {
     @target(os: "windows")
     fn undress() -> i32 = "leshy_undress";
     @target(os: "windows")
+    fn put(place: i32) -> i32 = "leshy_put";
+    @target(os: "windows")
     fn open_socket(family: i32, kind: i32, protocol: i32, info: Option<Place>, group: u32, flags: u32) -> u64 = "WSASocketW";
     @target(os: "windows")
     fn bind(socket: u64, @ptr address: [u8], length: i32) -> i32 = "bind";

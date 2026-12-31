@@ -199,6 +199,19 @@ Shot 'filled'
 $null = [Seen]::ShowWindow($frame, 9)
 Start-Sleep 1
 Check 'and it goes back' { [Seen]::Whole($frame)[2] -eq $back[2] }
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+function Centred($part) {
+    $now = [Seen]::Whole($frame)
+    $wide = [Math]::Min($screen.Width * $part, $room.Width)
+    $tall = [Math]::Min($screen.Height * 0.8, $room.Height)
+    (Near $now[2] $wide) -and (Near $now[3] $tall) -and (Near $now[0] ($room.Left + ($room.Width - $wide) / 2)) -and (Near $now[1] ($room.Top + ($room.Height - $tall) / 2))
+}
+Press '^%{UP}'
+Check 'ctrl+alt+up centres it' { Centred 0.6 }
+Press '^%{RIGHT}'
+Check 'with one screen it stays there' { Centred 0.6 }
+Press '^%{DOWN}'
+Check 'ctrl+alt+down centres it wider' { Centred 0.85 }
 Press 'Set-Content $env:TEMP/leshy-far/told $PSVersionTable.PSVersion.Major~'
 Start-Sleep 1
 Shot 'first'

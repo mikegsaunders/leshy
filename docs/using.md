@@ -12,6 +12,8 @@
 - Alt+, and Alt+.: previous and next tab. Ctrl+Tab and Ctrl+Shift+Tab: next and previous machine.
 - Alt+/: go to the next tab that wants you.
 - Alt+W: close the pane beside, or the tab if there is none. Alt+Shift+W: bring a tab back.
+- Ctrl+Alt+Up and Down: centre the window, or centre it wider, which is also the size it opens at.
+  Ctrl+Alt+Left and Right: previous and next screen. On Linux these need KDE.
 - Ctrl+Alt+, and Ctrl+Alt+.: move between the session and the pane beside it.
 - Ctrl+Shift+C and V: copy and paste. Ctrl with +, - and 0: zoom. Ctrl+Enter: full screen.
   Ctrl+Shift+O: see through the window, or not.
@@ -76,5 +78,6 @@ return {
 - `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
-  `next_waiting`, `other_pane`, `fullscreen`, `opacity`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
+  `next_waiting`, `other_pane`, `fullscreen`, `opacity`, `previous_screen`, `next_screen`, `center`,
+  `center_wide`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
   `pane.name`, `pane.remote` and `pane.selection`, and returns an action or nothing.

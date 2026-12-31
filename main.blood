@@ -347,6 +347,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     app.changed = true
                 }
                 .Fullscreen => window.core.toggle_fullscreen(),
+                .Put(place) => wires.put(mut app, place, now),
                 .OpenPalette => {
                     app.palette = .Some(open_palette(palette_entries(app, wires.path), app.recent, now))
                     app.picker = .None

@@ -118,6 +118,7 @@ enum Todo {
     Measure,
     Glass,
     Fullscreen,
+    Put(str),
     OpenPalette,
     LookIn { machine: str, folder: str },
     ChooseMachine { path: str },
@@ -859,6 +860,7 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
             return app.focus_side(!side.focused, now)
         }
         .Fullscreen => app.todo.push(.Fullscreen),
+        .PreviousScreen | .NextScreen | .Center | .CenterWide => app.todo.push(.Put(name_of_place(action))),
         .Opacity => {
             if !app.sees_through() {
                 app.tell("the window can't be see-through here", now)
