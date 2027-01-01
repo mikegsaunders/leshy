@@ -54,6 +54,7 @@ struct Bar {
     since: Option<u64>,
     note: str,
     note_colour: u32,
+    opens: bool = false,
     sweep: Option<u64>,
 }
 
@@ -296,6 +297,7 @@ fn Bar.draw(bar: Bar, mut sheet: Sheet) -> Vec<Hit> {
         let start = if width < sheet.cols { sheet.cols - width } else { 0u64 }
         start = std.num.max(start, std.num.min(name, sheet.cols / 2u64) + GAP)
         let _ = sheet.write(start, bottom, sheet.cols, bar.note, plain(bar.note_colour))
+        if bar.opens { hits.push(Hit { area: Area { x: start, y: bottom, cols: sheet.cols - start, rows: 1u64 }, tab: ERRAND_HIT }) }
         free = start - GAP
     }
     if column is .Some(column) {

@@ -287,8 +287,7 @@ if ($ours) {
     Check 'the palette sends a file' { Holds "$far/home/the plan.txt" 'plan' }
     Start-Sleep 1
     Shot 'sent'
-    Press '~'
-    Start-Sleep 2
+    Check 'and leaves no session behind' { @(& $program ls | Where-Object { $_ -match '^\d' }).Count -eq 1 }
     Press '^ '
     Start-Sleep 1
     Press 'fetch a file~'
@@ -300,8 +299,6 @@ if ($ours) {
     Start-Sleep 3
     Press 'letter~'
     Check 'the palette fetches a file' { Holds "$far/letter.txt" 'new' }
-    Start-Sleep 1
-    Press '~'
     Start-Sleep 2
     Remove-Item $known
 }

@@ -25,6 +25,10 @@ fn App.hear(mut app: App, wire: u64, frame: Frame, limits: Option<ui.terminal.Ki
 }
 
 fn App.hear_news(mut app: App, wire: u64, body: std.bytes.Bytes, now: u64) {
+    if app.errand_at(wire) != NOTHING {
+        app.hear_errand(wire, news(body), now)
+        return
+    }
     let t = app.tab_with(wire)
     if t == NOTHING { return }
     let base = app.tabs[t].base == wire
@@ -109,6 +113,7 @@ fn App.take_ask(mut app: App, t: u64, ask: Ask, now: u64) {
         return
     }
     if known != NOTHING { forget(mut app.tabs[t].asks, known) }
+    if app.tabs[t].box is .Some(box) && box.errand { app.put_away(box.wire, now) }
     if app.tabs[t].box is .Some(box) {
         if box.wire != 0u64 || box.address != "" { return }
         app.tabs[t].asks.push(Ask { id: box.ask, request: box.request.clone(), running: .None })
@@ -190,6 +195,11 @@ fn App.take_visit(mut app: App, t: u64, argv: Vec<str>, now: u64) {
 }
 
 fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
+    let errand = app.errand_at(wire)
+    if errand != NOTHING {
+        app.lose_errand(errand, trouble, now)
+        return
+    }
     let t = app.tab_with(wire)
     if t == NOTHING { return }
     app.changed = true

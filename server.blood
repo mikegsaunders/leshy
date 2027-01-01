@@ -584,6 +584,7 @@ fn Server.everyone(server: Server, now: u64) -> str {
             session: held.id, doing: std.text.join(held.running.argv, " "), open: server.watchers(held.id) > 0u64,
             closing: held.closing is .Some(_), seen: held.note.seen, standing: held.standing(server.home),
             typing: held.typed > 0u64 && elapsed(held.typed, now) < STILL_THERE_NS,
+            errand: errand_words(held.launch),
         })
     }
     "{\"sessions\":${std.json.encode(all)}}"

@@ -1,0 +1,304 @@
+namespace leshy
+
+const ASKS_AFTER_NS: u64 = 600_000_000u64
+const ERRAND_RETRY_NS: u64 = 1_000_000_000u64
+const ERRAND_RETRIES: u64 = 8u64
+const ERRAND_NOTE_NS: u64 = 4_000_000_000u64
+const ERRAND_HIT: u64 = NOTHING - 1u64
+const SHORT_NAME: u64 = 24u64
+const TELLING: u64 = 20u64
+
+@derive(std.Eq)
+struct Transfer {
+    wire: u64 = 0u64,
+    session: u64 = 0u64,
+    sending: bool = false,
+    name: str = "",
+    machine: str = "",
+    percent: Option<u64> = .None,
+    asks: bool = false,
+    put_away: bool = false,
+    watched: bool = false,
+    stopped: bool = false,
+    away: bool = false,
+    tried: u64 = 0u64,
+    tries: u64 = 0u64,
+}
+
+fn errand_in(words: Vec<str>) -> Option<Transfer> {
+    if words.len() != 5u64 || words[1u64] != "--wait" || words[2u64] != "--" { return .None }
+    let sending = words[0u64] == "send"
+    if !sending && words[0u64] != "fetch" { return .None }
+    let (machine, path) = split_place(words[if sending { 4u64 } else { 3u64 }], false)
+    let name = last_part(without_slash(forward(if sending { words[3u64].clone() } else { path })))
+    .Some(Transfer { sending, name, machine })
+}
+
+fn Transfer.title(errand: Transfer) -> str {
+    let (does, way) = if errand.sending { ("sending", "to") } else { ("fetching", "from") }
+    "${does} ${visible(errand.name)} ${way} ${visible(errand.machine)}"
+}
+
+fn Transfer.line(errand: Transfer) -> str {
+    let name = cut_short(visible(errand.name), SHORT_NAME)
+    if errand.stopped { return "stopping ${name}" }
+    if errand.asks { return "${name} needs an answer" }
+    let arrow = if errand.sending { "↑" } else { "↓" }
+    if errand.percent is .Some(percent) { "${arrow} ${name} ${percent}%" } else { "${arrow} ${name}" }
+}
+
+fn progress_in(line: str) -> Option<u64> {
+    if !(line.contains("B/s") || line.contains("stalled")) { return .None }
+    let found: Option<u64> = .None
+    for word in line.split(" ") {
+        if !word.ends_with("%") || word.len() > 4u64 { continue }
+        let percent = try { std.num.parse_u64(word[0u64..word.len() - 1u64])? } catch { _ => 101u64 }
+        if percent <= 100u64 { found = .Some(percent) }
+    }
+    found
+}
+
+fn starts_alike(line: str, name: str) -> bool {
+    let told = ""
+    let letters = 0u64
+    for letter in visible(name).chars() {
+        if letters == TELLING { break }
+        told.push(std.text.from_scalar(letter))
+        letters += 1u64
+    }
+    line.trim().starts_with(told.trim())
+}
+
+fn words_at(term: vt.Terminal, row: u64) -> str {
+    let words = ""
+    for col in 0..term.size().cols { words.push(letter_at(term, row, col)) }
+    words
+}
+
+fn last_words(term: vt.Terminal) -> str {
+    let row = std.num.min(term.cursor().row + 1u64, term.size().rows)
+    while row > 0u64 {
+        row -= 1u64
+        let words = words_at(term, row)
+        if words.trim() != "" { return words.trim().clone() }
+    }
+    ""
+}
+
+fn App.errand_at(app: App, wire: u64) -> u64 {
+    for i in 0..app.errands.len() {
+        if app.errands[i].wire == wire { return i }
+    }
+    NOTHING
+}
+
+fn App.send_off(mut app: App, line: Vec<str>, folder: str) {
+    let words = line.clone()
+    forget(mut words, 0u64)
+    let .Some(errand) = errand_in(words) else { return }
+    let wire = app.add_screen()
+    let question = errand_question(errand)
+    let grid = grid_of(question.program_area(app.whole.cols, app.whole.rows))
+    app.errands.push(Transfer { wire, ..errand })
+    app.todo.push(.Create { wire, machine: [], folder: folder.clone(), run: .None, grid, passing: false, words: line.clone() })
+    app.changed = true
+}
+
+fn App.take_up(mut app: App, session: u64, words: Vec<str>) -> bool {
+    let .Some(errand) = errand_in(words) else { return false }
+    let wire = app.add_screen()
+    app.errands.push(Transfer { wire, session, ..errand })
+    app.todo.push(.Follow { wire, machine: [], session })
+    true
+}
+
+fn App.hear_errand(mut app: App, wire: u64, said: News, now: u64) {
+    let at = app.errand_at(wire)
+    if at == NOTHING { return }
+    app.changed = true
+    if said.opened is .Some(opened) {
+        app.errands[at].session = opened.session
+        app.errands[at].away = false
+        app.errands[at].tries = 0u64
+    }
+    if said.resized is .Some(size) { app.take_size(wire, size) }
+    if said.refused is .Some(why) {
+        if app.errands[at].session == 0u64 { app.tell(why, now) }
+        app.end_errand(at, now)
+        return
+    }
+    if said.exited is .Some(code) {
+        let errand = app.errands[at].clone()
+        let screen = app.screen_at(wire)
+        let last = if screen == NOTHING { "" } else { last_words(app.screens[screen].pane.term) }
+        let (did, way) = if errand.sending { ("sent", "to") } else { ("fetched", "from") }
+        app.end_errand(at, now)
+        if errand.stopped {
+            app.tell("stopped ${cut_short(visible(errand.name), SHORT_NAME)}", now)
+        } else if code == 0u32 {
+            app.tell(if last.starts_with("nothing ") { last } else { "${did} ${cut_short(visible(errand.name), SHORT_NAME)} ${way} ${errand.machine}" }, now)
+        } else {
+            app.tell("${cut_short(visible(errand.name), SHORT_NAME)} was not ${did}", now)
+        }
+        if app.note is .Some(note) { app.note = .Some(Note { until: now + ERRAND_NOTE_NS, ..note.clone() }) }
+    }
+}
+
+fn App.lose_errand(mut app: App, at: u64, trouble: str, now: u64) {
+    app.changed = true
+    if app.errands[at].session == 0u64 || app.errands[at].tries >= ERRAND_RETRIES {
+        let name = cut_short(visible(app.errands[at].name), SHORT_NAME)
+        app.end_errand(at, now)
+        app.tell(if trouble == "" { "lost sight of ${name}" } else { trouble }, now)
+        return
+    }
+    app.errands[at].away = true
+    app.errands[at].tried = now
+}
+
+fn App.end_errand(mut app: App, at: u64, now: u64) {
+    let wire = app.errands[at].wire
+    app.put_away(wire, now)
+    forget(mut app.errands, at)
+    app.drop_screen(wire)
+    app.changed = true
+}
+
+fn App.put_away(mut app: App, wire: u64, now: u64) {
+    for t in 0..app.tabs.len() {
+        let .Some(box) = app.tabs[t].box else { continue }
+        if !box.errand || box.wire != wire { continue }
+        app.tabs[t].box = .None
+        app.held_paste = ""
+        if t == app.at { app.box_closed = now }
+    }
+    let at = app.errand_at(wire)
+    if at != NOTHING {
+        app.errands[at].watched = false
+        app.errands[at].put_away = true
+    }
+    app.changed = true
+}
+
+fn App.stop_errand(mut app: App, wire: u64, now: u64) {
+    let at = app.errand_at(wire)
+    if at == NOTHING { return }
+    app.put_away(wire, now)
+    app.errands[at].stopped = true
+    app.errands[at].tried = now
+    app.todo.push(.Type { wire, bytes: std.bytes.Bytes.from_vec(std.bytes.of_str("\x03")) })
+}
+
+fn errand_question(errand: Transfer) -> Question {
+    Question { title: errand.title(), lines: [("Esc puts this away, Ctrl+C stops it", plain(QUIET))], spare: 1u64 }
+}
+
+fn App.bring_up(mut app: App, at: u64, watched: bool, now: u64) {
+    let errand = app.errands[at].clone()
+    app.put_away(errand.wire, now)
+    app.errands[at].put_away = false
+    app.errands[at].watched = watched
+    app.tabs[app.at].box = .Some(AskBox {
+        ask: 0u64, request: Request { command: "" }, question: errand_question(errand), address: "",
+        since: now, started: true, wire: errand.wire, used: 1u64, errand: true,
+    })
+    app.changed = true
+}
+
+fn App.foremost_errand(app: App) -> u64 {
+    for i in 0..app.errands.len() {
+        if app.errands[i].asks && !app.errands[i].stopped { return i }
+    }
+    if app.errands.len() > 0u64 { 0u64 } else { NOTHING }
+}
+
+fn App.errand_line(app: App) -> (str, u32) {
+    let at = app.foremost_errand()
+    if at == NOTHING { return ("", QUIET) }
+    let line = app.errands[at].line()
+    if app.errands.len() > 1u64 { line = "${line} +${app.errands.len() - 1u64}" }
+    (line, if app.errands[at].asks && !app.errands[at].stopped { ALERT } else { QUIET })
+}
+
+fn App.press_errand_line(mut app: App, now: u64) {
+    if app.tabs[app.at].box is .Some(box) {
+        if box.errand { app.put_away(box.wire, now) } else { app.tell("finish with the box first", now) }
+        return
+    }
+    let at = app.foremost_errand()
+    if at != NOTHING { app.bring_up(at, true, now) }
+}
+
+fn App.watch_errands(mut app: App, now: u64) {
+    for i in 0..app.errands.len() {
+        let errand = app.errands[i].clone()
+        let at = app.screen_at(errand.wire)
+        if at == NOTHING { continue }
+        if errand.away {
+            if elapsed(errand.tried, now) >= ERRAND_RETRY_NS {
+                app.todo.push(.Follow { wire: errand.wire, machine: [], session: errand.session })
+                app.errands[i].tried = now
+                app.errands[i].tries += 1u64
+            }
+            continue
+        }
+        let quiet = elapsed(app.screens[at].packing.heard, now)
+        if app.screens[at].packing.heard == 0u64 { continue }
+        let cursor = app.screens[at].pane.term.cursor()
+        let line = words_at(app.screens[at].pane.term, cursor.row)
+        let progress = progress_in(line)
+        let percent = if progress is .Some(_) && starts_alike(line, errand.name) { progress } else { errand.percent }
+        let asks = progress is .None && cursor.col > 0u64 && line.trim() != "" && (errand.asks || quiet >= ASKS_AFTER_NS)
+        if asks != errand.asks || percent != errand.percent { app.changed = true }
+        app.errands[i].percent = percent
+        app.errands[i].asks = asks
+        if !asks { app.errands[i].put_away = false }
+        if errand.stopped && asks && elapsed(errand.tried, now) >= ASKS_AFTER_NS {
+            app.errands[i].tried = now
+            app.todo.push(.Type { wire: errand.wire, bytes: std.bytes.Bytes.from_vec(std.bytes.of_str("\r")) })
+        }
+        if progress is .Some(_) && !errand.watched {
+            for tab in app.tabs.clone() {
+                if tab.box is .Some(box) && box.errand && box.wire == errand.wire { app.put_away(errand.wire, now) }
+            }
+        }
+    }
+}
+
+fn App.raise_errand(mut app: App, now: u64) -> bool {
+    for i in 0..app.errands.len() {
+        if app.errands[i].asks && !app.errands[i].put_away && !app.errands[i].stopped {
+            let elsewhere = false
+            for tab in app.tabs {
+                if tab.box is .Some(box) && box.errand && box.wire == app.errands[i].wire { elsewhere = true }
+            }
+            if elsewhere { continue }
+            app.bring_up(i, false, now)
+            return true
+        }
+    }
+    false
+}
+
+test "a transfer is told from its words" {
+    assert errand_in(haul_line("far", "/a/b c.txt", "/tmp", "", true)) is .Some(sent) && sent.title() == "sending b c.txt to far"
+    assert errand_in(haul_line("me@far", "/srv/x", "", "/home", false)) is .Some(got) && got.title() == "fetching x from me@far"
+    assert errand_in(["send", "a", "far"]) is .None
+    assert errand_in([]) is .None
+}
+
+test "how far scp has got is read from its line, and questions are not mistaken for it" {
+    assert progress_in("plan.txt        40%  12MB   1.1MB/s   00:10 ETA") == .Some(40u64)
+    assert progress_in("plan.txt       100%    5     1.2KB/s   00:00") == .Some(100u64)
+    assert progress_in("plan.txt        40%  12MB - stalled -") == .Some(40u64)
+    assert progress_in("50% is already here. Replace it? [y/N]") is .None
+    assert progress_in("me@far's password:") is .None
+    assert starts_alike("plan.txt  40%", "plan.txt")
+    assert !starts_alike("other.txt  40%", "plans")
+}
+
+test "the line in the bar says what is happening" {
+    let errand = Transfer { sending: true, name: "report.pdf", machine: "far", percent: .Some(40u64) }
+    assert errand.line() == "↑ report.pdf 40%"
+    assert Transfer { asks: true, ..errand }.line() == "report.pdf needs an answer"
+}

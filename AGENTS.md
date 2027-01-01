@@ -37,14 +37,14 @@ How it is built:
   batch while this one is taken in (`Server.read_shell`), and always ends before anything else happens. The window only ever talks to a server, here or through
   `leshy pipe` over ssh. Its files are in `$XDG_RUNTIME_DIR/leshy` and `~/.local/state/leshy`, and its
   settings in `~/.config/leshy/init.lua` (keep `docs/using.md` up to date). Shells inside get `LESHY_SOCKET` and `LESHY_SESSION`.
-- `windows` is the branch for Windows, where the same server holds PowerShell (`windows.blood`, `platform.blood`). It looks
+- On Windows the same server holds PowerShell (`windows.blood`, `platform.blood`). It looks
   at its shells every few milliseconds, as Windows can't wait for a terminal and a socket together. A Windows terminal
   can't change hands, so after an update the old server stays only to pass bytes for its shells to the new one, until they end
   (`keep.blood`). Builds of different ages talk that way, so add to its messages, never change one. PowerShell tells its folder with each prompt, marked so that nothing it shows can pretend to.
   Linux calls are marked `@target(os: "linux")`, so `blood build --target x86_64-pc-windows-msvc` finds any that Windows
   reaches from Linux too: it is right when only `d3d12_win.c` fails. `build.ps1` adds the icon and `leshy-start.exe` (`windows/start.cs`), which opens it from the Start menu
   without a console, and `install.ps1` puts them in place. GitHub builds and tests it on Windows only when the
-  last commit pushed says `[windows]` (`tests/windows/window.ps1`).
+  last commit pushed to `main` says `[windows]` (`tests/windows/window.ps1`).
 - `leshy show` reads PNG, JPEG and GIF itself (`pixels.blood`). Only WebP goes through ImageMagick.
   Windows drops pictures that a program prints, so there `show` hands them to the server, which draws them in the pane beside (`keep_painted`).
 - Blood has no borderless or see-through ordinary window on Linux. `tools/wgpu-clang` swaps two calls while Blood's `shell_linux.c` is
@@ -80,7 +80,8 @@ How it is built:
   a key that may run it is as good as a login.
 - Words another machine or a file name can influence go to a program as they are, not through a shell. Where a shell is unavoidable, `quoted`
   must hold in fish too, which reads backslashes inside single quotes.
-- `leshy send` and `leshy fetch` (`haul.blood`) run `scp` in a tab. What is fetched lands in a folder of its own first,
+- `leshy send` and `leshy fetch` (`haul.blood`) run `scp`. From the palette that is a session without a tab (`errand.blood`): the window reads
+  scp's own line for the bar, and opens the session in a box once it stops at a question. What is fetched lands in a folder of its own first,
   and only the name asked for is moved out of it.
 - `android/` is the phone app, with its own key. `./phone.sh` tests it,
   builds it and puts it on a connected phone.

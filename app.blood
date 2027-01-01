@@ -32,6 +32,7 @@ struct AskBox {
     started: bool,
     wire: u64,
     used: u64,
+    errand: bool = false,
 }
 
 struct Beside {
@@ -130,6 +131,7 @@ struct App {
     tabs: Vec<Tab>,
     at: u64,
     screens: Vec<Screen>,
+    errands: Vec<Transfer>,
     closed: Vec<Vec<str>>,
     next: u64,
     looks: u64,
@@ -222,7 +224,7 @@ fn Canvas.show(mut canvas: Canvas, area: Area, sheet: Sheet) -> bool {
 
 fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, move settings: Settings, here: str, home: str, now: u64) -> App {
     App {
-        tabs: [], at: 0u64, screens: [], closed: [], next: 1u64, looks: 0u64,
+        tabs: [], at: 0u64, screens: [], errands: [], closed: [], next: 1u64, looks: 0u64,
         width: 0.0, height: 0.0, metrics, font_size, zoom: settings.font_size,
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
@@ -299,12 +301,6 @@ fn App.open(mut app: App, machine: Vec<str>, folder: str, run: Option<str>) -> u
     let at = app.add_tab(0u64, machine, if machine.len() > 0u64 { "shell" } else { folder_name(folder, app.home) })
     let (wire, grid) = (app.tabs[at].base, grid_of(app.whole))
     app.todo.push(.Create { wire, machine: machine.clone(), folder: folder.clone(), run: run.clone(), grid, passing: false, words: [] })
-    at
-}
-
-fn App.open_program(mut app: App, words: Vec<str>, folder: str) -> u64 {
-    let at = app.add_tab(0u64, [], last_part(words[0u64]))
-    app.todo.push(.Create { wire: app.tabs[at].base, machine: [], folder: folder.clone(), run: .None, grid: grid_of(app.whole), passing: false, words: words.clone() })
     at
 }
 
@@ -418,11 +414,12 @@ fn App.bar(app: App, now: u64) -> Bar {
         let count = app.waiting_boxes()
         (if count == 1u64 { "a command is waiting" } else { "${count} commands waiting" }, ALERT)
     } else {
-        ("", QUIET)
+        app.errand_line()
     }
+    let opens = note != "" && note == app.errand_line().0
     let since = elapsed(app.renamed, now)
     let settling = app.settings.motion && since < 60u64 * STEP_NS
-    Bar { groups, side: app.settings.tabs, since: if settling { .Some(since) } else { .None }, note, note_colour, sweep: app.sweep(now) }
+    Bar { groups, side: app.settings.tabs, since: if settling { .Some(since) } else { .None }, note, note_colour, opens, sweep: app.sweep(now) }
 }
 
 fn App.moving(app: App, now: u64) -> bool {
@@ -549,8 +546,12 @@ fn App.arrange(mut app: App, now: u64) {
     if !box.started {
         box.question.draw(mut drawn, own, box.question.fits(whole.cols, whole.rows), if motion { .Some(since) } else { .None })
     } else {
-        border(mut drawn, own, "running", bold(QUIET), "", if motion && box.wire == 0u64 { .Some(since) } else { .None })
-        draw_running(mut drawn, 3u64, 0u64, less(area.cols, 3u64), "running", app.sweep(now))
+        let opening = motion && (box.wire == 0u64 || box.errand)
+        let title = if box.errand { box.question.title.clone() } else { "running" }
+        let at = app.errand_at(box.wire)
+        let asks = box.errand && at != NOTHING && app.errands[at].asks
+        border(mut drawn, own, title, bold(if asks { ALERT } else { QUIET }), "", if opening { .Some(since) } else { .None })
+        if !box.errand { draw_running(mut drawn, 3u64, 0u64, less(area.cols, 3u64), "running", app.sweep(now)) }
         let hidden = box.wire != 0u64 && box.question.program_area(whole.cols, whole.rows).y == area.y + 1u64
         if !hidden { box.question.draw_lines(mut drawn, own) }
     }
@@ -670,7 +671,7 @@ fn App.remove(mut app: App, at: u64, now: u64) {
     if app.at > at { app.at -= 1u64 }
     app.drop_screen(gone.base)
     if gone.side is .Some(side) { app.drop_screen(side.wire) }
-    if gone.box is .Some(box) { app.drop_screen(box.wire) }
+    if gone.box is .Some(box) && !box.errand { app.drop_screen(box.wire) }
     app.changed = true
 }
 
@@ -714,7 +715,11 @@ fn App.next_waiting(mut app: App, now: u64) -> bool {
 
 fn App.close(mut app: App, now: u64) {
     let tab = app.tabs[app.at].clone()
-    if tab.box is .Some(_) {
+    if tab.box is .Some(box) {
+        if box.errand {
+            app.put_away(box.wire, now)
+            return
+        }
         app.tell("finish with the box first", now)
         return
     }
@@ -987,6 +992,17 @@ fn App.paste(mut app: App, text: str, now: u64) {
 fn App.press_box(mut app: App, pressed: Chord, held: bool, now: u64) -> bool {
     let .Some(box) = app.tabs[app.at].box else { return false }
     let box = box.clone()
+    if box.errand {
+        if pressed.is("escape") {
+            app.put_away(box.wire, now)
+            return true
+        }
+        if pressed.key == "c" && pressed.ctrl && !pressed.shift {
+            app.stop_errand(box.wire, now)
+            return true
+        }
+        return held || elapsed(box.since, now) < READY_NS
+    }
     if box.wire != 0u64 { return false }
     let base = app.tabs[app.at].base
     let ready = box.question.fits(app.whole.cols, app.whole.rows) && elapsed(box.since, now) >= READY_NS
@@ -1182,7 +1198,7 @@ fn App.click(mut app: App, x: u64, y: u64, now: u64) -> bool {
     if !app.whole.holds(x, y) {
         for hit in app.hits {
             if hit.area.holds(x, y) {
-                app.go_to(hit.tab, now)
+                if hit.tab == ERRAND_HIT { app.press_errand_line(now) } else { app.go_to(hit.tab, now) }
                 return true
             }
         }
@@ -1205,6 +1221,7 @@ fn App.tick(mut app: App, now: u64) {
         app.changed = true
     }
     app.look_for(now)
+    app.watch_errands(now)
     for i in 0..app.tabs.len() {
         let tab = app.tabs[i]
         if !tab.away || elapsed(tab.tried, now) < tab.pause { continue }
@@ -1213,12 +1230,13 @@ fn App.tick(mut app: App, now: u64) {
         app.tabs[i].pause = std.num.min(app.tabs[i].pause * 2u64, LONGEST_PAUSE_NS)
     }
     if app.at >= app.tabs.len() || app.tabs[app.at].box is .Some(_) { return }
-    let tab = app.tabs[app.at]
-    if tab.asks.len() == 0u64 && tab.visits.len() == 0u64 { return }
     if app.palette is .Some(_) || app.picker is .Some(_) || app.held_paste != "" { return }
     if elapsed(app.typed, now) < AFTER_TYPING_NS { return }
     let front = app.screen_at(app.front())
     if front != NOTHING && app.screens[front].pane.selection is .Some(_) { return }
+    if app.raise_errand(now) { return }
+    let tab = app.tabs[app.at]
+    if tab.asks.len() == 0u64 && tab.visits.len() == 0u64 { return }
     if tab.asks.len() > 0u64 {
         let ask = app.tabs[app.at].asks[0u64].clone()
         forget(mut app.tabs[app.at].asks, 0u64)

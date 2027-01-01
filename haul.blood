@@ -319,8 +319,8 @@ fn haul(words: Vec<str>, sending: bool, shared: str) -> u8 needs { Windows, std.
         }
         .Err(why) => complain(why),
     }
-    if asked.wait {
-        let _ = try { std.sys.Stdio.write_out("\nEnter closes this tab ")? } catch { _ => {} }
+    if asked.wait && code != 0u8 {
+        let _ = try { std.sys.Stdio.write_out("\nEnter closes this ")? } catch { _ => {} }
         let typed = std.bytes.Bytes.new()
         let _ = try { std.sys.Stdio.read_in_max(mut typed, 256u64)? } catch { _ => 0u64 }
     }
@@ -337,6 +337,13 @@ fn is_errand(launch: Launch) -> bool {
     if launch.run is .Some(_) { return true }
     let words = launch.shell
     words.len() > 2u64 && one_of(["send", "fetch"], words[1u64]) && words[2u64] == "--wait"
+}
+
+fn errand_words(launch: Launch) -> Vec<str> {
+    if launch.run is .Some(_) || !is_errand(launch) { return [] }
+    let words = launch.shell.clone()
+    forget(mut words, 0u64)
+    words
 }
 
 fn asks_what_is_in(folder: str) -> str {

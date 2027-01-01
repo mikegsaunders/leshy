@@ -43,6 +43,7 @@ struct About {
     seen: u64 = 0u64,
     standing: Standing = Standing {},
     typing: bool = false,
+    errand: Vec<str> = [],
 }
 
 @derive(std.Json, std.Eq, Copy)

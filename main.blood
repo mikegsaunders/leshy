@@ -259,7 +259,7 @@ fn palette_entries(app: App, path: str) -> Vec<Entry> needs { Windows, std.sys.F
     }
     {
         for about in sessions_at(path) {
-            let open = about.closing
+            let open = about.closing || errand_in(about.errand) is .Some(_)
             for tab in app.tabs {
                 if tab.machine.len() == 0u64 && tab.session == about.session { open = true }
             }
@@ -378,8 +378,7 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                     let words = haul_line(machine, path, folder, landing_folder(app), sending)
                     let line: Vec<str> = [this_program()]
                     for word in words { line.push(word.clone()) }
-                    let at = app.open_program(line, app.near_folder())
-                    app.go_to(at, now)
+                    app.send_off(line, app.near_folder())
                 }
                 .Remember => remember(app, choices),
             }
@@ -399,7 +398,7 @@ fn first_tab(mut app: App, wires: Wires, left: LeftTabs, afresh: bool, now: u64)
     let best = 0u64
     if !afresh {
         for each in sessions_at(wires.path) {
-            if each.open || each.closing { continue }
+            if each.open || each.closing || app.take_up(each.session, each.errand) { continue }
             let at = app.join(each.session, [], each.standing.name)
             if each.seen >= best {
                 best = each.seen
@@ -610,7 +609,7 @@ fn App.take_event(
             app.paste(text, now)
             return
         }
-        if app.tabs[app.at].box is .Some(box) && box.wire == 0u64 { return }
+        if app.tabs[app.at].box is .Some(box) && (box.wire == 0u64 || (box.errand && elapsed(box.since, now) < READY_NS)) { return }
     }
     if kind == ui.engine.EV_KEY_UP && event.a == pointer.swallowed {
         pointer.swallowed = 0i32

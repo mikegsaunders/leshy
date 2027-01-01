@@ -33,7 +33,8 @@
 - `leshy send report.pdf far` copies files and folders to another machine, or into a folder there with
   `far:/tmp`. `leshy fetch far:notes.md` copies them here. Both run `scp`, ask before replacing a file and never
   replace a folder. The palette has both too, as "send a file" and "fetch a file": pick the file, then the machine.
-  The copy gets a tab of its own, and closing that tab stops it. On Windows, a fetched file whose name Windows refuses
+  The copy runs in the background, even with the window closed, and the bar shows how far it has got. A box opens when it needs
+  an answer, such as a password. Click the line in the bar to watch it, and press Ctrl+C there to stop it. On Windows, a fetched file whose name Windows refuses
   is kept with `_` in place of what it can't use.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
