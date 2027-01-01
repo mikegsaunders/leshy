@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -308,9 +307,9 @@ private fun Chips(home: Home, on: Machine?, modifier: Modifier, pick: (String) -
 @Composable
 private fun Plus(act: () -> Unit) = Box(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp), Alignment.BottomEnd) {
     Box(
-        Modifier.size(64.dp).clip(CircleShape).background(Raised).border(1.dp, Line, CircleShape)
+        Modifier.size(48.dp).clip(RoundedCornerShape(5.dp)).background(Raised).border(1.dp, Line, RoundedCornerShape(5.dp))
             .tappable("start something new", act = act).drawBehind {
-                val (arm, thick) = 11.dp.toPx() to 2.dp.toPx()
+                val (arm, thick) = 8.dp.toPx() to 1.5.dp.toPx()
                 drawLine(Foreground, center - Offset(arm, 0f), center + Offset(arm, 0f), thick)
                 drawLine(Foreground, center - Offset(0f, arm), center + Offset(0f, arm), thick)
             },
