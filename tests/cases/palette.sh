@@ -30,4 +30,13 @@ sleep 1.5
 shot large
 xdotool key ctrl+g
 soon "a key runs a function from init.lua" says told false
+echo 'return { ["ctrl+g"] = { type = "echo split > split\r" } }' > "$XDG_CONFIG_HOME/leshy/mine.lua"
+echo 'return { keys = require("mine") }' > "$XDG_CONFIG_HOME/leshy/init.lua"
+sleep 1.5
+xdotool key ctrl+g
+soon "and a key from a file beside it" says split split
+echo 'return { ["ctrl+g"] = { type = "echo changed > split\r" } }' > "$XDG_CONFIG_HOME/leshy/mine.lua"
+sleep 1.5
+xdotool key ctrl+g
+soon "which applies when it is saved too" says split changed
 kill "$window"

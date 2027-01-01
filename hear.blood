@@ -219,6 +219,7 @@ fn App.lost(mut app: App, wire: u64, trouble: str, now: u64) {
             let at = app.open([], "", .Some(command_line(argv)))
             if t == app.at { app.go_to(at, now) }
             app.remove(t, now)
+            app.tell("plain ssh, as ${name} needs this leshy too: leshy install ${name}", now)
             return
         }
         app.tell(if trouble == "" { "could not reach ${name}" } else { "${name}: ${trouble}" }, now)

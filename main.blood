@@ -636,7 +636,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let here = machine_name()
     let choices = choices_path(home)
     let chosen = choices_of(file_text(choices))
-    let source = file_text(config)
+    let source = read_config(config)
     let mistake = ""
     let settings = match read_settings(source, here) {
         .Ok(settings) => settings.clone(),
@@ -743,7 +743,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         if app.quit { break }
         if elapsed(looked, now) >= RESTING_NS {
             looked = now
-            let fresh = file_text(config)
+            let fresh = read_config(config)
             if fresh != source {
                 source = fresh
                 app.reload(source, choices_of(file_text(choices)), now)
@@ -874,6 +874,7 @@ fn on_windows(words: Vec<str>) -> u8 needs {
         "prepare" => prepare(rest),
         "beside" => beside(rest),
         "send" | "fetch" => { provide { std.sys.Signals.Live } { haul(rest, words[0u64] == "send", "") } }
+        "install" => install_there(rest),
         "read" => read_file(rest),
         "show" => show_picture(rest),
         "ls" => list_sessions(own),
@@ -924,6 +925,7 @@ pub fn main() -> u8 {
         if command == "prepare" { return prepare(words) }
         if command == "beside" { return beside(words) }
         if command == "send" || command == "fetch" { provide { std.sys.Signals.Live } { return haul(words, command == "send", own_folder(home_folder())) } }
+        if command == "install" { return install_there(words) }
         if command == "follow" { return follow_page(first) }
         if command == "look" { return look_at_page(words) }
         if command == "browse" { return browse(words) }

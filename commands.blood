@@ -3,6 +3,7 @@ namespace leshy
 const WINDOWS_USAGE: str = "leshy             open a window on the tabs you left, or a new one
 leshy new         open a window on a new session
 leshy ssh s1      open a tab on another machine, which needs leshy too
+leshy install s1  put leshy on another machine, or update it there
 leshy read        print a Markdown file, laid out to fit
 leshy show        show a picture in a pane beside this session
 leshy ls          list the sessions
@@ -12,11 +13,14 @@ leshy beside      run a command in a pane beside this session
 leshy send        copy files to another machine
 leshy fetch       copy files from another machine"
 const RELEASE: str = "leshy 0.1.6"
+const INSTALLER: str = "sh -c 'got=$$(curl -fsSL https://github.com/mikegsaunders/leshy/releases/latest/download/get.sh) && sh -c \"$$got\"'"
+const INSTALL_GLANCE_NS: u64 = 50_000_000u64
 const NOT_YET: u8 = 75u8
 const DISMISSED: u8 = 130u8
 const USAGE: str = "leshy             open a window on the tabs you left, or a new one
 leshy new         open a window on a new session
 leshy ssh s1      open a tab on another machine
+leshy install s1  put leshy on another machine, or update it there
 leshy open URL    open a link in the browser of whoever is at the window
 leshy read        print a Markdown file, laid out to fit
 leshy show        show a picture
@@ -265,6 +269,29 @@ fn go_by_ssh(words: Vec<str>) -> u8 needs { Windows, std.os.Libc, std.sys.Proces
     for word in argv { all.push(word.clone()) }
     try { std.sys.exec_replace("/usr/bin/env", all, std.sys.Env.snapshot())? } catch { _ => {} }
     complain("could not start ssh")
+}
+
+fn install_there(words: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let argv: Vec<str> = ["ssh"]
+    for word in words { argv.push(word.clone()) }
+    let .Some(name) = ssh_alias(argv) else { return complain("which machine?\n\n  leshy install s1") }
+    let command = std.sys.command(ssh_program())
+    for word in ["-oRemoteCommand=none", "-oClearAllForwardings=yes"] { command.args.push(word.clone()) }
+    let again = ssh_again(argv)
+    for i in 1u64..again.len() { command.args.push(again[i].clone()) }
+    command.args.push(INSTALLER.clone())
+    let worked = try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+            stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+        })?
+        let exit: Option<std.sys.Exit> = .None
+        while exit is .None { exit = try { child.wait_within(INSTALL_GLANCE_NS)? } catch { _ => .Some(std.sys.Exit.Code { code: 1u8 }) } }
+        child.abort()
+        exit == .Some(std.sys.Exit.Code { code: 0u8 })
+    } catch { _ => false }
+    if !worked { return complain("leshy was not installed on ${visible(name)}. It needs 64-bit Linux there, with curl.") }
+    show("leshy is on ${visible(name)}. Tabs opened there from now on outlive the window.")
+    0u8
 }
 
 fn list_sessions(path: str) -> u8 needs { Windows, std.os.Libc, std.sys.Process, std.sys.Stdio } {

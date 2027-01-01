@@ -82,5 +82,26 @@ sleep 1.5
 run 'echo plain > plain'
 soon "a machine without leshy gets plain ssh" eval 'says plain plain && grep -qx old called'
 shot plain
+cat > bin/ssh <<S
+#!/bin/bash
+echo "\$*" >> "$HOME/called"
+export HOME=$far
+exec bash -c "\${!#}"
+S
+cat > bin/curl <<S
+#!/bin/bash
+[ ! -e "$HOME/offline" ] || exit 22
+echo "\$*" > "$HOME/asked-for"
+echo 'echo put there > "\$HOME/installed"'
+S
+chmod +x bin/curl
+"$leshy" install -p 2222 old > installing 2>&1
+echo $? > code
+soon "leshy is put on another machine" eval 'says "$far/installed" "put there" && says code 0 && grep -q "leshy is on old" installing'
+soon "by the public installer, over ssh" eval 'grep -q "/releases/latest/download/get.sh" asked-for && grep -q -- "-p 2222 old sh -c" called'
+touch offline
+"$leshy" install old > installing 2>&1
+echo $? > code
+soon "and a download that fails is said" eval '! says code 0 && grep -q "was not installed on old" installing'
 kill "$window"
 "$leshy" stop

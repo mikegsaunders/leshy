@@ -37,6 +37,8 @@
   an answer, such as a password. Click the line in the bar to watch it, and press Ctrl+C there to stop it. On Windows, a fetched file whose name Windows refuses
   is kept with `_` in place of what it can't use.
 - `leshy read notes.md` prints a Markdown file, laid out to fit.
+- `leshy install far` puts leshy on another machine that runs 64-bit Linux, or updates it there. It runs the public installer over ssh.
+  Without leshy there, tabs on that machine are plain ssh and end with the window.
 - `leshy ls` lists the sessions, and `leshy stop` ends them all.
 - After an update, your shells move to the new leshy the next time you open it. `leshy --version` says which you have. On Windows, the installer puts the new one in place
   while the old one runs.
@@ -76,6 +78,7 @@ return {
   own shortcuts, such as holding Meta and dragging with the left or right button on KDE. On Windows, leshy does the
   same with the Windows key. On X11 the title bar always stays.
 - `glass` blurs what is behind the window. It needs Windows 11, and does nothing elsewhere.
+- `require("mine")` reads `mine.lua` from beside `init.lua`, and saving that applies it too.
 - `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,

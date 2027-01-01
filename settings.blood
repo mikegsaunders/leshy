@@ -1,6 +1,7 @@
 namespace leshy
 
 const DEEPEST_INCLUDE: u64 = 8u64
+const MOST_MODULES: u64 = 32u64
 
 struct HostName {
     alias: str,
@@ -64,6 +65,8 @@ fn Settings.host(settings: Settings, alias: str) -> str {
     alias.clone()
 }
 
+const REQUIRE: str = "files = {} local kept = {} function require(name) if kept[name] == nil then if not files[name] then error(\"there is no \" .. tostring(name) .. \".lua beside it\", 0) end local value = files[name](name) if value == nil then value = true end kept[name] = value end return kept[name] end"
+
 fn lua_text(text: str) -> str {
     let safe = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
     "\"${safe}\""
@@ -71,7 +74,44 @@ fn lua_text(text: str) -> str {
 
 fn as_program(source: str, machine: str, then: str) -> str {
     let system = if std.os.target() is .Windows { "windows" } else { "linux" }
-    "machine = ${lua_text(machine)} system = \"${system}\" settings = (function()\n${source}\nend)()\n${then}"
+    let parts = source.split("\0")
+    let program = "machine = ${lua_text(machine)} system = \"${system}\" ${REQUIRE} local function start()\n${parts[0u64]}\nend\n"
+    let i = 1u64
+    while i + 1u64 < parts.len() {
+        program.push("files[${lua_text(parts[i])}] = function(...)\n${parts[i + 1u64]}\nend\n")
+        i += 2u64
+    }
+    "${program}settings = start()\n${then}"
+}
+
+fn modules_in(source: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let pieces = source.split("require")
+    for i in 1u64..pieces.len() {
+        let after = pieces[i].trim()
+        if after.starts_with("(") { after = after[1u64..after.len()].trim() }
+        if !after.starts_with("\"") && !after.starts_with("'") { continue }
+        let name = after.split(after[0u64..1u64])[1u64].clone()
+        if name != "" && !name.contains("..") && !name.contains("/") && !name.contains("\\") && !name.contains("\n") && !found.contains(name) { found.push(name) }
+    }
+    found
+}
+
+fn read_config(path: str) -> str needs { std.sys.Fs } {
+    let source = file_text(path).replace("\0", "")
+    let folder = path[0u64..path.len() - last_part(path).len()].clone()
+    let (names, at) = (modules_in(source), 0u64)
+    while at < names.len() && at < MOST_MODULES {
+        let name = names[at].clone()
+        at += 1u64
+        let inner = name.replace(".", "/")
+        let file = "${folder}${inner}.lua"
+        if !(try { std.sys.Fs.exists(file)? } catch { _ => false }) { continue }
+        let text = file_text(file).replace("\0", "")
+        source.push("\0${name}\0${text}")
+        for more in modules_in(text) { if !names.contains(more) { names.push(more.clone()) } }
+    }
+    source
 }
 
 fn evaluated(source: str) -> Result<lua.Value, str> {
@@ -106,6 +146,18 @@ fn Settings.action_from(mut settings: Settings, value: lua.Value, written: str) 
 fn read_settings(source: str, machine: str) -> Result<Settings, str> {
     let settings = standard_settings(machine)
     settings.source = source.clone()
+    let parts = source.split("\0")
+    let i = 1u64
+    while i + 1u64 < parts.len() {
+        let wrong = try {
+            let _ = lua.compile(std.bytes.of_str(parts[i + 1u64]).view_of())?
+            ""
+        } catch {
+            lua.Error { message, .. } => message.clone(),
+        }
+        if wrong != "" { return .Err("${parts[i]}.lua: ${wrong}") }
+        i += 2u64
+    }
     let table = match evaluated(as_program(source, machine, "return settings")) {
         .Ok(value) => value,
         .Err(why) => return .Err(why),
@@ -325,6 +377,18 @@ test "how solid the window is stays between nothing and all of it" {
     assert read_settings("return { opacity = 3, decorations = true }", "a") is .Ok(settings) && settings.opacity == 1.0 && settings.decorations
     assert read_settings("return { opacity = -1 }", "a") is .Ok(settings) && settings.opacity == 0.0
     assert read_settings("return { opacity = \"half\" }", "a") is .Err(_)
+}
+
+test "init.lua can be split into files beside it" {
+    let source = "local look = require \"look\" return { tabs = look.tabs, keys = require('keys.mine') }\0look\0return { tabs = \"left\", again = require(\"keys.mine\") } -- the end\0keys.mine\0return { [\"ctrl+g\"] = function(pane) return require(\"look\") and \"pick\" end }"
+    assert modules_in(source.split("\0")[0u64]) == ["look", "keys.mine"]
+    assert modules_in("require(name) require '../secret' required = \"x\"").len() == 0u64
+    let read = read_settings(source, "a")
+    let .Ok(settings) = read else { assert false; return }
+    let settings = settings.clone()
+    assert settings.tabs == .Left && settings.call(0u64, "blog", false, "") is .Ok(.Some(action)) && action == .Pick
+    assert read_settings("return require(\"gone\")", "a") is .Err(why) && why.contains("there is no gone.lua beside it")
+    assert read_settings("return require(\"bad\")\0bad\0return {", "a") is .Err(why) && why.starts_with("bad.lua: ")
 }
 
 test "glass is off until init.lua asks, and can depend on the system" {

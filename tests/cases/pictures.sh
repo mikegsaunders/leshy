@@ -20,6 +20,14 @@ kill "$window"; wait "$window" 2> /dev/null
 open
 soon "pictures are still there after reopening" eval "colour '#ff0000' 55000 && colour '#00ff00' 55000"
 shot reopened
+run 'clear; leshy show red.png; seq 60'
+soon "a picture scrolls off the top" none '#ff0000'
+kill "$window"; wait "$window" 2> /dev/null
+open
+xdotool mousemove 400 300
+xdotool click --repeat 64 --delay 15 4
+soon "and is still in the history after reopening" colour '#ff0000' 55000
+shot history
 run 'clear; PATH=$PWD/bare leshy show yellow.gif'
 soon "a gif is shown without ImageMagick" colour '#ffff00' 55000
 run 'clear; PATH=$PWD/bare leshy show wide.png; echo under > under'

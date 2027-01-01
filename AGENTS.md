@@ -63,8 +63,8 @@ How it is built:
 - On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
 - A window notes its tabs on other machines in `elsewhere.json` (`elsewhere.blood`), only as a machine, a session and a name, so opening leshy joins
   them again. One window at a time holds that note.
-- Pictures travel with the screen they are on (`picture.blood`), but only the part in view: ones scrolled
-  off the top are lost when a tab is reopened.
+- Pictures travel with the screen they are on and its history (`picture.blood`). Blood writes history as one text, so each is
+  put in where the text of the rows from there on begins. At most 32 MB of them and 24 from the history go, newest first.
 - A clicked Markdown file opens beside in `leshy read` (`read.blood`, laid out by `page.blood`).
 - Web pages beside (`browse.blood`) are `ladybird --headless=terminal` in a passing session, always on the computer
   with the window. One from another machine is asked about first and kept to its site by Ladybird's own blocker

@@ -14,6 +14,8 @@ const LARGEST_PICTURE: u64 = 20_971_520u64
 const MOST_PICTURES: u64 = 33_554_432u64
 const LARGEST_FILE: u64 = 67_108_864u64
 const PAINTINGS: u64 = 3u64
+const MOST_SCROLLED: u64 = 24u64
+const JOINS_LETTERS: str = "\x1b[?2027"
 const NO_PICTURES: str = "\x1b_Ga=d,d=A,q=2\x1b\\"
 
 @derive(Copy, std.Eq)
@@ -58,7 +60,9 @@ fn is_placed(term: vt.Terminal, image: u32) -> bool {
 fn pictures_as_codes(term: vt.Terminal) -> str {
     let codes = ""
     let all = 0u64
-    for image in term.sink.kitty.images {
+    let count = term.sink.kitty.images.len()
+    for i in 0..count {
+        let image = term.sink.kitty.images[count - 1u64 - i]
         if !is_placed(term, image.id) || image.byte_size > LARGEST_PICTURE || all + image.byte_size > MOST_PICTURES { continue }
         all += image.byte_size
         let size = "a=t,i=${image.id},s=${image.width},v=${image.height}"
@@ -97,12 +101,79 @@ fn drawn_on(term: vt.Terminal) -> str {
     refused("nothing has been drawn yet")
 }
 
-fn placed_as_codes(term: vt.Terminal, covering: bool) -> str {
+struct Scrolled {
+    at: u64,
+    codes: str,
+    image: u32,
+    placement: u32,
+}
+
+fn placement_codes(each: vt.KittyPlacement) -> str {
+    "\x1b_Ga=p,q=2,i=${each.image_id},p=${each.placement_id},C=1,x=${each.src_x},y=${each.src_y},w=${each.src_w},h=${each.src_h},X=${each.cell_x_off},Y=${each.cell_y_off},c=${each.req_cols},r=${each.req_rows},z=${each.z_index}\x1b\\"
+}
+
+fn before_switch(text: str, end: u64) -> u64 {
+    let size = JOINS_LETTERS.len()
+    if end <= size || (text.byte(end - 1u64) != 'h' && text.byte(end - 1u64) != 'l') { return end }
+    for i in 0..size { if text.byte(end - size - 1u64 + i) != JOINS_LETTERS.byte(i) { return end } }
+    before_switch(text, end - size - 1u64)
+}
+
+fn where_it_begins(all: str, rest: str) -> Option<u64> {
+    let (at, left) = (all.len(), rest.len())
+    loop {
+        at = before_switch(all, at)
+        left = before_switch(rest, left)
+        if left == 0u64 { return .Some(at) }
+        if at == 0u64 || all.byte(at - 1u64) != rest.byte(left - 1u64) { return .None }
+        at -= 1u64
+        left -= 1u64
+    }
+}
+
+fn primary_as_codes(term: vt.Terminal, scrollback: u64) -> str {
+    let all = term.format_vt(scrollback)
+    let first = term.primary.evicted_rows
+    let top = first + term.primary.live_abs_row(0u64)
+    let found: Vec<Scrolled> = []
+    let placements = term.sink.kitty.placements_sorted(false)
+    for i in 0..placements.len() {
+        let each = placements[placements.len() - 1u64 - i]
+        if found.len() == MOST_SCROLLED { break }
+        let .Absolute { abs_row, col, .. } = each.anchor else { continue }
+        if abs_row < first || abs_row >= top || top - abs_row > scrollback { continue }
+        let rest = term.format_vt(top - abs_row)
+        let .Some(at) = where_it_begins(all, rest) else { continue }
+        found.push(Scrolled {
+            at, codes: "\x1b[${col + 1u32}G${placement_codes(each)}\r",
+            image: each.image_id, placement: each.placement_id,
+        })
+    }
+    let codes = ""
+    let from = 0u64
+    let left = found.clone()
+    while left.len() > 0u64 {
+        let next = 0u64
+        for i in 1u64..left.len() { if left[i].at < left[next].at { next = i } }
+        codes.push(all[from..left[next].at])
+        codes.push(left[next].codes)
+        from = left[next].at
+        forget(mut left, next)
+    }
+    codes.push(all[from..all.len()])
+    codes.push(placed_as_codes(term, false, found))
+    codes
+}
+
+fn placed_as_codes(term: vt.Terminal, covering: bool, scrolled: Vec<Scrolled>) -> str {
     let codes = ""
     let screen_rows = term.size().rows
     let top = if covering { 0u64 } else { term.primary.evicted_rows + term.primary.live_abs_row(0u64) }
     for related in [false, true] {
         for each in term.sink.kitty.placements_sorted(covering) {
+            let placed = false
+            for done in scrolled { if done.image == each.image_id && done.placement == each.placement_id { placed = true } }
+            if placed { continue }
             let (y, height, rows, req_rows, offset) = (each.src_y, each.src_h, each.rows, each.req_rows, each.cell_y_off)
             let req_cols = each.req_cols
             let place = match each.anchor {
@@ -319,14 +390,66 @@ test "pictures are sent again where they were, on both screens" {
     assert again.kitty_image_count() == 2u64
 }
 
-test "a picture halfway off the top is cut there" {
+test "a picture halfway off the top is cut there when no history is sent" {
     let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
     let term = dressed_terminal(size, 1000u64)
     term.feed_str("${dot(7u8)}\r\n1\r\n2\r\n3\r\n4\r\n5")
     let again = dressed_terminal(size, 1000u64)
-    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 0u64)}")
     let after = again.kitty_placements_sorted(false)
     assert after.len() == 1u64 && after[0u64].rows == 1u32 && after[0u64].src_y == 19u32 && after[0u64].src_h == 19u32
+}
+
+test "pictures that scrolled off the top are kept in the history" {
+    let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    term.feed_str("one\r\n\x1b[31m\x1b[5C${dot(7u8)}\r\nbetween 漢字\r\n${dot(8u8)}\r\n")
+    for i in 0..30u64 { term.feed_str("line ${i} that is long enough to go on to another row of this screen\r\n") }
+    term.feed_str("${dot(9u8)}\r\nend")
+    let again = dressed_terminal(size, 1000u64)
+    for _ in 0..2u64 {
+        again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+        let (before, after) = (term.kitty_placements_sorted(false), again.kitty_placements_sorted(false))
+        assert after.len() == 3u64 && everything_said(again) == everything_said(term)
+        for i in 0..3u64 {
+            let .Absolute { abs_row, col, .. } = before[i].anchor else { assert false; return }
+            assert after[i].anchor is .Absolute { abs_row: row, col: column, .. } && row == abs_row - term.primary.evicted_rows + again.primary.evicted_rows && column == col
+            assert after[i].image_id == before[i].image_id && after[i].rows == before[i].rows && after[i].src_h == before[i].src_h
+        }
+        assert again.cursor().row == term.cursor().row && again.cursor().col == term.cursor().col
+        term.feed_str("\x1b[?1049h\x1b[2Jeditor")
+        again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+        assert again.kitty_placements_sorted(false).len() == 3u64
+        term.feed_str("\x1b[?1049l")
+    }
+}
+
+test "pictures stay beside the same words whatever is around them" (seed: u64) {
+    let t = Dice { at: seed }
+    let size = Size { cols: 20u16 + t.pick(60u64).to_u16(), rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    for i in 0..12u64 {
+        for _ in 0..t.pick(40u64) { term.feed_str(drawn_word(mut t)) }
+        term.feed_str("\r\n${dot((i + 1u64).to_u8())}\r\n")
+    }
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 1000u64)}")
+    let (before, after) = (term.kitty_placements_sorted(false), again.kitty_placements_sorted(false))
+    assert everything_said(again) == everything_said(term) && after.len() == before.len()
+    for i in 0..before.len() {
+        let .Absolute { abs_row, col, .. } = before[i].anchor else { assert false; return }
+        assert after[i].anchor is .Absolute { abs_row: row, col: column, .. } && row == abs_row && column == col
+    }
+}
+
+test "a picture older than the history that is sent stays behind" {
+    let size = Size { cols: 40u16, rows: 6u16, cell_width: 9u32, cell_height: 19u32 }
+    let term = dressed_terminal(size, 1000u64)
+    term.feed_str("${dot(7u8)}\r\n")
+    for i in 0..50u64 { term.feed_str("line ${i}\r\n") }
+    let again = dressed_terminal(size, 1000u64)
+    again.feed_str("${START_AFRESH}${whole_screen(mut term, 20u64)}")
+    assert again.kitty_placements_sorted(false).len() == 0u64
 }
 
 test "a long picture goes in pieces" {
