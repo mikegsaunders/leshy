@@ -51,6 +51,8 @@ How it is built:
   compiled, for the ones in `linux/window.c`: one hides the desktop's offer to draw a border, the other makes the surface see-through.
   Only on Wayland. The `wayland` window check fails if a new Blood breaks either.
   Blood also rounds a screen's scale up, so at 150% it thinks the screen is smaller than it is. `linux/screen.c` asks the desktop for the true size.
+  It never says when scrolling comes from a touchpad, so `linux/touch.c` listens for that, and `by_finger` (`glide.blood`) moves a page as far
+  as Chrome would. The tests can only turn a wheel, as KDE gives made-up input no source.
   Emoji on Linux are drawn by `linux/emoji.c`: Blood hands them over as text in one colour, and `leshy_scene` swaps them for pictures
   painted by cairo, which is opened when leshy starts, so it isn't a library leshy needs. The `emoji` window check wants a colour emoji
   font, on the system or in `target/fonts`.

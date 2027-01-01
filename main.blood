@@ -475,6 +475,11 @@ fn App.forward(
     }
 }
 
+fn from_fingers(event: ui.engine.HostEvent) -> ui.engine.HostEvent needs { Kernel } {
+    if event.kind != ui.engine.EV_SCROLL || std.os.target() is .Windows || Kernel.fingers() == 0i32 { return event }
+    ui.engine.HostEvent { mods: event.mods | ui.engine.WHEEL_PRECISE, ..event }
+}
+
 fn App.feel_page(mut app: App, place: Placed, event: ui.engine.HostEvent, pointer: Pointer, now: u64) {
     let across = pointer.x - EDGE - place.area.x.to_f32() * app.metrics.cell_w
     let down = pointer.y - place.area.y.to_f32() * app.metrics.cell_h
@@ -584,6 +589,7 @@ fn App.take_event(
                 if still { app.follow_link(url, now) }
             }
         }
+        let event = by_finger(event, at != NOTHING && app.is_page(app.places[at].wire), app.metrics.cell_h)
         if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
         if at != NOTHING && kind != ui.engine.EV_UP && app.is_page(app.places[at].wire) { app.feel_page(app.places[at].clone(), event, pointer, now) } else { app.glide.stop() }
         return
@@ -761,7 +767,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
             heard = now
         }
         for i in 0..count {
-            let event = events.get(i)
+            let event = from_fingers(events.get(i))
             if app.quit || app.at >= app.tabs.len() { break }
             if event.kind == ui.engine.EV_QUIT {
                 if ui.terminal.mods_from_host(pointer.mods).ctrl {

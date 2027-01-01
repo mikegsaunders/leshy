@@ -4,9 +4,18 @@ const LIFTED_NS: u64 = 45_000_000u64
 const GLIDE_STEP_NS: u64 = 15_000_000u64
 const REMEMBERED_NS: u64 = 100_000_000u64
 const SLOWING: f32 = 0.35
-const SLOWEST_THROW: f32 = 12.0
+const SLOWEST_THROW: f32 = 30.0
 const STILL: f32 = 2.0
 const FASTEST: f32 = 250.0
+
+const PAGE_LINES: f32 = 0.3
+const SHELL_LINES: f32 = 0.075
+
+fn by_finger(event: ui.engine.HostEvent, page: bool, cell_h: f32) -> ui.engine.HostEvent {
+    if event.kind != ui.engine.EV_SCROLL || !ui.engine.wheel_precise(event.mods) { return event }
+    let lines = if page { PAGE_LINES } else { SHELL_LINES }
+    ui.engine.HostEvent { b: std.f32.round(event.b.to_f32() * lines * cell_h).to_i32(), ..event }
+}
 
 struct Glide {
     wire: u64,
@@ -93,4 +102,12 @@ test "a slow or single movement just stops, and so does touching again" {
     assert again.speed != 0.0
     again.touch(1u64, 0.1, 1_110_000_000u64)
     assert again.speed == 0.0
+}
+
+test "a finger moves a page as far as a browser does, and a wheel is left alone" {
+    let felt = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0i32, b: 160i32, t_ns: 0u64 }
+    assert by_finger(felt, true, 20.0).b == 960i32
+    assert by_finger(felt, false, 20.0).b == 240i32
+    let turned = ui.engine.HostEvent { mods: 0u32, ..felt }
+    assert by_finger(turned, true, 20.0).b == 160i32
 }
