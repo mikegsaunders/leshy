@@ -12,10 +12,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,9 +33,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,11 +55,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +84,7 @@ import kotlinx.coroutines.launch
 private const val STEP = 140L
 private const val PATCH = 3
 private const val REST = 6
+private const val NONE_READY = "None of your machines can start one just now."
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,7 +104,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(home: Home) {
     var adding by rememberSaveable { mutableStateOf(home.machines.isEmpty()) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     var beginning by rememberSaveable { mutableStateOf(false) }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { context.stayConnected() }
@@ -107,10 +126,20 @@ private fun App(home: Home) {
     }
     BackHandler(beginning) { beginning = false }
     BackHandler(adding && home.machines.isNotEmpty()) { adding = false }
-    LaunchedEffect(home.open) { if (home.open != null) beginning = false }
+    LaunchedEffect(home.open) {
+        if (home.open != null) {
+            beginning = false
+            choosing = false
+        }
+    }
     BackHandler(home.open != null) { home.close() }
     BackHandler(home.terminal != null) { home.closeTerminal() }
-    LaunchedEffect(home.terminal) { if (home.terminal != null) beginning = false }
+    LaunchedEffect(home.terminal) {
+        if (home.terminal != null) {
+            beginning = false
+            choosing = false
+        }
+    }
     val open = home.rows.find { it.place == home.open }
     LaunchedEffect(home.open, open == null) { if (open == null) home.close() }
     home.terminal?.let { place ->
@@ -148,31 +177,44 @@ private fun App(home: Home) {
         }
         return
     }
+    val atHome = !adding && !beginning
     Column(
-        Modifier.fillMaxSize().background(Background).systemBarsPadding().imePadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().background(Background)
+            .pointerInput(atHome) { if (atHome) detectTapGestures(onDoubleTap = { choosing = true }) }
+            .systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Logo {
                 adding = home.machines.isEmpty()
                 beginning = false
             }
-            if (!adding && !beginning) {
-                Words("+", Modifier.tappable("start something new") { beginning = true }.padding(horizontal = 16.dp, vertical = 13.dp), Dim)
-            }
         }
         Spacer(Modifier.height(16.dp))
         when {
             adding -> Machines(home) { adding = false }
-            beginning -> Beginning(home)
-            else -> Everything(home) { adding = true }
+            beginning -> Beginning(home, chosen) { chosen = it }
+            else -> Everything(home)
         }
+    }
+    if (atHome) Plus { choosing = true }
+    Sheet(choosing && atHome, { choosing = false }) {
+        Starting(
+            home, chosen, { chosen = it },
+            agent = {
+                choosing = false
+                beginning = true
+            },
+            machines = {
+                choosing = false
+                adding = true
+            },
+        )
     }
     (home.rows + home.shells).find { it.place == home.toEnd }?.let { Ending(home, it) }
 }
 
 @Composable
-private fun Everything(home: Home, machines: () -> Unit) {
+private fun Everything(home: Home) {
     val context = LocalContext.current
     home.tailscale?.let { tailscale ->
         Action("turn Tailscale on") { context.startActivity(tailscale) }
@@ -188,14 +230,7 @@ private fun Everything(home: Home, machines: () -> Unit) {
     if (home.tried && home.rows.isEmpty() && home.shells.isEmpty() && home.problems.isEmpty() && home.tailscale == null) {
         Words("Nothing is running. Tap + to start something.", color = Dim)
     }
-    Spacer(Modifier.height(40.dp))
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).tappable("add or remove machines", act = machines),
-        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-    ) {
-        Words("machines", color = Dim, small = true)
-        Words(home.machines.joinToString("  ") { it.name }, Modifier.weight(1f), Dim, small = true, lines = 1)
-    }
+    Spacer(Modifier.height(96.dp))
 }
 
 @Composable
@@ -253,48 +288,93 @@ fun Working(name: String, modifier: Modifier, dot: Boolean = true) {
     Words(words, modifier)
 }
 
-@Composable
-private fun Beginning(home: Home) {
-    var project by rememberSaveable { mutableStateOf(false) }
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    var name by rememberSaveable { mutableStateOf("") }
-    var prompt by rememberSaveable { mutableStateOf("") }
-    val on = home.beginners.find { it.id == chosen } ?: home.lastBegunOn
-    val ready = on != null && isProjectName(name) && prompt.isNotBlank() && !home.beginning
-    LaunchedEffect(project) { home.forgetProblem() }
-    BackHandler(project) { project = false }
+private fun Home.beginner(chosen: String?) = beginners.find { it.id == chosen } ?: lastBegunOn
 
-    Words(if (project) "New project" else "Start something new", bold = true)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(24.dp)) {
+@Composable
+private fun Chips(home: Home, on: Machine?, modifier: Modifier, pick: (String) -> Unit) =
+    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(24.dp)) {
         home.beginners.forEach { machine ->
             val picked = machine == on
             Words(
                 machine.name,
-                Modifier.tappable("on ${machine.name}", !home.beginning) { chosen = machine.id }
+                Modifier.tappable("on ${machine.name}", !home.beginning && !home.openingShell) { pick(machine.id) }
                     .semantics { selected = picked }.padding(vertical = 13.dp),
                 if (picked) Bright else Dim,
                 bold = picked,
             )
         }
     }
-    if (on == null) {
-        Words(if (home.tried) "None of your machines can start one just now." else "looking for your machines", Modifier.padding(vertical = 13.dp), Dim)
-    } else if (project) {
-        Spacer(Modifier.height(12.dp))
-        Field("its name, a new folder in ~/dev", name, false, ImeAction.Next, Modifier, {}) { name = asProjectName(it) }
-        Spacer(Modifier.height(20.dp))
-        Field("what to ask Claude first", prompt, false, ImeAction.Default, Modifier, {}, lines = 8) { prompt = it }
-        Spacer(Modifier.height(28.dp))
-        home.notStarted?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
-        Action(if (home.beginning) "starting…" else "start", ready) { home.begin(on, name, prompt) }
-    } else {
-        Spacer(Modifier.height(12.dp))
-        home.notStarted?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
-        Offer("a project with Claude", "in a new folder on ${on.name}") { project = true }
-        if (home.terminals(on.id)) {
-            Offer(if (home.openingShell) "opening…" else "a terminal", "a shell on ${on.name}", !home.openingShell) { home.openShell(on) }
+
+@Composable
+private fun Plus(act: () -> Unit) = Box(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp), Alignment.BottomEnd) {
+    Box(
+        Modifier.size(64.dp).clip(CircleShape).background(Raised).border(1.dp, Line, CircleShape)
+            .tappable("start something new", act = act).drawBehind {
+                val (arm, thick) = 11.dp.toPx() to 2.dp.toPx()
+                drawLine(Foreground, center - Offset(arm, 0f), center + Offset(arm, 0f), thick)
+                drawLine(Foreground, center - Offset(0f, arm), center + Offset(0f, arm), thick)
+            },
+    )
+}
+
+@Composable
+private fun Sheet(shown: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val quick = if (still()) 0 else 180
+    BackHandler(shown, close)
+    AnimatedVisibility(shown, enter = fadeIn(tween(quick)), exit = fadeOut(tween(quick))) {
+        Box(Modifier.fillMaxSize().background(Shade).tappable("close the menu", act = close))
+    }
+    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+        AnimatedVisibility(shown, enter = slideInVertically(tween(quick)) { it }, exit = slideOutVertically(tween(quick)) { it }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Raised)
+                    .pointerInput(Unit) { detectTapGestures {} }.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                content = content,
+            )
         }
     }
+}
+
+@Composable
+private fun Starting(home: Home, chosen: String?, pick: (String) -> Unit, agent: () -> Unit, machines: () -> Unit) {
+    val on = home.beginner(chosen)
+    LaunchedEffect(Unit) { home.forgetProblem() }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Chips(home, on, Modifier.weight(1f), pick)
+        Words("machines", Modifier.tappable("add or remove machines", act = machines).padding(vertical = 13.dp), Dim, small = true)
+    }
+    home.notStarted?.let { Words(it, Modifier.padding(vertical = 8.dp), Alert) }
+    if (on == null) {
+        Words(if (home.tried) NONE_READY else "looking for your machines", Modifier.padding(vertical = 13.dp), Dim)
+        return
+    }
+    Offer("agent", "in a new project on ${on.name}", act = agent)
+    if (home.terminals(on.id)) {
+        Offer(if (home.openingShell) "opening…" else "terminal", "a shell on ${on.name}", !home.openingShell) { home.openShell(on) }
+    }
+}
+
+@Composable
+private fun Beginning(home: Home, chosen: String?, pick: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    val on = home.beginner(chosen)
+    val ready = on != null && isProjectName(name) && prompt.isNotBlank() && !home.beginning
+    LaunchedEffect(Unit) { home.forgetProblem() }
+
+    Words("New agent", bold = true)
+    Chips(home, on, Modifier.fillMaxWidth(), pick)
+    if (on == null) {
+        Words(if (home.tried) NONE_READY else "looking for your machines", Modifier.padding(vertical = 13.dp), Dim)
+        return
+    }
+    Spacer(Modifier.height(12.dp))
+    Field("its project, a new folder in ~/dev", name, false, ImeAction.Next, Modifier, {}) { name = asProjectName(it) }
+    Spacer(Modifier.height(20.dp))
+    Field("what to ask it first", prompt, false, ImeAction.Default, Modifier, {}, lines = 8) { prompt = it }
+    Spacer(Modifier.height(28.dp))
+    home.notStarted?.let { Words(it, Modifier.padding(bottom = 20.dp), Alert) }
+    Action(if (home.beginning) "starting…" else "start", ready) { home.begin(on, name, prompt) }
 }
 
 @Composable

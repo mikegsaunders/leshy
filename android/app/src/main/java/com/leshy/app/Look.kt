@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 val Background = Color(0xff0a1e24)
+val Raised = Color(0xff14323c)
+val Shade = Color(0x99040c0f)
 val Foreground = Color(0xffecf0c1)
 val Dim = Color(0xff8ba3ad)
 val Alert = Color(0xffff8a3a)
