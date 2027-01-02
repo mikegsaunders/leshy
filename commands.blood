@@ -12,7 +12,7 @@ leshy prepare     put a command in front of the person at the terminal
 leshy beside      run a command in a pane beside this session
 leshy send        copy files to another machine
 leshy fetch       copy files from another machine"
-const RELEASE: str = "leshy 0.1.6"
+const RELEASE: str = "leshy 0.1.7"
 const INSTALLER: str = "sh -c 'got=$$(curl -fsSL https://github.com/mikegsaunders/leshy/releases/latest/download/get.sh) && sh -c \"$$got\"'"
 const INSTALL_GLANCE_NS: u64 = 50_000_000u64
 const NOT_YET: u8 = 75u8
