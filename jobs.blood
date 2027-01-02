@@ -8,6 +8,8 @@ enum Errand {
     Forward { url: str, machine: Vec<str>, there: u64, here: u64, page: u64, tried: bool },
     Show { said: str },
     Put,
+    Notify,
+    Hush,
     List { machine: str, hint: str, asked: u64 },
     Look { wire: u64, pane: u64, ask: u64, acts: bool },
 }
@@ -127,6 +129,11 @@ fn Wires.came_of(mut wires: Wires, mut app: App, move errand: Errand, move out: 
             }
             app.changed = true
         }
+        .Notify => {
+            app.notice_id = if worked { notice_number(out.into_str_lossy()) } else { 0u32 }
+            if app.focused && app.notice_id != 0u32 { app.todo.push(.Hush) }
+        }
+        .Hush => {}
         .Put => if !worked { app.tell("only KDE lets leshy move its window", now) },
         .Show { said } => app.tell(if worked { said } else { "could not open that" }, now),
         .Fetch { tab, place, name, document } => {

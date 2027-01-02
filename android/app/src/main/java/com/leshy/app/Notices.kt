@@ -22,7 +22,7 @@ class Notices(private val context: Context) {
     init {
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(WANTED, "An agent wants you", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(WANTED, "Agent waiting", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(CONNECTED, "Staying connected", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
             ),
         )

@@ -2,8 +2,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 enum { EDGE = 6, UNUSED_KEY = 0xE8, BORDER_COLOUR = 34, NO_COLOUR = -2 };
 
@@ -173,4 +176,64 @@ int32_t leshy_put(int32_t place) {
     SetWindowPos(window, NULL, x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
     if (moving && filled) ShowWindow(window, SW_MAXIMIZE);
     return 1;
+}
+
+int32_t leshy_flash(void) {
+    HWND window = NULL;
+    EnumWindows(find, (LPARAM)&window);
+    if (!window) return 0;
+    FLASHWINFO how = { .cbSize = sizeof(how), .hwnd = window, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG };
+    FlashWindowEx(&how);
+    return 1;
+}
+
+enum { LARGEST_DROP = 1 << 20 };
+static WNDPROC before_files;
+static char *dropped;
+static uint64_t dropped_length;
+
+static void take_files(HDROP files) {
+    if (!dropped) dropped = malloc(LARGEST_DROP);
+    dropped_length = 0;
+    UINT count = dropped ? DragQueryFileW(files, 0xffffffff, NULL, 0) : 0;
+    for (UINT i = 0; i < count; i++) {
+        UINT length = DragQueryFileW(files, i, NULL, 0);
+        WCHAR *path = malloc((length + 1) * sizeof(WCHAR));
+        if (!path) break;
+        DragQueryFileW(files, i, path, length + 1);
+        int room = LARGEST_DROP - (int)dropped_length - 1;
+        int more = room > 0 ? WideCharToMultiByte(CP_UTF8, 0, path, (int)length, dropped + dropped_length, room, NULL, NULL) : 0;
+        free(path);
+        if (more <= 0) break;
+        dropped_length += (uint64_t)more;
+        dropped[dropped_length++] = '\n';
+    }
+    DragFinish(files);
+}
+
+static LRESULT CALLBACK catching(HWND window, UINT message, WPARAM what, LPARAM about) {
+    if (message == WM_DROPFILES) {
+        take_files((HDROP)what);
+        return 0;
+    }
+    return CallWindowProcW(before_files, window, message, what, about);
+}
+
+int32_t leshy_catch_files(void) {
+    HWND window = NULL;
+    EnumWindows(find, (LPARAM)&window);
+    if (!window) return 0;
+    before_files = (WNDPROC)GetWindowLongPtrW(window, GWLP_WNDPROC);
+    SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)catching);
+    DragAcceptFiles(window, TRUE);
+    return 1;
+}
+
+uint64_t leshy_dropped_size(void) { return dropped_length; }
+
+uint64_t leshy_take_dropped(uint8_t *into, uint64_t room) {
+    uint64_t length = dropped_length <= room ? dropped_length : 0;
+    if (length) memcpy(into, dropped, length);
+    dropped_length = 0;
+    return length;
 }

@@ -1,0 +1,68 @@
+namespace leshy
+
+const OPENING_NS: u64 = 3_000_000_000u64
+
+fn as_notice(text: str) -> str { visible(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+fn notice_number(answer: str) -> u32 {
+    let words = answer.trim().split(" ")
+    if words.len() != 2u64 || words[0u64] != "u" { return 0u32 }
+    let number = 0u32
+    for digit in words[1u64].chars() {
+        if digit < 48u32 || digit > 57u32 || number > 400_000_000u32 { return 0u32 }
+        number = number * 10u32 + digit - 48u32
+    }
+    number
+}
+
+fn App.notice(mut app: App, t: u64, what: str, now: u64) {
+    if app.focused || !app.settings.notifications || elapsed(app.began, now) < OPENING_NS { return }
+    let (place, remote) = app.place_of(app.tabs[t])
+    app.todo.push(.Notify { title: app.name_of_tab(app.tabs[t]), text: if remote { "${what}, on ${place}" } else { what.clone() } })
+}
+
+fn App.waiting(app: App) -> bool {
+    if !app.settings.notifications { return false }
+    for i in 0..app.tabs.len() {
+        if app.tabs[i].waits() && !(i == app.at && app.focused) { return true }
+    }
+    false
+}
+
+fn App.show_badge(app: App, shown: bool) -> bool needs { Kernel } {
+    let waits = app.waiting()
+    if waits != shown && !(std.os.target() is .Windows) { let _ = Kernel.badge(if waits { 1i32 } else { 0i32 }) }
+    waits
+}
+
+fn notice_call(method: str) -> std.sys.Command {
+    let command = std.sys.command("busctl")
+    for word in ["--user", "--timeout=5", "--", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", method.clone()] {
+        command.args.push(word.clone())
+    }
+    command
+}
+
+fn Wires.notify(mut wires: Wires, mut app: App, title: str, text: str, now: u64) needs { Windows, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let _ = Windows.flash()
+        return
+    }
+    let command = notice_call("Notify")
+    for word in ["susssasa{sv}i", "leshy", "${app.notice_id}", "leshy", visible(title), as_notice(text), "0", "1", "desktop-entry", "s", "leshy", "-1"] {
+        command.args.push(word.clone())
+    }
+    wires.begin(mut app, command, .Notify, now)
+}
+
+fn Wires.hush(mut wires: Wires, mut app: App, now: u64) needs { std.sys.Process } {
+    let command = notice_call("CloseNotification")
+    for word in ["u", "${app.notice_id}"] { command.args.push(word.clone()) }
+    app.notice_id = 0u32
+    wires.begin(mut app, command, .Hush, now)
+}
+
+test "a notification can't be dressed up by what is in it" {
+    assert as_notice("<b>a & b</b>\x1b") == "&lt;b&gt;a &amp; b&lt;/b&gt;\u{fffd}"
+    assert notice_number("u 17\n") == 17u32 && notice_number("s 17") == 0u32 && notice_number("u 99999999999") == 0u32 && notice_number("") == 0u32
+}

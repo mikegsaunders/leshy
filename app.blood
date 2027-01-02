@@ -107,6 +107,10 @@ enum Todo {
     Reopen { wire: u64, machine: Vec<str> },
     Copy(str),
     Paste,
+    Selected,
+    PasteSelected,
+    Notify { title: str, text: str },
+    Hush,
     Open(str),
     Show(str),
     Through { machine: Vec<str>, url: str, there: u64, page: u64 },
@@ -152,6 +156,9 @@ struct App {
     note: Option<Note>,
     palette: Option<Palette>,
     picker: Option<Picker>,
+    finder: Option<Finder>,
+    selected: str,
+    notice_id: u32,
     recent: Vec<str>,
     held_paste: str,
     focused: bool,
@@ -229,7 +236,7 @@ fn new_app(metrics: ui.terminal.CellMetrics, font_size: f32, move faces: Faces, 
         chrome: canvas(metrics, font_size, faces), over: canvas(metrics, font_size, faces),
         faces: move faces, settings, here: here.clone(), home: home.clone(), places: [], hits: [],
         whole: Area { x: 0u64, y: 0u64, cols: 80u64, rows: 24u64 },
-        note: .None, palette: .None, picker: .None, recent: [], held_paste: "", focused: true, glass: false, clear: false, solid: false,
+        note: .None, palette: .None, picker: .None, finder: .None, selected: "", notice_id: 0u32, recent: [], held_paste: "", focused: true, glass: false, clear: false, solid: false,
         typed: 0u64, arrived: 0u64, glide: new_glide(), page_shape: "default", pressed: .None, hovered: .None, box_closed: 0u64, renamed: now, began: now, changed: true, todo: [], quit: false, emptied: false,
     }
 }
@@ -524,7 +531,7 @@ fn App.arrange(mut app: App, now: u64) {
         return
     }
     let .Some(box) = tab.box else {
-        app.over.shown = false
+        app.over.shown = app.place_finder()
         return
     }
     let box = box.clone()
@@ -596,7 +603,7 @@ fn App.report(mut app: App, at: u64, working: bool) {
     app.screens[at].working = working
 }
 
-fn App.attend(mut app: App) {
+fn App.attend(mut app: App, now: u64) {
     for i in 0..app.tabs.len() {
         let at = app.screen_at(app.tabs[i].base)
         if at == NOTHING { continue }
@@ -608,6 +615,7 @@ fn App.attend(mut app: App) {
             if wanted { app.todo.push(.Say { wire: app.tabs[i].base, text: "\"looking\"" }) }
             wanted = false
         }
+        if wanted && !app.tabs[i].wanted { app.notice(i, "tab waiting", now) }
         if wanted != app.tabs[i].wanted { app.changed = true }
         app.tabs[i].wanted = wanted
     }
@@ -700,12 +708,14 @@ fn App.step(mut app: App, forward: bool, machines: bool, now: u64) -> bool {
     true
 }
 
+fn Tab.waits(tab: Tab) -> bool { tab.wanted || tab.asks.len() > 0u64 || tab.box is .Some(_) }
+
 fn App.next_waiting(mut app: App, now: u64) -> bool {
     let count = app.tabs.len()
     for by in 1u64..count {
         let at = (app.at + by) % count
         let tab = app.tabs[at]
-        if tab.wanted || tab.asks.len() > 0u64 || tab.box is .Some(_) {
+        if tab.waits() {
             app.go_to(at, now)
             return true
         }
@@ -840,6 +850,12 @@ fn App.perform(mut app: App, action: Action, now: u64) -> bool {
         }
         .Paste => app.todo.push(.Paste),
         .Pick => app.start_picking(now),
+        .Find => app.start_finding(now),
+        .ScrollUp | .ScrollDown | .ScrollTop | .ScrollBottom => {
+            let at = app.screen_at(app.front())
+            if at == NOTHING || app.screens[at].pane.term.is_alt_screen() { return false }
+            app.read_on(match action { .ScrollUp => "pageup", .ScrollDown => "pagedown", .ScrollTop => "home", _ => "end" })
+        }
         .ZoomIn => app.set_zoom(app.zoom + 1.0),
         .ZoomOut => app.set_zoom(app.zoom - 1.0),
         .ZoomReset => app.set_zoom(app.settings.font_size),
@@ -889,15 +905,7 @@ fn App.type_text(mut app: App, text: str) {
 
 fn App.call(mut app: App, which: u64, now: u64) -> bool {
     let (place, remote) = app.place_of(app.tabs[app.at])
-    let selection = ""
-    let at = app.screen_at(app.front())
-    if at != NOTHING && app.screens[at].pane.selection is .Some(_) {
-        let actions: Vec<ui.terminal.PaneAction> = []
-        app.screens[at].pane.handle_input(ui.terminal.PaneInput.Copy, now, mut actions)
-        for action in actions {
-            if action is .CopyText(text) { selection = text.clone() }
-        }
-    }
+    let selection = app.selected_text(now)
     match app.settings.call(which, place, remote, selection) {
         .Ok(.Some(action)) => return app.perform(action, now),
         .Ok(.None) => {}
@@ -964,6 +972,13 @@ fn App.paste(mut app: App, text: str, now: u64) {
         palette.insert(text)
         app.palette = .Some(palette)
         app.changed = true
+        return
+    }
+    if app.finder is .Some(finder) {
+        let finder = finder.clone()
+        finder.add(text)
+        app.finder = .Some(finder)
+        app.search_for(now)
         return
     }
     let at = app.screen_at(app.front())
@@ -1088,6 +1103,7 @@ fn App.press(mut app: App, pressed: Chord, text: str, held: bool, now: u64) -> b
         return true
     }
     if action is .Some(action) && app.perform(action, now) { return true }
+    if app.press_finder(pressed, text, now) { return true }
     let for_box = pressed.key == "escape" || pressed.key == "enter" || (pressed.key == "c" && pressed.ctrl)
     if for_box && app.box_closed > 0u64 && elapsed(app.box_closed, now) < STRAY_KEYS_NS { return true }
     if app.press_box(pressed, held, now) { return true }
@@ -1195,6 +1211,7 @@ fn App.click(mut app: App, x: u64, y: u64, now: u64) -> bool {
         app.finish_palette(move outcome, now)
         return true
     }
+    if app.over_finder(x, y) { return true }
     if !app.whole.holds(x, y) {
         for hit in app.hits {
             if hit.area.holds(x, y) {

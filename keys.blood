@@ -4,7 +4,7 @@ namespace leshy
 enum Action {
     Copy, Paste, Palette, WebPage, Pick, ZoomIn, ZoomOut, ZoomReset, Close, Reopen, Hide, NewTab, NewLocalTab,
     PreviousTab, NextTab, PreviousMachine, NextMachine, NextWaiting, OtherPane, Fullscreen, Opacity, Send, Fetch,
-    PreviousScreen, NextScreen, Center, CenterWide,
+    PreviousScreen, NextScreen, Center, CenterWide, Find, ScrollUp, ScrollDown, ScrollTop, ScrollBottom,
     Type(u64), Call(u64),
 }
 
@@ -22,24 +22,26 @@ struct Binding {
     action: Action,
 }
 
-const NAMED_ACTIONS: [(str, Action); 27] = [
+const NAMED_ACTIONS: [(str, Action); 32] = [
     ("copy", .Copy), ("paste", .Paste), ("palette", .Palette), ("web_page", .WebPage), ("pick", .Pick),
     ("zoom_in", .ZoomIn), ("zoom_out", .ZoomOut), ("zoom_reset", .ZoomReset), ("close", .Close), ("reopen", .Reopen),
     ("hide", .Hide), ("new_tab", .NewTab), ("new_local_tab", .NewLocalTab), ("previous_tab", .PreviousTab),
     ("next_tab", .NextTab), ("previous_machine", .PreviousMachine), ("next_machine", .NextMachine),
     ("next_waiting", .NextWaiting), ("other_pane", .OtherPane), ("fullscreen", .Fullscreen), ("opacity", .Opacity),
     ("send", .Send), ("fetch", .Fetch), ("previous_screen", .PreviousScreen), ("next_screen", .NextScreen),
-    ("center", .Center), ("center_wide", .CenterWide),
+    ("center", .Center), ("center_wide", .CenterWide), ("find", .Find), ("scroll_up", .ScrollUp), ("scroll_down", .ScrollDown),
+    ("scroll_top", .ScrollTop), ("scroll_bottom", .ScrollBottom),
 ]
 
-const DEFAULT_KEYS: [(str, Action); 28] = [
+const DEFAULT_KEYS: [(str, Action); 33] = [
     ("ctrl+shift+c", .Copy), ("ctrl+shift+v", .Paste), ("ctrl+space", .Palette), ("ctrl+shift+space", .Pick),
     ("ctrl+=", .ZoomIn), ("ctrl++", .ZoomIn), ("ctrl+shift++", .ZoomIn), ("ctrl+-", .ZoomOut), ("ctrl+0", .ZoomReset),
     ("alt+w", .Close), ("alt+shift+w", .Reopen), ("alt+q", .Hide), ("ctrl+]", .NewTab), ("ctrl+shift+t", .NewLocalTab),
     ("alt+,", .PreviousTab), ("alt+.", .NextTab), ("ctrl+shift+tab", .PreviousMachine), ("ctrl+tab", .NextMachine),
     ("alt+/", .NextWaiting), ("ctrl+alt+,", .OtherPane), ("ctrl+alt+.", .OtherPane), ("ctrl+enter", .Fullscreen),
     ("ctrl+shift+=", .ZoomIn), ("ctrl+shift+o", .Opacity), ("ctrl+alt+left", .PreviousScreen), ("ctrl+alt+right", .NextScreen),
-    ("ctrl+alt+up", .Center), ("ctrl+alt+down", .CenterWide),
+    ("ctrl+alt+up", .Center), ("ctrl+alt+down", .CenterWide), ("ctrl+shift+f", .Find),
+    ("shift+pageup", .ScrollUp), ("shift+pagedown", .ScrollDown), ("shift+home", .ScrollTop), ("shift+end", .ScrollBottom),
 ]
 
 const KEY_NAMES: [(i32, str); 27] = [
@@ -159,7 +161,7 @@ test "keys are read as they are written" {
 
 test "the keys leshy starts with all work" {
     let keys = default_keys()
-    assert keys.len() == 28u64
+    assert keys.len() == 33u64
     assert bound(keys, Chord { alt: true, key: "," }) == .Some(Action.PreviousTab)
     assert bound(keys, Chord { alt: true, shift: true, key: "w" }) == .Some(Action.Reopen)
     assert bound(keys, Chord { key: "w" }) is .None

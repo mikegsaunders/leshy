@@ -1,0 +1,113 @@
+namespace leshy
+
+const MOST_OFFERED: u64 = 1_048_576u64
+
+fn path_in(address: str) -> Option<str> {
+    if !address.starts_with("file://") { return .None }
+    let rest = address[7u64..address.len()].clone()
+    if rest.starts_with("localhost/") { rest = rest[9u64..rest.len()].clone() }
+    if !rest.starts_with("/") { return .None }
+    let path = ""
+    try { std.enc.push_percent_decode(mut path, rest)? } catch { _ => return .None }
+    if visible(path) == path { .Some(path) } else { .None }
+}
+
+fn paths_in(dropped: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    for line in dropped.replace("\r", "").split("\n") {
+        if path_in(line) is .Some(path) { paths.push(path) }
+    }
+    paths
+}
+
+fn quoted_for_powershell(word: str) -> str {
+    let (inside, safe) = ("", word != "")
+    for letter in word.chars() {
+        let plain = (letter >= 48u32 && letter <= 58u32) || (letter >= 65u32 && letter <= 90u32) || (letter >= 97u32 && letter <= 122u32) || letter == 92u32 || letter == 46u32 || letter == 95u32 || letter == 45u32
+        if !plain { safe = false }
+        let quote = letter == 39u32 || (letter >= 0x2018u32 && letter <= 0x201bu32)
+        if quote { inside.push(std.text.from_scalar(letter)) }
+        inside.push(std.text.from_scalar(letter))
+    }
+    if safe { word.clone() } else { "'${inside}'" }
+}
+
+fn App.take_files(mut app: App, paths: Vec<str>, now: u64) {
+    if app.at >= app.tabs.len() { return }
+    app.changed = true
+    if paths.len() == 0u64 {
+        app.tell("that could not be dropped here", now)
+        return
+    }
+    if app.palette is .None && app.place_of(app.tabs[app.at]).1 {
+        if paths.len() > 1u64 { app.tell("drop one at a time to send it there", now) } else { app.todo.push(.ChooseMachine { path: paths[0u64].clone() }) }
+        return
+    }
+    let words = ""
+    for path in paths {
+        if words != "" { words.push(" ") }
+        words.push(if app.palette is .Some(_) { path.clone() } else if std.os.target() is .Windows { quoted_for_powershell(path) } else { quoted(path) })
+    }
+    if app.palette is .None && app.finder is .None { words.push(" ") }
+    app.paste(words, now)
+}
+
+fn App.selected_text(mut app: App, now: u64) -> str {
+    let at = app.screen_at(app.front())
+    if at == NOTHING || app.screens[at].pane.selection is .None { return "" }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    app.screens[at].pane.handle_input(ui.terminal.PaneInput.Copy, now, mut actions)
+    for action in actions {
+        if action is .CopyText(text) { return text.clone() }
+    }
+    ""
+}
+
+fn App.wants_mouse(app: App, wire: u64) -> bool {
+    let at = app.screen_at(wire)
+    at != NOTHING && (app.is_page(wire) || !(app.screens[at].pane.term.modes().mouse_tracking is .None))
+}
+
+fn offer_selection(mut app: App, text: str) needs { Kernel } {
+    if std.os.target() is .Windows { return }
+    app.selected = if text.len() <= MOST_OFFERED { text.clone() } else { "" }
+    if app.selected != "" { let _ = Kernel.offer(std.bytes.of_str(app.selected).view_of()) }
+}
+
+fn selection_elsewhere(app: App) -> str needs { Kernel } {
+    if std.os.target() is .Windows { return app.selected.clone() }
+    let room = std.buf.filled<u8>(MOST_OFFERED, 0u8)
+    let into: [u8] = std.buf.slice_u8_mut(mut room, 0u64, MOST_OFFERED)
+    let length = Kernel.offered_text(mut into)
+    if length < 0i64 { return app.selected.clone() }
+    std.text.from_utf8_lossy(std.buf.slice_u8(room, 0u64, length.to_u64()))
+}
+
+fn take_drops(mut app: App, now: u64) needs { Windows, Kernel } {
+    let windows = std.os.target() is .Windows
+    if (if windows { Windows.dropped_size() } else { Kernel.dropped_size() }) == 0u64 { return }
+    let room = std.buf.filled<u8>(MOST_OFFERED, 0u8)
+    let into: [u8] = std.buf.slice_u8_mut(mut room, 0u64, MOST_OFFERED)
+    let length = if windows { Windows.take_dropped(mut into) } else { Kernel.take_dropped(mut into) }
+    let text = std.text.from_utf8_lossy(std.buf.slice_u8(room, 0u64, length))
+    let paths: Vec<str> = []
+    if windows {
+        for path in text.split("\n") { if path != "" && visible(path) == path { paths.push(path.clone()) } }
+    } else {
+        paths = paths_in(text)
+    }
+    app.take_files(paths, now)
+}
+
+test "a dropped file is read from its address" {
+    assert path_in("file:///home/a/My%20notes.md") == .Some("/home/a/My notes.md")
+    assert path_in("file://localhost/tmp/a") == .Some("/tmp/a")
+    for bad in ["https://a.b/c", "file://other/share", "file:///a%0arm", "file:///a%1b", "file:///a%2", "file:///a%zz", ""] { assert path_in(bad) is .None }
+    assert paths_in("# two\r\nfile:///a\r\nfile:///b\r\n").len() == 2u64
+}
+
+test "a dropped path is one word in PowerShell" {
+    assert quoted_for_powershell("C:\\a\\b.txt") == "C:\\a\\b.txt"
+    assert quoted_for_powershell("C:\\My $(x).txt") == "'C:\\My $(x).txt'"
+    assert quoted_for_powershell("it's \u{2019}") == "'it''s \u{2019}\u{2019}'"
+}

@@ -10,11 +10,21 @@ shareable extern service Kernel {
     @target(os: "linux")
     fn border(wanted: i32) = "leshy_border";
     @target(os: "linux")
+    fn badge(waits: i32) -> i32 = "leshy_badge";
+    @target(os: "linux")
     fn clear() -> i32 = "leshy_clear";
     @target(os: "linux")
     fn screen() -> u64 = "leshy_screen";
     @target(os: "linux")
     fn fingers() -> i32 = "leshy_fingers";
+    @target(os: "linux")
+    fn offer(text: [u8]) -> i32 = "leshy_offer";
+    @target(os: "linux")
+    fn offered_text(mut into: [u8]) -> i64 = "leshy_offered_text";
+    @target(os: "linux")
+    fn dropped_size() -> u64 = "leshy_dropped_size";
+    @target(os: "linux")
+    fn take_dropped(mut into: [u8]) -> u64 = "leshy_take_dropped";
     @target(os: "linux")
     fn has_letter(letter: u32) -> i32 = "leshy_has_letter";
     @target(os: "linux")

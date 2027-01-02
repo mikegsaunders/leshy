@@ -4,7 +4,7 @@ data class Told(val command: String?, val text: String)
 
 data class News(val told: Map<Place, Told>, val alert: List<Row>, val refresh: List<Row>, val gone: List<Place>)
 
-fun Row.wants() = Told(agent.command, agent.command ?: agent.said ?: "wants you")
+fun Row.wants() = Told(agent.command, agent.command ?: agent.said ?: "waiting")
 
 fun news(before: Map<Place, Told>, rows: List<Row>, reached: Set<String>, looking: Boolean, typing: Boolean): News {
     val wanting = rows.filter { !it.away && it.agent.standing == Standing.Wants }

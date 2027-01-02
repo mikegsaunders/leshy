@@ -1,0 +1,245 @@
+namespace leshy
+
+const FIND_COLS: u64 = 46u64
+const FIND_LINES: u64 = 4u64
+const LOOK_AGAIN_NS: u64 = 250_000_000u64
+const MATCH: u32 = 0x67a0ceu32
+const MATCH_NOW: u32 = 0xe3cd7bu32
+
+struct Finder {
+    wire: u64,
+    typed: str,
+    fresh: bool,
+    area: Area = Area { x: 0u64, y: 0u64, cols: 0u64, rows: 0u64 },
+    matches: Vec<vt.SearchMatch> = [],
+    active: u64 = 0u64,
+    looked: u64 = 0u64,
+}
+
+fn finder_area(pane: Area) -> Area {
+    let cols = std.num.min(FIND_COLS, pane.cols)
+    Area { x: pane.x + pane.cols - cols, y: pane.y, cols, rows: std.num.min(FIND_LINES, pane.rows) }
+}
+
+fn found_words(typed: str, found: u64, active: u64) -> str {
+    if typed == "" { "" } else if found == 0u64 { "nothing" } else { "${found - std.num.min(active, found - 1u64)} of ${found}" }
+}
+
+fn Finder.draw(finder: Finder) -> Sheet {
+    let area = finder.area
+    let sheet = blank_sheet(area.cols, area.rows)
+    border(mut sheet, Area { x: 0u64, y: 0u64, ..area }, "find", plain(QUIET), "", .None)
+    if area.cols <= PAD * 2u64 || area.rows < 3u64 { return sheet }
+    let count = found_words(finder.typed, finder.matches.len(), finder.active)
+    let end = area.cols - PAD
+    let room = less(end - PAD, width_of(count) + 2u64)
+    let tail = finder.typed.clone()
+    while tail != "" && width_of(tail) + 1u64 > room { tail = tail[next_boundary(tail, 0u64)..tail.len()].clone() }
+    if tail == "" { let _ = sheet.write(PAD + 2u64, 1u64, end, "words in this session", plain(QUIET)) }
+    let after = sheet.write(PAD, 1u64, end, tail, if finder.fresh { plain(QUIET) } else { bold(INK) })
+    sheet.cursor = .Some((after, 1u64))
+    let _ = sheet.write(less(end, width_of(count)), 1u64, end, count, plain(QUIET))
+    if area.rows >= FIND_LINES { let _ = sheet.write(PAD, 2u64, end, "up older, down newer, esc closes", plain(QUIET)) }
+    sheet
+}
+
+fn matches_in(term: vt.Terminal, typed: str) -> Vec<vt.SearchMatch> {
+    if typed == "" { return [] }
+    if term.is_alt_screen() { vt.search_find_all_icase(term.alt, typed) } else { vt.search_find_all_icase(term.primary, typed) }
+}
+
+fn top_row(term: vt.Terminal) -> u64 {
+    if term.is_alt_screen() { 0u64 } else { less(term.primary.scrollback_len(), term.primary.scroll_offset) }
+}
+
+fn part_on_row(found: vt.SearchMatch, row: u64, cols: u64) -> Option<(u64, u64)> {
+    if cols == 0u64 || found.abs_row > row || (row - found.abs_row) * cols >= found.end_col { return .None }
+    let before = (row - found.abs_row) * cols
+    let (from, to) = (less(found.start_col, before), std.num.min(found.end_col - before, cols))
+    if from < to { .Some((from, to)) } else { .None }
+}
+
+fn App.start_finding(mut app: App, now: u64) {
+    let wire = app.front()
+    let at = app.screen_at(wire)
+    if at == NOTHING { return }
+    if app.is_page(wire) {
+        app.tell("only sessions can be searched", now)
+        return
+    }
+    let typed = if app.finder is .Some(finder) { finder.typed.clone() } else { app.selected_text(now) }
+    if typed.contains("\n") || typed.len() > 200u64 { typed = "" }
+    app.finder = .Some(Finder { wire, fresh: typed != "", typed })
+    app.search_for(now)
+}
+
+fn App.search_for(mut app: App, now: u64) {
+    let .Some(finder) = app.finder else { return }
+    let at = app.screen_at(finder.wire)
+    if at == NOTHING { return }
+    let matches = matches_in(app.screens[at].pane.term, finder.typed)
+    let active = less(matches.len(), 1u64)
+    app.finder = .Some(Finder { matches, active, looked: now, ..finder.clone() })
+    app.show_match()
+}
+
+fn App.show_match(mut app: App) {
+    let .Some(finder) = app.finder else { return }
+    let at = app.screen_at(finder.wire)
+    app.changed = true
+    if at == NOTHING || finder.active >= finder.matches.len() { return }
+    let (row, rows) = (finder.matches[finder.active].abs_row, app.screens[at].pane.term.size().rows)
+    let top = top_row(app.screens[at].pane.term)
+    if row >= top && row < top + rows { return }
+    app.screens[at].from_top = false
+    app.screens[at].pane.term.scroll(.Delta(top.to_i64() - less(row, rows / 3u64).to_i64()))
+    app.screens[at].pane.snap_dirty = true
+    app.screens[at].pane.dirty = true
+}
+
+fn App.look_again(mut app: App, now: u64) {
+    let .Some(finder) = app.finder else { return }
+    let at = app.screen_at(finder.wire)
+    if at == NOTHING || app.screens[at].packing.heard <= finder.looked || elapsed(finder.looked, now) < LOOK_AGAIN_NS { return }
+    let matches = matches_in(app.screens[at].pane.term, finder.typed)
+    let active = less(matches.len(), 1u64)
+    if finder.active < finder.matches.len() {
+        for i in 0..matches.len() {
+            if matches[i] == finder.matches[finder.active] { active = i }
+        }
+    }
+    app.finder = .Some(Finder { matches, active, looked: now, ..finder.clone() })
+    app.changed = true
+}
+
+fn light_up(app: App, mut v: ui.View<u8>, place: Placed) {
+    let .Some(finder) = app.finder else { return }
+    let at = app.screen_at(place.wire)
+    if finder.wire != place.wire || at == NOTHING { return }
+    let (w, h) = (app.metrics.cell_w, app.metrics.cell_h)
+    let size = app.screens[at].pane.term.size()
+    let top = top_row(app.screens[at].pane.term)
+    let others = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(hex(MATCH), 0.2)), radius: 2.0 })
+    let this = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(hex(MATCH_NOW), 0.22)), radius: 2.0 })
+    for i in 0..finder.matches.len() {
+        let found = finder.matches[i]
+        if found.abs_row >= top + size.rows { break }
+        if found.abs_row + found.end_col / std.num.max(size.cols, 1u64) < top { continue }
+        for line in 0..std.num.min(size.rows, place.area.rows) {
+            let .Some((from, to)) = part_on_row(found, top + line, std.num.min(size.cols, place.area.cols)) else { continue }
+            v.col("match ${i} ${line}", ui.Box {
+                w: .Fill, h: .Fill,
+                pad: ui.Insets { left: EDGE + (place.area.x + from).to_f32() * w, top: (place.area.y + line).to_f32() * h, right: 0.0, bottom: 0.0 },
+            }) { mut v =>
+                v.stack("lit", ui.Box { style: if i == finder.active { this } else { others }, ..ui.Box.fixed((to - from).to_f32() * w, h) }) { mut _v => }
+            }
+        }
+    }
+}
+
+fn App.stop_finding(mut app: App) {
+    if app.finder is .None { return }
+    app.finder = .None
+    app.changed = true
+}
+
+fn Finder.add(mut finder: Finder, text: str) {
+    if finder.fresh { finder.typed = "" }
+    finder.fresh = false
+    for letter in text.chars() {
+        if letter >= 32u32 && letter != 127u32 { finder.typed.push(std.text.from_scalar(letter)) }
+    }
+}
+
+fn App.press_finder(mut app: App, pressed: Chord, text: str, now: u64) -> bool {
+    let .Some(finder) = app.finder else { return false }
+    let finder = finder.clone()
+    let (ctrl, alt) = (pressed.ctrl, pressed.alt)
+    if ctrl == alt && !pressed.cmd && text != "" {
+        finder.add(text)
+    } else if ctrl || alt || pressed.cmd {
+        if !ctrl || alt || (pressed.key != "u" && pressed.key != "backspace" && pressed.key != "w") { return false }
+        finder.typed = ""
+        finder.fresh = false
+    } else {
+        match pressed.key {
+            "escape" => {
+                app.stop_finding()
+                return true
+            }
+            "up" | "enter" | "down" => {
+                let newer = pressed.key == "down" || (pressed.key == "enter" && pressed.shift)
+                let count = finder.matches.len()
+                if count > 0u64 { finder.active = (finder.active + (if newer { 1u64 } else { count - 1u64 })) % count }
+                app.finder = .Some(finder)
+                app.show_match()
+                return true
+            }
+            "backspace" => {
+                if finder.fresh { finder.typed = "" }
+                finder.fresh = false
+                if finder.typed.len() > 0u64 { finder.typed = finder.typed[0u64..finder.typed.floor_char_boundary(finder.typed.len() - 1u64)].clone() }
+            }
+            _ => return true,
+        }
+    }
+    app.finder = .Some(finder)
+    app.search_for(now)
+    true
+}
+
+fn App.place_finder(mut app: App) -> bool {
+    let .Some(finder) = app.finder else { return false }
+    let finder = finder.clone()
+    let at = app.place_with(finder.wire)
+    if at == NOTHING || app.front() != finder.wire {
+        app.stop_finding()
+        return false
+    }
+    finder.area = finder_area(app.places[at].area)
+    let _ = app.over.show(finder.area, finder.draw())
+    app.finder = .Some(finder)
+    true
+}
+
+fn App.over_finder(app: App, col: u64, row: u64) -> bool {
+    if app.finder is .Some(finder) { app.palette is .None && finder.area.holds(col, row) } else { false }
+}
+
+test "matches are counted from the newest" {
+    assert found_words("", 0u64, 0u64) == "" && found_words("x", 0u64, 0u64) == "nothing"
+    assert found_words("x", 3u64, 2u64) == "1 of 3" && found_words("x", 3u64, 0u64) == "3 of 3"
+}
+
+test "the search box fits a narrow pane" {
+    let pane = Area { x: 10u64, y: 2u64, cols: 100u64, rows: 30u64 }
+    assert finder_area(pane) == Area { x: 110u64 - FIND_COLS, y: 2u64, cols: FIND_COLS, rows: FIND_LINES }
+    for cols in 0u64..60u64 {
+        for rows in 0u64..6u64 {
+            let finder = Finder { wire: 1u64, typed: "a long thing to look for", fresh: false, area: finder_area(Area { x: 0u64, y: 0u64, cols, rows }) }
+            let _ = finder.draw()
+        }
+    }
+}
+
+test "a match that wraps is lit on both rows" {
+    let found = vt.SearchMatch { abs_row: 5u64, start_col: 8u64, end_col: 13u64 }
+    assert part_on_row(found, 5u64, 10u64) == .Some((8u64, 10u64)) && part_on_row(found, 6u64, 10u64) == .Some((0u64, 3u64))
+    assert part_on_row(found, 4u64, 10u64) is .None && part_on_row(found, 7u64, 10u64) is .None && part_on_row(found, 5u64, 0u64) is .None
+}
+
+test "words are found in any case, in the history too" {
+    let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize { rows: 3u64, cols: 20u64 }, scrollback: .Lines(100u64) })
+    term.feed(std.bytes.of_str("an Apple\r\n\r\n\r\n\r\nplain\r\napple").view_of())
+    let found = matches_in(term, "apple")
+    assert found.len() == 2u64 && found[0].abs_row == 0u64 && found[1].abs_row == 5u64 && top_row(term) == 3u64
+    term.scroll(.Top)
+    assert top_row(term) == 0u64 && matches_in(term, "").len() == 0u64
+}
+
+test "typing replaces what was selected, then adds to it" {
+    let finder = Finder { wire: 1u64, typed: "old", fresh: true }
+    finder.add("n\n")
+    finder.add("ew")
+    assert finder.typed == "new"
+}

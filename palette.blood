@@ -6,7 +6,7 @@ const AROUND: u64 = 5u64
 const AT_THE_TOP: u64 = 3u64
 const NOTHING: u64 = std.u64.MAX
 
-const ACTIONS: [(str, Action); 26] = [
+const ACTIONS: [(str, Action); 29] = [
     ("new tab on this machine", .NewTab),
     ("new tab on this computer", .NewLocalTab),
     ("close the pane beside, or this tab", .Close),
@@ -20,6 +20,9 @@ const ACTIONS: [(str, Action); 26] = [
     ("web page beside (url)", .WebPage),
     ("send a file to another machine", .Send),
     ("fetch a file from another machine", .Fetch),
+    ("find in this session", .Find),
+    ("scroll to the top", .ScrollTop),
+    ("scroll to the bottom", .ScrollBottom),
     ("pick something to copy", .Pick),
     ("copy the selection", .Copy),
     ("paste", .Paste),

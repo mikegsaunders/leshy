@@ -8,6 +8,9 @@
 - Ctrl+Space: the palette. Type to find a tab, a machine from `~/.ssh/config`, an action or a setting.
 - Ctrl+Shift+Space: light up the last command, path or link above. Up and Down move to the others,
   Enter copies it, Tab puts it at the prompt without running it, Esc cancels.
+- Ctrl+Shift+F: find words in this session and its history, in any case. Up or Enter goes to an older match, Down or Shift+Enter to a
+  newer one, and Esc closes it.
+- Shift+Page Up and Page Down: scroll a page. Shift+Home and End: the top and the bottom. A full-screen program gets these keys itself.
 - Ctrl+]: new tab on the same machine. Ctrl+Shift+T: new tab on this one.
 - Alt+, and Alt+.: previous and next tab. Ctrl+Tab and Ctrl+Shift+Tab: next and previous machine.
 - Alt+/: go to the next tab that wants you.
@@ -17,8 +20,13 @@
 - Ctrl+Alt+, and Ctrl+Alt+.: move between the session and the pane beside it.
 - Ctrl+Shift+C and V: copy and paste. Ctrl with +, - and 0: zoom. Ctrl+Enter: full screen.
   Ctrl+Shift+O: see through the window, or not.
+- On Linux, a middle click pastes what was last selected, here or in another program. When a program has the mouse, hold Shift.
+- Drop files on the window to type their paths. In a tab on another machine, dropping one offers to send it there.
 - Click a link to open it, or a Markdown file to read it beside. When a program has the mouse,
   use Ctrl+click.
+
+When a tab wants you and the window isn't in front, a notification says which. On KDE, leshy's button in the taskbar
+is also highlighted until you look. On Windows it flashes instead.
 
 ## Commands
 
@@ -56,6 +64,7 @@ return {
   motion = true,
   opacity = 0.7,
   decorations = false,
+  notifications = true,
   glass = false,
   tabs = "bottom",
   scrollback = 50000,
@@ -77,11 +86,12 @@ return {
 - `decorations = true` brings back the title bar and border. Without them, move and resize the window with your desktop's
   own shortcuts, such as holding Meta and dragging with the left or right button on KDE. On Windows, leshy does the
   same with the Windows key. On X11 the title bar always stays.
+- `notifications = false` stops leshy telling you that a tab wants you while its window isn't in front.
 - `glass` blurs what is behind the window. It needs Windows 11, and does nothing elsewhere.
 - `require("mine")` reads `mine.lua` from beside `init.lua`, and saving that applies it too.
 - `machine` is this computer's name, and `system` is `windows` or `linux`.
 - Actions: `palette`, `copy`, `paste`, `pick`, `zoom_in`, `zoom_out`, `zoom_reset`, `close`, `reopen`,
   `hide`, `new_tab`, `new_local_tab`, `previous_tab`, `next_tab`, `previous_machine`, `next_machine`,
   `next_waiting`, `other_pane`, `fullscreen`, `opacity`, `previous_screen`, `next_screen`, `center`,
-  `center_wide`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
+  `center_wide`, `find`, `scroll_up`, `scroll_down`, `scroll_top`, `scroll_bottom`, `web_page`, `send`, `fetch`, or `{ type = "text" }`. A function gets
   `pane.name`, `pane.remote` and `pane.selection`, and returns an action or nothing.

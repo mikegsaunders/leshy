@@ -30,3 +30,11 @@ fn bench_printing(mut b: std.perf.Bencher, bytes: std.bytes.Bytes) -> u64 {
 pub fn bench_plain(mut b: std.perf.Bencher) -> u64 { bench_printing(mut b, plain_lines(12_000u64)) }
 
 pub fn bench_colour(mut b: std.perf.Bencher) -> u64 { bench_printing(mut b, coloured_lines(8_000u64)) }
+
+pub fn bench_search(mut b: std.perf.Bencher) -> u64 {
+    let term = dressed_terminal(Size { cols: 150u16, rows: 42u16 }, 50_000u64)
+    term.feed(plain_lines(50_000u64).view_of())
+    let found = 0u64
+    while b.step() { found += matches_in(term, "Lazy").len() }
+    found
+}

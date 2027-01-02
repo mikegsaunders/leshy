@@ -12,7 +12,7 @@ if [ $# = 0 ]; then
   exit $failed
 fi
 name=$1
-case $name in slow | wayland | scaled | place) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
+case $name in slow | wayland | scaled | place | peer | drop) : "${ACROSS:=1920}" "${DOWN:=1200}" ;; esac
 
 if [ -z "${PLACE:-}" ]; then
   screens=1

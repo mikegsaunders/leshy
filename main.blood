@@ -71,7 +71,10 @@ fn draw(app: App, mut v: ui.View<u8>) {
             let place = app.places[i]
             let at = app.screen_at(place.wire)
             if at == NOTHING || i >= LAYERS.len || app.boxed(place.wire) { continue }
+            let under = on_paper(app.screens[at].pane)
+            if under { light_up(app, mut v, place) }
             layer(app, mut v, LAYERS[i], app.screens[at].pane, place.area)
+            if !under { light_up(app, mut v, place) }
             underline(app, mut v, place)
         }
         if app.over.shown { layer(app, mut v, "over", app.over.pane, app.over.area) }
@@ -273,7 +276,7 @@ fn palette_entries(app: App, path: str) -> Vec<Entry> needs { Windows, std.sys.F
 }
 
 fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str, now: u64) needs {
-    Windows,
+    Windows, Kernel,
     ui.WindowHost, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock,
 } {
     while app.todo.len() > 0u64 {
@@ -335,6 +338,18 @@ fn carry_out(mut app: App, mut wires: Wires, mut window: ui.Window, choices: str
                 .Paste => {
                     if window.clipboard_read() is .Some(text) { app.paste(text, now) }
                 }
+                .Selected => {
+                    if !(std.os.target() is .Windows) {
+                        let text = app.selected_text(now)
+                        if text != "" { offer_selection(mut app, text) }
+                    }
+                }
+                .PasteSelected => {
+                    let text = selection_elsewhere(app)
+                    app.paste(text, now)
+                }
+                .Notify { title, text } => wires.notify(mut app, title, text, now),
+                .Hush => wires.hush(mut app, now),
                 .Open(address) => wires.show(mut app, address, "opened in the browser", now),
                 .Measure => {
                     let (metrics, font_size) = cell(window, app.faces.regular, app.zoom)
@@ -466,7 +481,7 @@ fn App.forward(
     if ui.terminal.translate_host_event(
         event, app.metrics, app.screens[at].pane.term.size(), pointer.x - left, pointer.y - top, context, text, mut tracker,
     ) is .Some(input) {
-        if input is .Paste(_) { return }
+        if input is .Paste(_) || input is .OpenFind { return }
         let actions: Vec<ui.terminal.PaneAction> = []
         app.screens[at].pane.handle_input(input, now, mut actions)
         app.screens[at].pane.hover = .None
@@ -508,7 +523,7 @@ fn App.pointer_shape(app: App, pointer: Pointer) -> ui.PointerCursor {
     let (col, row) = app.pointed(pointer.x, pointer.y)
     if app.over_button(col, row) { return .Pointer }
     let at = app.under(pointer.x, pointer.y)
-    if at == NOTHING { return .Default }
+    if at == NOTHING || app.over_finder(col, row) { return .Default }
     if app.hovered is .Some(_) { return .Pointer }
     if !app.is_page(app.places[at].wire) { return .Text }
     match app.page_shape {
@@ -542,6 +557,7 @@ fn App.take_event(
         if app.focused {
             app.arrived = now
             app.look_here(now)
+            if app.notice_id != 0u32 { app.todo.push(.Hush) }
         }
         app.changed = true
     }
@@ -562,6 +578,12 @@ fn App.take_event(
             let area = app.places[at].area
             app.pressed = app.link_under(app.places[at].wire, col - area.x, row - area.y, ctrl)
             if app.pressed is .Some(_) && ctrl { return }
+        }
+        let shift = ui.terminal.mods_from_host(event.mods).shift
+        if ui.engine.button_from_mods(event.mods) is .Middle && !(std.os.target() is .Windows) && (shift || !app.wants_mouse(app.places[at].wire)) {
+            pointer.held = 0u64
+            app.todo.push(.PasteSelected)
+            return
         }
         app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now)
         return
@@ -590,6 +612,7 @@ fn App.take_event(
         }
         let event = by_finger(event, at != NOTHING && app.is_page(app.places[at].wire), app.metrics.cell_h)
         if at != NOTHING { app.forward(event, app.places[at].clone(), pointer, text, mut tracker, now) }
+        if kind == ui.engine.EV_UP && held != NOTHING && ui.engine.button_from_mods(event.mods) is .Left { app.todo.push(.Selected) }
         if at != NOTHING && kind != ui.engine.EV_UP && app.is_page(app.places[at].wire) { app.feel_page(app.places[at].clone(), event, pointer, now) } else { app.glide.stop() }
         return
     }
@@ -605,7 +628,7 @@ fn App.take_event(
     }
     if kind == ui.engine.EV_COMMIT {
         app.typed = now
-        if app.palette is .Some(_) {
+        if app.palette is .Some(_) || app.finder is .Some(_) {
             app.paste(text, now)
             return
         }
@@ -708,6 +731,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     if app.settings.glass { app.todo.push(.Glass) }
     if std.os.target() is .Windows {
         if !app.settings.decorations { let _ = Windows.undress() }
+        let _ = Windows.catch_files()
     } else {
         app.clear = Kernel.clear() != 0i32
     }
@@ -728,7 +752,7 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
     let (drawn, heard, moved, looked) = (0u64, 0u64, 0u64, began)
     let title = ""
     let shape = ui.PointerCursor.Default
-    let first = true
+    let (first, badge) = (true, false)
 
     while !app.quit {
         let now = std.sys.Clock.now()
@@ -737,7 +761,10 @@ fn run(afresh: bool, machine: Vec<str>) -> u8 needs {
         wires.finish_jobs(mut app, now)
         wires.read_trails(mut app)
         app.glide_on(pointer, mut tracker, now)
-        app.attend()
+        take_drops(mut app, now)
+        app.attend(now)
+        badge = app.show_badge(badge)
+        app.look_again(now)
         app.tick(now)
         carry_out(mut app, mut wires, mut window, choices, now)
         if app.quit { break }

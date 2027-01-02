@@ -15,6 +15,7 @@ struct Settings {
     glass: bool,
     opacity: f32,
     decorations: bool,
+    notifications: bool,
     tabs: Side,
     scrollback: u64,
     shell: Vec<str>,
@@ -39,7 +40,7 @@ const SIDES: [(str, Side); 4] = [("bottom", .Bottom), ("left", .Left), ("right",
 
 fn standard_settings(machine: str) -> Settings {
     Settings {
-        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, glass: false, opacity: 0.7, decorations: false, tabs: .Bottom, scrollback: 50_000u64,
+        font: "CaskaydiaCove Nerd Font", font_size: 16.0, motion: true, glass: false, opacity: 0.7, decorations: false, notifications: true, tabs: .Bottom, scrollback: 50_000u64,
         shell: [], hosts: [], keys: default_keys(), texts: [], calls: [], source: "", machine: machine.clone(),
     }
 }
@@ -188,6 +189,10 @@ fn read_settings(source: str, machine: str) -> Result<Settings, str> {
             "opacity" => {
                 let .Some(opacity) = value.as_num() else { return .Err(wrong) }
                 settings.opacity = std.num.clamp(opacity, 0.0, 1.0).to_f32()
+            }
+            "notifications" => {
+                let .Some(notifications) = value.as_bool() else { return .Err(wrong) }
+                settings.notifications = notifications
             }
             "decorations" => {
                 let .Some(decorations) = value.as_bool() else { return .Err(wrong) }
@@ -374,7 +379,8 @@ test "init.lua changes what it names and leaves the rest" {
 
 test "how solid the window is stays between nothing and all of it" {
     assert read_settings("return {}", "a") is .Ok(settings) && settings.opacity == 0.7 && !settings.decorations
-    assert read_settings("return { opacity = 3, decorations = true }", "a") is .Ok(settings) && settings.opacity == 1.0 && settings.decorations
+    assert read_settings("return { opacity = 3, decorations = true }", "a") is .Ok(settings) && settings.opacity == 1.0 && settings.decorations && settings.notifications
+    assert read_settings("return { notifications = false }", "a") is .Ok(settings) && !settings.notifications
     assert read_settings("return { opacity = -1 }", "a") is .Ok(settings) && settings.opacity == 0.0
     assert read_settings("return { opacity = \"half\" }", "a") is .Err(_)
 }

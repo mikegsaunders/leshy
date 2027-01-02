@@ -105,6 +105,17 @@ public static class Seen {
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr what, IntPtr about);
+    public static void Drop(IntPtr window, string path) {
+        byte[] words = System.Text.Encoding.Unicode.GetBytes(path + "\0\0");
+        byte[] all = new byte[20 + words.Length];
+        all[0] = 20;
+        all[16] = 1;
+        words.CopyTo(all, 20);
+        IntPtr held = Marshal.AllocHGlobal(all.Length);
+        Marshal.Copy(all, 0, held, all.Length);
+        PostMessage(window, 0x233, held, IntPtr.Zero);
+    }
     public static int[] Whole(IntPtr window) { Area area; GetWindowRect(window, out area); return new int[] { area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top }; }
     public static int[] Inside(IntPtr window) { Area area; GetClientRect(window, out area); return new int[] { area.Right, area.Bottom }; }
     public static void DragWithKey(uint down, uint up, int x, int y, int across, int below) {
@@ -319,6 +330,12 @@ function Shows($colour) {
     $count -gt 200
 }
 Press 'Set-Location $env:TEMP/leshy-far~'
+Set-Content "$far/it's dropped.txt" 'dropped'
+Press 'Copy-Item -Destination taken.txt -LiteralPath '
+[Seen]::Drop(@(Drawn)[0].MainWindowHandle, (Resolve-Path "$far/it's dropped.txt").Path)
+Start-Sleep 1
+Press '~'
+Check 'a dropped file types its path, as one word' { Holds "$far/taken.txt" 'dropped' }
 Paint 'side one.png' 'Magenta'
 Set-Content "$far/show.ps1" 'leshy show "side one.png"'
 Set-Content "$far/lay.ps1" 'leshy beside "leshy read notes.md"'

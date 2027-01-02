@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="leshy">
-<rect width="100" height="100" rx="12" fill="#0a1e24"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 88 88" width="88" height="88" role="img" aria-label="leshy">
+<rect x="6" y="6" width="88" height="88" fill="#0a1e24"/>
 <path fill="#ecf0c1" d="M10.53,84.53L27.5,67.55L27.5,55.55L36,47.05L36,42.45L30,36.45L30,21L37,28L37,33.55L43,39.55L43,49.95L34.5,58.45L34.5,70.45L15.47,89.47ZM28.53,61.5L18,50.98L18,39L25,32L25,48.08L33.47,56.56ZM10.53,84.53L25.55,69.5L43.55,69.5L54.5,58.55L54.5,50.55L67,38.05L67,21L74,28L74,40.95L61.5,53.45L61.5,61.45L46.45,76.5L28.45,76.5L15.47,89.47ZM55.53,56.5L47,47.98L47,36L54,29L54,45.08L60.47,51.56Z"/>
 <path fill="#ecf0c1" fill-rule="evenodd" d="M6,6H94V94H6ZM15,15V85H85V15Z"/>
 <path fill="#ff8a3a" d="M57,6H94V43H85V15H57Z"/>

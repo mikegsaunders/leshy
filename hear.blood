@@ -109,7 +109,10 @@ fn App.take_ask(mut app: App, t: u64, ask: Ask, now: u64) {
         return
     }
     let .Some(session) = ask.running else {
-        if known == NOTHING { app.tabs[t].asks.push(ask.clone()) }
+        if known == NOTHING {
+            app.tabs[t].asks.push(ask.clone())
+            app.notice(t, "command ready", now)
+        }
         return
     }
     if known != NOTHING { forget(mut app.tabs[t].asks, known) }

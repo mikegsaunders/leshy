@@ -58,6 +58,12 @@ How it is built:
   font, on the system or in `target/fonts`.
   It also swaps one call in `wgpu_linux.c`, so the window is cleared to its background colour (`leshy_ground`). Painting that
   as a layer of its own doubled the graphics chip's work, so think twice before drawing anything the size of the window.
+- Blood has no middle-click paste or dropped files, so `linux/offers.c` adds both by listening in on its Wayland objects (`leshy_listen`), and
+  `windows/window.c` takes dropped files. They become words in `offers.blood`: a path is always quoted, and never run.
+- Blood's own search box draws over everything, so leshy never opens it: `find.blood` searches, lights up and scrolls by itself.
+- Notifications go through `busctl` (`notice.blood`), one per window, with any words from a program made harmless first.
+  The taskbar button is highlighted while a tab waits (`linux/badge.c`), on a connection kept open, as KDE drops the highlight when its sender leaves.
+  The `peer` window check has another program select, drop a file and take the notification.
 - Wayland doesn't let a window move itself, so `place.blood` hands KDE a short script that does, through `busctl`. The `place` window check
   presses real keys on two unseen screens with `tests/hand.c`. On Windows it is `leshy_put` in `windows/window.c`.
 - On Windows `windows/window.c` takes over the window's messages to drop its title bar, and moves and resizes it with the Windows key held.
