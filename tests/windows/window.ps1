@@ -58,7 +58,7 @@ function Open($name) {
 
 function Press($text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 300 }
 
-function Holds($path, $text) { (Test-Path -LiteralPath $path) -and (Get-Content -Raw -LiteralPath $path).Trim() -eq $text }
+function Holds($path, $text) { (Test-Path -LiteralPath $path) -and "$(Get-Content -Raw -LiteralPath $path)".Trim() -eq $text }
 
 Set-Content "$far/the plan.txt" plan
 Set-Content "$far/home/papers/letter.txt" old
